@@ -1,46 +1,74 @@
 /* Frugal IoT - Rain Sensor
  *
- * Reads an LM393-based analog rain board (e.g. YL-83/FC-37 "raindrop" modules) and
- * accumulates a running rain total, in the spirit of a bucket you periodically empty.
+ * Reads a "droplet sensor" rain board, 
+ * these have a resistance between ~10k (wet) and 2M (dry).
+ * 
+ * They are often sold with an LM393-based board. That board is only
+ * really needed for digital on/off applications, and you'll get identical 
+ * results with:
+ * One side of resistor to ground
+ * Other side of sensor to a pin capable of analog input
+ * 10K resistor from input pin to 3.3V.
+ * Instead of directly connecting to 3.3V we recommend using a digital pin for power 
+ * this will significantly reduce corrosion as well as power usage.
+ * 
+ * The board accumulates rainfall, it is calibrated using the mobile app
+ * connecting to the board's captive portal and entering the amount of actual rain
+ * in millimeters while the board has been operating
  *
- * These boards read close to their ADC max when dry, falling as the plate gets wetter.
- * There's no trustworthy published calibration curve from that analog reading to physical
- * rainfall - checked against other open-source projects/libraries, none exist, and the
- * physics (drop coalescence/drainage on the plate) argues against a stable one. So this
- * treats the raw reading as a relative wetness rate and integrates it over time, assuming
- * that relationship is linear - which is a simplification, not a calibrated fact.
+ * There's no trustworthy published calibration curve - and big droplets may for
+ * example register a higher, or lower, number compared to the real rainfall.
+ * More details will be added as discovered in practice.
+ *
+ * The sensor publishes two outputs:
+ * - "output" (from Sensor_Float) - the instantaneous rain rate in mm/hr
+ * - "mm" - the total accumulated rainfall in mm since the last tare()
  *
  * Usage: call tare() (or send "0" to the "output" topic, e.g. via the captive portal Tare
  * button) while the board is dry, to learn the dry baseline and zero the accumulated total.
  * Then, once you know the real rainfall over the same period (e.g. from a manual gauge
  * alongside), call calibrate(mm) (or send mm to "output") to set the scale.
  *
+ * TODO-230 add mechanism for emptying to captive portal
+ *
  * Note: accumulated total is a plain member, not RTC_DATA_ATTR - it resets on reboot/deep
  * sleep, same as it would with a physical gauge if power-cycled. Fine for Power_Loop; if used
  * with Power_Deep this will need revisiting.
  *
  * Configuration: SENSOR_RAIN_DEBUG
+ * 
  */
 #ifndef SENSOR_RAIN_H
 #define SENSOR_RAIN_H
 
 #include "_settings.h"  // Settings for what to include etc
-#include "sensor/float.h"
+#include "sensor/analog.h"
 
-class Sensor_Rain : public Sensor_Float {
+// Default power control pins - can be overridden via constructor parameters
+#ifndef SENSOR_RAIN_POWER0_PIN
+  #define SENSOR_RAIN_POWER0_PIN 0xff
+#endif
+#ifndef SENSOR_RAIN_POWER3v3_PIN
+  #define SENSOR_RAIN_POWER3v3_PIN 0xff
+#endif
+
+class Sensor_Rain : public Sensor_Analog {
   public:
     Sensor_Rain(const char* const id, const char * const name, uint8_t pin, float max, float scale, const char* color, bool retain);
   protected:
-    float readFloat() override;
+    int readInt() override;
+    // Updates accumulated (raw wetness*seconds total) and mm (accumulated converted to mm),
+    // and returns the instantaneous rain rate in mm/hr for the caller to store in
+    // Sensor_Float's "output".
+    float convert(const int raw);
     void setup() override;
     void tare();
-    void calibrate(float mm);
-    void dispatch(System_Message &msg) override;
+    void calibrate(float measured_mm);
     void captiveLines(AsyncResponseStream* response) override;
-    uint8_t pin;
-    float scale;             // Converts accumulated raw wetness*seconds to mm - set by calibrate()
-    float accumulated;       // Running raw wetness*seconds total since last tare()
-    int dry_baseline;        // Raw analogRead() value learned as "dry" - set by tare()
+    // Note Analog.offset is the dry baseline,
+    // Analog.scale is in mm per x-second (see rain.cpp) and is set by calibrate()
+    float accumulated;      // Running raw wetness*seconds total since last tare() - internal, not published
+    OUTfloat* mm;            // Total accumulated rainfall in mm since last tare() - published as its own output
     unsigned long last_read_ms;
 }; // Class Sensor_Rain
 #endif // SENSOR_RAIN_H

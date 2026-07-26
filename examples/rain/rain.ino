@@ -21,7 +21,7 @@
 #endif
 // Can put a default here, or override in platformio.ini - will be overridden later by calibration
 #ifndef SENSOR_RAIN_SCALE
-  #define SENSOR_RAIN_SCALE 0.01 // Just at first start - this will be calibrated against a manual gauge
+  #define SENSOR_RAIN_SCALE -0.01 // Just at first start - this will be calibrated against a manual gauge
 #endif
 
 // Change the parameters here to match your ...
@@ -51,7 +51,8 @@ void setup() {
   //frugal_iot.wifi->addWiFi(F("mywifissid"),F("mywifipassword"));
 
   // max=500 assumes 500mm/day is a reasonable upper bound for the accumulated total between tares
-  frugal_iot.sensors->add(new Sensor_Rain("rain", "Rain", SENSOR_RAIN_PIN, 500.0, SENSOR_RAIN_SCALE, DEFAULT_rain_rain_color, true));
+  frugal_iot.sensors->add(new Sensor_Rain("rain", "Rain", SENSOR_RAIN_PIN, 500.0, SENSOR_RAIN_SCALE, DEFAULT_rain_rain_color, true))
+    -> powerPins(SENSOR_RAIN_POWER3v3_PIN, SENSOR_RAIN_POWER0_PIN);
 
   // actuator_oled and actuator_ledbuiltin added automatically on boards that have them.
   frugal_iot.setup(); // Has to be after setup sensors and actuators and controls and sysetm
