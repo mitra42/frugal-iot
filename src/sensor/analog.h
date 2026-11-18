@@ -16,7 +16,7 @@
 #define SENSOR_ANALOG_H
 
  #include "sensor/sensor.h"
- #include "sensor/float.h"
+ #include "sensor/sampled.h"
 
 /* Raw ADC, reported after a linear offset-and-scale.
  *
@@ -33,34 +33,27 @@
  * convert() is virtual, so a subclass whose transfer function is not a straight line can replace
  * it outright rather than trying to express the curve as an offset and a scale.
  */
-class Sensor_Analog : public Sensor_Float {
+class Sensor_Analog : public Sensor_Sampled {
   public:
     Sensor_Analog(const char* const id, const char * const name, const uint8_t pin, const uint8_t width, const float min, const float max, int offset, float scale, const char* color, bool retain);
-    float readValidateConvert() override;
-    /* Take n readings and report their median, for a noisy probe such as a resistive soil sensor.
-     * Chainable, so it can be written in the sketch's add():
-     *   frugal_iot.sensors->add((new Sensor_Soil(...))->takeMedian(7));
-     * Applies to every read - periodic, tare() and calibrate(). Each sample is one readInt(), so a
-     * subclass that overrides readInt() is sampled through its override. n is clamped to
-     * SENSOR_ANALOG_MEDIAN_MAX; 1 (the default) is a single reading.
-     */
-    Sensor_Analog* takeMedian(uint8_t n);
+    // takeMedian() is Sensor_Sampled's - e.g. frugal_iot.sensors->add((new Sensor_Soil(...))->takeMedian(7));
+    // It applies to every read - periodic, tare() and calibrate(). Each reading is one readInt(),
+    // dropped if validate(int) rejects it.
   protected:
     uint8_t pin;    
     int offset;
     float scale;
-    uint8_t medianCount = 1; // See takeMedian()
-    int readMedian(); // readInt() once, or medianCount times and the median - what the reads call
     //Sensor_Analog(const uint8_t p);
     virtual void setup() override;
-    virtual int readInt(); // Not overriding - its different return
-    // The int versions below replace Sensor_Float's float chain rather than override it. These
-    // using lines say the float versions are deliberately still there, so gcc's -Woverloaded-virtual
-    // does not warn that they are hidden. readValidateConvert() passes an int, so picks the int ones.
-    using Sensor_Float::validate;
-    using Sensor_Float::convert;
+    virtual int readInt(); // One analogRead() - overridden e.g. for millivolts in Sensor_Voltage
+    bool readRaw(int &raw) override; // readInt(), checked by validate(int)
+    // validate(int) checks each reading, beside Sensor_Float's validate(float) which checks the
+    // converted result. The using line says the float one is deliberately still there, so gcc's
+    // -Woverloaded-virtual does not warn that it is hidden; ditto convert.
+    using Sensor_Sampled::validate;
+    using Sensor_Sampled::convert;
     virtual bool validate(int v);
-    virtual float convert(int v);
+    float convert(int v) override;
     void tare();
     void calibrate(float v);
     void dispatch(System_Message &msg) override;

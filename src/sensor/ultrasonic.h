@@ -2,8 +2,9 @@
 /*
  * Ultrasonic distance sensor - the part every kind of ultrasonic module shares.
  *
- * Not instantiated directly. The subclasses differ only in how they get a raw distance in mm
- * (readFloat()); everything that happens after that is here:
+ * Not instantiated directly. The subclasses differ only in how they get one raw distance in whole
+ * mm (readRaw(), which also range-checks it); the median of several (see sensor/sampled.h and
+ * takeMedian()) and everything after it is shared:
  *
  *   Sensor_UltrasonicModbus (sensor/ultrasonicmodbus.h) - RS485 / Modbus RTU module, e.g. A01ANY4B
  *   Sensor_HCSR04           (sensor/hcsr04.h)           - HC-SR04 trigger/echo timing module
@@ -36,7 +37,7 @@
 #define SENSOR_ULTRASONIC_H
 
 #include "_settings.h"  // Settings for what to include etc
-#include "sensor/float.h"
+#include "sensor/sampled.h"
 
 #ifndef SENSOR_ULTRASONIC_POWER3v3_PIN
   #define SENSOR_ULTRASONIC_POWER3v3_PIN PIN_NONE
@@ -45,14 +46,15 @@
   #define SENSOR_ULTRASONIC_POWER0_PIN PIN_NONE
 #endif
 
-class Sensor_Ultrasonic : public Sensor_Float {
+class Sensor_Ultrasonic : public Sensor_Sampled {
   public:
     Sensor_Ultrasonic(const char* const id, const char * const name, float max, const char* color,
       const bool retain, float offset = 0.0, float scale = 1.0);
   protected:
     float offset;
     float scale;
-    float convert(float v) override;
+    using Sensor_Sampled::convert; // convert(float) is deliberately still there - see sampled.h
+    float convert(int mm) override;
     void dispatch(System_Message &msg) override;
     void captiveLines(AsyncResponseStream* response) override;
 };

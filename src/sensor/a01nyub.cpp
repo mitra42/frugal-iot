@@ -11,7 +11,6 @@
 #include "sensor/a01nyub.h"
 
 #include <Arduino.h>
-#include "cmath" // for std::isnan
 
 Sensor_A01NYUB::Sensor_A01NYUB(const char* const id, const char * const name, HardwareSerial* serial, uint8_t rx_pin,
   float max, const char* color, const bool retain, float offset, float scale)
@@ -36,17 +35,18 @@ void Sensor_A01NYUB::setup() {
   #endif
 }
 
-// Distance in mm from the first frame with a good checksum that arrives after the stale buffer
-// is discarded, or NAN if none did within SENSOR_A01NYUB_TIMEOUT_MS.
-float Sensor_A01NYUB::readFloat() {
+// One reading for Sensor_Sampled - by default (no takeMedian()) the only one. Distance in mm
+// from the first frame with a good checksum that arrives after the stale buffer is discarded;
+// false if none did within SENSOR_A01NYUB_TIMEOUT_MS, or it is outside MIN_MM..MAX_MM.
+bool Sensor_A01NYUB::readRaw(int &mm) {
   const unsigned long start = millis(); // Not sleepSafeMillis as this is a sub-second wait
   while (serial->available()) {
     serial->read();
   }
   uint8_t frame[4]; // Sliding window - frame[0] is the oldest byte
   uint8_t n = 0;    // Bytes in the window
-  float mm = NAN;
-  while (std::isnan(mm) && ((millis() - start) < SENSOR_A01NYUB_TIMEOUT_MS)) {
+  bool found = false;
+  while (!found && ((millis() - start) < SENSOR_A01NYUB_TIMEOUT_MS)) {
     if (serial->available()) {
       const uint8_t b = serial->read();
       if (n < 4) {
@@ -56,18 +56,22 @@ float Sensor_A01NYUB::readFloat() {
       }
       if ((n == 4) && (frame[0] == 0xFF) && (((frame[0] + frame[1] + frame[2]) & 0xFF) == frame[3])) {
         mm = (frame[1] << 8) | frame[2];
+        found = true;
       }
     } else {
       delay(1); // Nothing buffered - let the idle task run rather than spin
     }
   }
+  const bool ok = found && (mm >= SENSOR_A01NYUB_MIN_MM) && (mm <= SENSOR_A01NYUB_MAX_MM);
   #ifdef SENSOR_A01NYUB_DEBUG
-    Serial.print(id); Serial.print(F(": ")); Serial.print(mm);
-    Serial.print(F("mm after ")); Serial.print(millis() - start); Serial.println(F("ms"));
+    Serial.print(F(" "));
+    if (found) {
+      if (!ok) { Serial.print(F("r")); } // Out of range
+      Serial.print(mm); Serial.print(F("mm"));
+    } else {
+      Serial.print(F("none"));
+    }
+    Serial.print(F(" after ")); Serial.print(millis() - start); Serial.print(F("ms"));
   #endif
-  return mm;
-}
-
-bool Sensor_A01NYUB::validate(float mm) {
-  return Sensor_Ultrasonic::validate(mm) && (mm >= SENSOR_A01NYUB_MIN_MM) && (mm <= SENSOR_A01NYUB_MAX_MM);
+  return ok;
 }

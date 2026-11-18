@@ -21,7 +21,9 @@ Sensor_HCSR04::Sensor_HCSR04(const char* const id, const char * const name, uint
       SENSOR_HCSR04_DEFAULT_TEMPERATURE, 1, -20, 50, "red", true)),
     trigger_pin(trigger_pin),
     echo_pin(echo_pin)
-  { }
+  {
+    takeMedian(SENSOR_HCSR04_SAMPLES, SENSOR_HCSR04_MAX_PINGS, SENSOR_HCSR04_INTERVAL_MS); // A sketch may call it again to override
+  }
 
 void Sensor_HCSR04::setup() {
   temperature->setup();         // Before readConfigFromFS, which may carry a stored wired path
@@ -32,7 +34,8 @@ void Sensor_HCSR04::setup() {
   #ifdef SENSOR_HCSR04_DEBUG
     Serial.print(id); Serial.print(F(": trigger=")); Serial.print(trigger_pin);
     Serial.print(F(" echo=")); Serial.print(echo_pin);
-    Serial.print(F(" temperature wired to ")); Serial.println(temperature->wiredPath);
+    Serial.print(F(" temperature wired to ")); Serial.print(temperature->wiredPath);
+    Serial.print(F(" speed of sound ")); Serial.print(speedOfSound()); Serial.println(F("m/s"));
   #endif
 }
 
@@ -100,57 +103,25 @@ float Sensor_HCSR04::speedOfSound() {
   return 331.3 + 0.606 * t;
 }
 
-float Sensor_HCSR04::readFloat() {
-  uint32_t echoes[SENSOR_HCSR04_SAMPLES]; // Kept sorted as they arrive, for the median
-  uint8_t n = 0;      // Echoes kept
-  uint16_t pings = 0; // Pings sent - carries on past SAMPLES while echoes are missing
-  #ifdef SENSOR_HCSR04_DEBUG
-    uint16_t counts[4] = {0, 0, 0, 0}; // Indexed by Sensor_HCSR04_Ping
-    Serial.print(id); Serial.print(F(": ping us (0 no echo, - not fired, b busy)"));
-  #endif
-  while ((n < SENSOR_HCSR04_SAMPLES) && (pings < SENSOR_HCSR04_MAX_PINGS)) {
-    if (pings) {
-      delay(SENSOR_HCSR04_INTERVAL_MS); // Not sleepSafeMillis as this is a sub-second wait
-    }
-    uint32_t us;
-    const Sensor_HCSR04_Ping result = ping(us);
-    pings++;
-    #ifdef SENSOR_HCSR04_DEBUG
-      counts[result]++;
-      Serial.print(F(" "));
-      switch (result) {
-        case HCSR04_PING_ECHO:      Serial.print(us); break;
-        case HCSR04_PING_NO_ECHO:   Serial.print(F("0")); break;
-        case HCSR04_PING_NOT_FIRED: Serial.print(F("-")); break;
-        case HCSR04_PING_BUSY:      Serial.print(F("b")); break;
-      }
-    #endif
-    if (result == HCSR04_PING_ECHO) { // Everything else is dropped, not averaged in as zeros
-      uint8_t j = n++;
-      while (j && (echoes[j - 1] > us)) {
-        echoes[j] = echoes[j - 1];
-        j--;
-      }
-      echoes[j] = us;
-    }
-  }
-  float mm = NAN;
-  if (n) {
-    const float median_us = (n & 1) ? echoes[n / 2] : (echoes[n / 2 - 1] + echoes[n / 2]) / 2.0;
-    mm = median_us * speedOfSound() / 2000.0; // Round trip, so half; m/s * us = um, /1000 = mm
+// One ping, for Sensor_Sampled's median - see takeMedian() in the constructor. The temperature
+// compensation is done here, per ping, so that the median and the range check are both in mm.
+// Debug prints the round trip in us, "r" before it if out of range, or 0 no echo, - not fired, b busy.
+bool Sensor_HCSR04::readRaw(int &mm) {
+  uint32_t us;
+  const Sensor_HCSR04_Ping result = ping(us);
+  bool ok = false;
+  if (result == HCSR04_PING_ECHO) { // Everything else is dropped, not averaged in as zeros
+    mm = lround(us * speedOfSound() / 2000.0); // Round trip, so half; m/s * us = um, /1000 = mm
+    ok = (mm >= SENSOR_HCSR04_MIN_MM) && (mm <= SENSOR_HCSR04_MAX_MM);
   }
   #ifdef SENSOR_HCSR04_DEBUG
-    Serial.println();
-    Serial.print(id); Serial.print(F(": ")); Serial.print(n); Serial.print(F(" echoes from "));
-    Serial.print(pings); Serial.print(F(" pings (")); Serial.print(counts[HCSR04_PING_NO_ECHO]);
-    Serial.print(F(" no echo, ")); Serial.print(counts[HCSR04_PING_NOT_FIRED]);
-    Serial.print(F(" not fired, ")); Serial.print(counts[HCSR04_PING_BUSY]);
-    Serial.print(F(" busy), median "));
-    Serial.print(mm); Serial.print(F("mm at ")); Serial.print(speedOfSound()); Serial.println(F("m/s"));
+    Serial.print(F(" "));
+    switch (result) {
+      case HCSR04_PING_ECHO:      if (!ok) { Serial.print(F("r")); } Serial.print(us); break;
+      case HCSR04_PING_NO_ECHO:   Serial.print(F("0")); break;
+      case HCSR04_PING_NOT_FIRED: Serial.print(F("-")); break;
+      case HCSR04_PING_BUSY:      Serial.print(F("b")); break;
+    }
   #endif
-  return mm;
-}
-
-bool Sensor_HCSR04::validate(float mm) {
-  return Sensor_Ultrasonic::validate(mm) && (mm >= SENSOR_HCSR04_MIN_MM) && (mm <= SENSOR_HCSR04_MAX_MM);
+  return ok;
 }

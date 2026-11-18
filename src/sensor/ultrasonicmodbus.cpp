@@ -26,20 +26,18 @@ void Sensor_UltrasonicModbus::setup() {
   modbus.initialize();
 }
 
-// Raw distance in mm, or NAN if the slave did not answer. Sensor_Float::validate rejects NAN,
-// which publishes "nan" rather than silently leaving the last reading standing - see
-// "Invalid readings" in CLAUDE.md.
-float Sensor_UltrasonicModbus::readFloat() {
+// One reading for Sensor_Sampled - by default (no takeMedian()) the only one. The register is
+// the distance in mm. False if the slave did not answer, which publishes "nan" rather than
+// silently leaving the last reading standing - see "Invalid readings" in CLAUDE.md.
+bool Sensor_UltrasonicModbus::readRaw(int &mm) {
   uint16_t raw = 0;
-  float v = NAN;
-  if (modbus.readRegister(reg, &raw)) {
-    v = raw;
-  }
+  const bool ok = modbus.readRegister(reg, &raw);
+  mm = raw;
   #ifdef SENSOR_ULTRASONIC_DEBUG
-    Serial.print(F("Ultrasonic: connected=")); Serial.print(modbus.connected);
-    Serial.print(F(" raw=")); Serial.println(v);
+    Serial.print(F(" connected=")); Serial.print(modbus.connected);
+    Serial.print(F(" raw=")); Serial.print(raw);
   #endif
-  return v;
+  return ok;
 }
 
 #endif // SENSOR_ULTRASONIC_SLAVE_ID

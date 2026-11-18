@@ -180,7 +180,10 @@
 #if defined(SENSOR_ANALOG_DEBUG) 
   #define SENSOR_UINT16_DEBUG
 #endif
-#if defined(SENSOR_BH1750_DEBUG) || defined(SENSOR_LOADCELL_DEBUG) || defined(SENSOR_ULTRASONIC_DEBUG) || defined(SENSOR_HCSR04_DEBUG) || defined(SENSOR_A01NYUB_DEBUG)
+#if defined(SENSOR_ANALOG_DEBUG) || defined(SENSOR_ULTRASONIC_DEBUG)
+  #define SENSOR_SAMPLED_DEBUG // Sensor_Sampled's median loop - frames each subclass's per-reading output
+#endif
+#if defined(SENSOR_BH1750_DEBUG) || defined(SENSOR_LOADCELL_DEBUG) || defined(SENSOR_SAMPLED_DEBUG) || defined(SENSOR_ULTRASONIC_DEBUG) || defined(SENSOR_HCSR04_DEBUG) || defined(SENSOR_A01NYUB_DEBUG)
   #define SENSOR_FLOAT_DEBUG
 #endif
 #if defined(SENSOR_UINT16_DEBUG) || defined(SENSOR_FLOAT_DEBUG) || defined(SENSOR_SHT_DEBUG) || defined(SENSOR_DHT_DEBUG) || defined(SENSOR_BMX280_DEBUG) || defined(SENSOR_BME680_DEBUG) || defined(SENSOR_AHT_DEBUG) || defined(SENSOR_ENS160_DEBUG) || defined(SENSOR_GPS_DEBUG) || defined(SENSOR_INA219_DEBUG) || defined(SENSOR_SOILMODBUS_DEBUG) || defined(SENSOR_DS18B20_DEBUG) || defined(SENSOR_SDS011_DEBUG) || defined(SENSOR_HM3301_DEBUG)

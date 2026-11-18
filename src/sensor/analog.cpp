@@ -64,18 +64,11 @@
   #endif
 #endif // SENSOR_ANALOG_RESOLUTION
 
-#ifndef SENSOR_ANALOG_MEDIAN_MAX
-  #define SENSOR_ANALOG_MEDIAN_MAX 15 // Stack buffer in readMedian() - takeMedian() clamps to this
-#endif
-#ifndef SENSOR_ANALOG_MEDIAN_GAP_MS
-  #define SENSOR_ANALOG_MEDIAN_GAP_MS 10 // Between samples, so one glitch does not land in all of them
-#endif
-
 #ifndef SENSOR_ANALOG_UNSUPPORTED
 // If Analog unsupported then a linker error will be generated if try and add one. 
 
 Sensor_Analog::Sensor_Analog(const char* const id, const char * const name, const uint8_t p, const uint8_t width, const float min, const float max, int offset, float scale, const char* color, bool r)
-: Sensor_Float(id, name, width, min, max, color, r),
+: Sensor_Sampled(id, name, width, min, max, color, r),
   pin(p),
   offset(offset),
   scale(scale)
@@ -88,7 +81,7 @@ Sensor_Analog::Sensor_Analog(const char* const id, const char * const name, cons
 
 
 void Sensor_Analog::setup() {
-  Sensor_Float::setup(); // Will readConfigFromFS - do before setting up pin
+  Sensor_Sampled::setup(); // Will readConfigFromFS - do before setting up pin
   // initialize the analog pin as an input.
   pinMode(pin, INPUT); // I don't think this is needed ? - note Sensor_Battery also does this because reads before setup
   #ifdef SENSOR_ANALOG_REFERENCE
@@ -115,32 +108,16 @@ void Sensor_Analog::setup() {
 int Sensor_Analog::readInt() {
   return analogRead(pin); // Returns an int - which should be int16_t
 }
-Sensor_Analog* Sensor_Analog::takeMedian(uint8_t n) {
-  medianCount = (n > SENSOR_ANALOG_MEDIAN_MAX) ? SENSOR_ANALOG_MEDIAN_MAX : (n ? n : 1);
-  return this;
-}
-// The median of medianCount readInt() calls - or just one. Insertion sort, the buffer is tiny.
-int Sensor_Analog::readMedian() {
-  int result;
-  if (medianCount <= 1) {
-    result = readInt();
-  } else {
-    int samples[SENSOR_ANALOG_MEDIAN_MAX];
-    for (uint8_t i = 0; i < medianCount; i++) {
-      if (i) {
-        delay(SENSOR_ANALOG_MEDIAN_GAP_MS);
-      }
-      const int v = readInt();
-      uint8_t j = i;
-      while ((j > 0) && (samples[j - 1] > v)) {
-        samples[j] = samples[j - 1];
-        j--;
-      }
-      samples[j] = v;
-    }
-    result = samples[medianCount / 2]; // The upper of the two middle values when even - these are ADC counts
-  }
-  return result;
+// One reading for Sensor_Sampled's median: readInt(), checked by validate(int) - so a subclass
+// overriding either (Soil, DissolvedOxygen, Voltage, Battery) is sampled through its override,
+// and a bad reading is dropped instead of pulling the median towards 0 or 4095.
+bool Sensor_Analog::readRaw(int &raw) {
+  raw = readInt();
+  const bool ok = validate(raw);
+  #ifdef SENSOR_ANALOG_DEBUG
+    Serial.print(ok ? F(" ") : F(" x")); Serial.print(raw); // x - rejected by validate()
+  #endif
+  return ok;
 }
 // Check if its valid, typically this will be overridden
 bool Sensor_Analog::validate(int v) {
@@ -150,35 +127,28 @@ bool Sensor_Analog::validate(int v) {
 float Sensor_Analog::convert(const int v) {
   return (v - offset) * scale;
 }
-float Sensor_Analog::readValidateConvert() {
-  // Note almost identical code in Sensor_Uint16 Sensor_Float & Sensor_Analog
-  const int v = readMedian();        // Read raw value from sensor - one reading, or the median of several
-  #ifdef SENSOR_ANALOG_DEBUG
-    Serial.print(id); Serial.print(F(" raw:")); Serial.print(v);
-  #endif
-  if (validate(v)) {        // Check if its valid
-    const float vv = convert(v);  // Convert - e.g. scale and offset
-    #ifdef SENSOR_ANALOG_DEBUG
-      Serial.print(F(" converted ")); Serial.println(vv);
-    #endif
-    return vv;
+void Sensor_Analog::tare() {
+  // Read and use the reading as the offset for a 0 value - left alone if no reading was good
+  int v;
+  if (readMedian(v)) {
+    offset = v;
   }
-  #ifdef SENSOR_ANALOG_DEBUG
+  #ifdef SENSOR_SAMPLED_DEBUG
     Serial.println();
   #endif
-  return NAN;
-}
-void Sensor_Analog::tare() {
-  // Read and use the reading as the offset for a 0 value
-  offset = readMedian();
 }
 void Sensor_Analog::calibrate(const float val) {
-  // Note this could calibrate off an invalid raw value, may want to check if see this behavior
-  int v = readMedian();
-  #ifdef SENSOR_ANALOG_DEBUG
-    Serial.println(F("Calibrating val=")); Serial.print(val); Serial.print(F(" read=")); Serial.print(v); Serial.print(F(" offset=")); Serial.print(offset); Serial.println("scale = val/(reading-offset)");
+  // Left alone if no reading was good - readMedian() only keeps readings validate() accepted
+  int v;
+  if (readMedian(v)) {
+    scale = val / (v - offset);
+    #ifdef SENSOR_ANALOG_DEBUG
+      Serial.println(); Serial.print(F("Calibrating val=")); Serial.print(val); Serial.print(F(" read=")); Serial.print(v); Serial.print(F(" offset=")); Serial.print(offset); Serial.print(F(" scale = val/(reading-offset) = ")); Serial.print(scale);
+    #endif
+  }
+  #ifdef SENSOR_SAMPLED_DEBUG
+    Serial.println();
   #endif
-  scale = val / (v - offset);
 }
 void Sensor_Analog::dispatch(System_Message &msg) {
   if (msg.module() == id) {

@@ -99,8 +99,7 @@ class Sensor_A01NYUB : public Sensor_Ultrasonic {
     HardwareSerial* serial;
     const uint8_t rx_pin;
     void setup() override;
-    float readFloat() override;       // Distance in mm from the first good frame, or NAN
-    bool validate(float mm) override; // Within the module's rated range
+    bool readRaw(int &mm) override;   // mm from the first good frame, false if none or outside MIN_MM..MAX_MM
 };
 
 #endif // SENSOR_A01NYUB_H

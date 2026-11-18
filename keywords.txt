@@ -75,6 +75,7 @@ Sensor_LoadCell	KEYWORD1
 Sensor_PM	KEYWORD1
 Sensor_SDS011	KEYWORD1
 Sensor_SHT	KEYWORD1
+Sensor_Sampled	KEYWORD1
 Sensor_Soil	KEYWORD1
 Sensor_SoilModbus	KEYWORD1
 Sensor_Uint16	KEYWORD1
@@ -332,6 +333,7 @@ readFloat	KEYWORD2
 readHoldingRegisters	KEYWORD2
 readInt	KEYWORD2
 readMedian	KEYWORD2
+readRaw	KEYWORD2
 readRegister	KEYWORD2
 readRegisters	KEYWORD2
 readSample	KEYWORD2
@@ -415,6 +417,7 @@ subscribe	KEYWORD2
 subscribeViaMdns	KEYWORD2
 switchSSID	KEYWORD2
 sync	KEYWORD2
+takeMedian	KEYWORD2
 tare	KEYWORD2
 tempC	KEYWORD2
 timer	KEYWORD2

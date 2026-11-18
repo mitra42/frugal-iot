@@ -1088,10 +1088,11 @@ needs nothing — `lib/data-loader.js` already filters `isNaN` out of the graph 
 | `Sensor_MS5803` | sensor/ms5803 | Pressure + temperature |
 | `Sensor_ENS160` | sensor/ens160 | Air quality — AQI, TVOC, eCO2 (+ aqi500 on an ENS161). Takes temperature and humidity as **`IN`s** for its compensation |
 | `Sensor_Button` | sensor/button | Button press events |
-| `Sensor_Analog` | sensor/analog | Raw ADC. `takeMedian(n)` (chainable) makes every read the median of n samples |
+| `Sensor_Analog` | sensor/analog | Raw ADC. `takeMedian(n)` (chainable, from `Sensor_Sampled`) makes every read the median of n samples |
 | `Sensor_INA219` | sensor/ina219 | Current/voltage/power monitor — shunt (mV), bus (V), current (mA), power (mW), load (V). Freestanding, no external library |
 | `Sensor_DissolvedOxygen` | sensor/dissolvedoxygen | Dissolved oxygen (mg/L) from an analog probe, temperature compensated; extends `Sensor_Analog`. Has an `IN` (as `Sensor_ENS160` does) |
 | `Sensor_Float` | sensor/float | Arbitrary float value |
+| `Sensor_Sampled` | sensor/sampled | Base class of `Sensor_Analog` and `Sensor_Ultrasonic` — the median of several raw int readings, each sanity-checked. Not instantiated directly |
 | `Sensor_UInt16` | sensor/uint16 | Arbitrary uint16 value |
 | `Sensor_Health` | sensor/health | Device health metrics |
 | `Sensor_GPS` | sensor/gps | GPS location (lat/lon/altitude/speed/course/hdop/satellites/UTC time) via NMEA serial module |
@@ -1292,6 +1293,40 @@ guard is also why none of the switched rails in "Switching power to peripherals"
 MODE bits are owned by the class and masked off whatever you pass, so a datasheet-literal
 `0x3FFF` also works.
 
+### Sensor_Sampled — the median of several readings (issue #236)
+
+`sensor/sampled.h`, between `Sensor_Float` and its two users, `Sensor_Analog` and
+`Sensor_Ultrasonic`. It replaced two separate medians - `Sensor_Analog::readMedian()` and the ping
+loop in `Sensor_HCSR04::readFloat()` - which did the same sort but differed in sample type, count,
+even-count rule and whether a bad reading could be dropped.
+
+A subclass supplies `bool readRaw(int &raw)`: one reading, **already sanity-checked** - false for
+a no-echo ping, a pinned ADC, anything out of range - and printing its own per-reading debug.
+`readValidateConvert()` is then:
+
+```
+readRaw() up to maxReads times, gapMs apart, keep the good ones, stop at `wanted`
+  -> median as an int (even count: mean of the middle two, rounded down)
+  -> convert(int) -> validate(float) -> published, or nan if no reading was good
+```
+
+**Range checks go in `readRaw()`, not `validate()`.** The median of in-range readings is always in
+range, so checking each reading is enough, and it is what lets a bad reading be dropped (and
+another taken) instead of pulling the median. `validate(float)`, on the converted result, is left
+with "were there any good readings" - `NAN`. On `Sensor_Analog`, `readRaw()` is `readInt()`
+checked by `validate(int)`, so the irrigation repo's `Sensor_Tank`/`Sensor_Heatsink` and the
+library's Soil/DO/Voltage/Battery keep their overrides unchanged.
+
+`takeMedian(wanted, maxReads = wanted, gapMs = 0)`, chainable. With no call it is one
+`readRaw()`, which is `Sensor_Float`'s behaviour. `takeMedian(1, n)` is "retry until one good
+reading". `Sensor_HCSR04`'s constructor calls `takeMedian(SENSOR_HCSR04_SAMPLES,
+SENSOR_HCSR04_MAX_PINGS, SENSOR_HCSR04_INTERVAL_MS)`; a sketch calling it again overrides that.
+The buffer of `wanted` ints is allocated by `takeMedian()`, once, so there is no compile-time
+maximum (the old `SENSOR_ANALOG_MEDIAN_MAX`, and `SENSOR_ANALOG_MEDIAN_GAP_MS`, are gone).
+
+`SENSOR_SAMPLED_DEBUG` (turned on by `SENSOR_ANALOG_DEBUG` and `SENSOR_ULTRASONIC_DEBUG`) prints
+`<id>:`, then each subclass's per-reading output, then `- n good of m, median X -> value`.
+
 ### Sensor_DissolvedOxygen — and how to give a Sensor an input
 
 Extends `Sensor_Analog`, enabled by passing a pin (`SENSOR_DO_PIN` in the demo). Publishes mg/L.
@@ -1305,8 +1340,8 @@ Extends `Sensor_Analog`, enabled by passing a pin (`SENSOR_DO_PIN` in the demo).
 - `scale` is recomputed as `DO_saturation(T) / (V_saturation(T) * 1000)` whenever a new water
   temperature arrives (the `/1000` converts the table's µg/L to mg/L)
 
-Note the method names: `Sensor_Analog` replaces `Sensor_Float`'s chain with **int** versions —
-`readInt()`, `validate(int)`, `convert(int)` — so `readFloat()` is not involved at all.
+Note the method names: `Sensor_Analog` uses `Sensor_Sampled`'s **int** chain —
+`readInt()`, `validate(int)` (on each reading), `convert(int)` — so `readFloat()` is not involved at all.
 
 **This was the first `Sensor` with an `IN`** (`Sensor_ENS160` is the second), and there are
 three traps if you add another:
@@ -1782,9 +1817,9 @@ than one per cycle.
 
 ### Sensor_Ultrasonic, Sensor_UltrasonicModbus, Sensor_HCSR04 and Sensor_A01NYUB
 
-`Sensor_Ultrasonic` (`sensor/ultrasonic.h`) is the shared base: one `Sensor_Float` output in whole
+`Sensor_Ultrasonic` (`sensor/ultrasonic.h`) is the shared base, a `Sensor_Sampled`: one output in whole
 mm, published as `offset + raw * scale`, with `offset`/`scale` persisted and settable over MQTT.
-The subclasses only supply `readFloat()` (and a range check in `validate()`) — the raw distance in mm, or `NAN`. Until 2026-09-28
+The subclasses only supply `readRaw()` — one distance in whole mm, range-checked, or false. Until 2026-09-28
 the Modbus class was itself called `Sensor_Ultrasonic`; its build flags kept their
 `SENSOR_ULTRASONIC_` names. `SENSOR_ULTRASONIC_DEBUG` covers the base (and the Modbus class);
 `SENSOR_HCSR04_DEBUG` and `SENSOR_A01NYUB_DEBUG` turn it on as well.
@@ -1825,8 +1860,8 @@ frugal_iot.sensors->add(new Sensor_UltrasonicModbus("depth", "Depth", 2000, "blu
 The published value is `offset + raw * scale`, where `raw` is the register value in mm.
 `offset` and `scale` are persisted to LittleFS and settable over MQTT; `offset` is also
 editable in the captive portal (`scale` is not — `addNumber` emits `step=1`, so a
-fractional scale cannot be typed in). A failed read returns `NAN`, which
-`Sensor_Float::validate()` rejects, so nothing is published for that cycle.
+fractional scale cannot be typed in). A failed read makes `readRaw()` return false, so with no
+good reading the cycle publishes `nan`.
 
 The `HardwareSerial*` is a constructor argument rather than a `#define` because it is a
 C++ object, not a number — and note that ESP32-C3/S2 have no `Serial2`.
@@ -1840,10 +1875,12 @@ but was rejected: a timed-out ping returns 0 and its average/median modes fold t
 60 ms, and an echo pin of 0 means "single-pin mode", so GPIO0 cannot be ECHO.
 
 Each read pings `SENSOR_HCSR04_INTERVAL_MS` (60) apart, each waiting at most
-`SENSOR_HCSR04_TIMEOUT_US` (30000, about 5 m), drops the timeouts, and stops at
-`SENSOR_HCSR04_SAMPLES` (5) echoes or `SENSOR_HCSR04_MAX_PINGS` (3 × SAMPLES) pings, then takes the
-median. None back → `NAN`; outside `SENSOR_HCSR04_MIN_MM`..`_MAX_MM` (20..4000) is rejected by
-`validate()`. About 0.3 s of blocking when every ping echoes, 1.35 s at worst. The first SR04M-2
+`SENSOR_HCSR04_TIMEOUT_US` (30000, about 5 m), drops the timeouts and anything outside
+`SENSOR_HCSR04_MIN_MM`..`_MAX_MM` (20..4000), and stops at `SENSOR_HCSR04_SAMPLES` good echoes or
+`SENSOR_HCSR04_MAX_PINGS` pings, then takes the median - all through `Sensor_Sampled`, with
+`readRaw()` being one ping converted to whole mm at the current speed of sound. None good → `nan`.
+The blocking is up to `MAX_PINGS` × (`INTERVAL_MS` + `TIMEOUT_US`), so keep `MAX_PINGS` modest on a
+node that does anything else. The first SR04M-2
 tried (2026-11-02) echoed only 0-1 pings in 5, hence the retries; the debug output lists every
 ping's µs so a miss rate can be seen.
 
@@ -1851,10 +1888,10 @@ ping's µs so a miss rate can be seen.
 0.7 × V<sub>DD</sub> = 3.5 V. Not yet confirmed as the cause of those missed echoes; running it from 3V3
 should tell.
 
-**`ping()` is hand-timed, not `pulseIn`**, so that under `SENSOR_HCSR04_DEBUG` each ping shows µs,
-`0` (fired, no echo), `-` (never fired - ECHO did not rise) or `b` (ECHO still high, not triggered).
-At 3V3 an SR04M-2 showed mostly `-` (2026-11-13). Mitra's local `SAMPLES`/`MAX_PINGS` (10/1000) are
-why `pings` is a `uint16_t`.
+**`ping()` is hand-timed, not `pulseIn`**, so that under `SENSOR_HCSR04_DEBUG` each ping shows µs
+(prefixed `r` if out of range), `0` (fired, no echo), `-` (never fired - ECHO did not rise) or `b`
+(ECHO still high, not triggered). At 3V3 an SR04M-2 showed mostly `-` (2026-11-13). Mitra's local
+`SAMPLES`/`MAX_PINGS` (10/1000) are why `maxReads` is a `uint16_t`.
 
 **A wall beside a single-transducer face gives a fixed false reading** (SR04M-2, bench, 2026-11):
 inside a cap or the top of a 100 mm pipe it read 230-280 mm whatever the distance - the walls are
@@ -1894,17 +1931,17 @@ us->wireFrom(sht->temperature); // optional - temperature is its defaultInput()
 
 DFRobot's A01NYUB (SEN0313): waterproof, 28 cm - 7.5 m, 3.3-5 V, and it reports over a UART
 rather than by timing a pulse. It sends `0xFF H L SUM` continuously at 9600 8N1, where
-`mm = H*256 + L` and `SUM = (0xFF+H+L) & 0xFF`. `L` can itself be `0xFF`, so `readFloat()` slides a
+`mm = H*256 + L` and `SUM = (0xFF+H+L) & 0xFF`. `L` can itself be `0xFF`, so `readRaw()` slides a
 four-byte window and accepts only a window whose checksum matches. Each read discards the buffer
 (stale for any cycle over a few hundred ms - the `Sensor_GPS` approach), then returns the first good
-frame, or `NAN` after `SENSOR_A01NYUB_TIMEOUT_MS` (1000). `SENSOR_A01NYUB_MIN_MM`..`_MAX_MM`
-(280..7500) bound `validate()`. Freestanding.
+frame, or false after `SENSOR_A01NYUB_TIMEOUT_MS` (1000) or outside `SENSOR_A01NYUB_MIN_MM`..`_MAX_MM`
+(280..7500). Freestanding.
 
 The module's yellow **RX wire selects the mode, it is not a data input**: floating or high gives
 the filtered "processed" value (a frame every 150-300 ms), low gives the unfiltered real-time one.
 Leave it unconnected. So the class takes one pin, the ESP RX, and starts the UART with TX `-1` -
 `HardwareSerial::begin()` substitutes the UART's default pins only when both are negative, so no
-TX pin is claimed. No median and no temperature input, unlike `Sensor_HCSR04`: the module filters
+TX pin is claimed. No median by default and no temperature input, unlike `Sensor_HCSR04`: the module filters
 in processed mode, and is understood to compensate for temperature itself (not yet confirmed).
 
 The A02YYUW (3 cm - 4.5 m) uses the same frame and should work with
@@ -1924,7 +1961,7 @@ fallbacks for `DEFAULT_a01nyub_a01nyub_color`/`_max`.
 
 **To add another Modbus sensor**: subclass `Sensor_Float` (or whichever base fits), give it a
 `System_Modbus` member built from `(slave_id, bus)`, call `modbus.initialize()` in `setup()`,
-and make `readFloat()` a `modbus.readRegister(reg, &raw)` call. Then add its enabling flag to
+and make `readFloat()` a `modbus.readRegister(reg, &raw)` call (or, on a `Sensor_Sampled`, `readRaw()`). Then add its enabling flag to
 the `SYSTEM_MODBUS_WANT` derivation in `_settings.h`.
 
 ### Sensor_PM, Sensor_SDS011, Sensor_HM3301 — sensors that hold the node awake

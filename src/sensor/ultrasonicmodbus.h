@@ -55,7 +55,7 @@ class Sensor_UltrasonicModbus : public Sensor_Ultrasonic {
     System_Interface* powerInterface() override { return modbus.bus(); }
     uint16_t reg;
     void setup() override;
-    float readFloat() override;
+    bool readRaw(int &mm) override; // The register, in mm; false if the slave did not answer
 };
 #endif // SENSOR_ULTRASONIC_SLAVE_ID
 #endif // SENSOR_ULTRASONICMODBUS_H

@@ -14,11 +14,13 @@
  * and then hold ECHO high until the echo returns. The time ECHO is high is the round trip, so
  *     distance_mm = echo_us * speed_of_sound_m_per_s / 2000
  * Each read pings SENSOR_HCSR04_INTERVAL_MS apart (long enough for a stray echo from the last ping
- * to die away), drops the ones that timed out, and carries on until it has SENSOR_HCSR04_SAMPLES
- * echoes or has sent SENSOR_HCSR04_MAX_PINGS pings. It publishes the median of the echoes it got -
- * or "nan" if none came back. A module that answers every ping costs SAMPLES pings, as before;
- * one that misses some (the first SR04M-2 tried managed 0-1 in 5) gets more chances. Readings outside SENSOR_HCSR04_MIN_MM ..
- * SENSOR_HCSR04_MAX_MM are rejected too.
+ * to die away), drops the ones that timed out or fell outside SENSOR_HCSR04_MIN_MM ..
+ * SENSOR_HCSR04_MAX_MM, and carries on until it has SENSOR_HCSR04_SAMPLES good echoes or has sent
+ * SENSOR_HCSR04_MAX_PINGS pings. It publishes the median of the echoes it got - or "nan" if none
+ * came back. A module that answers every ping costs SAMPLES pings; one that misses some (the first
+ * SR04M-2 tried managed 0-1 in 5) gets more chances. The loop and the median are Sensor_Sampled's
+ * (sensor/sampled.h) - this class supplies one ping, as readRaw(), and the constructor calls
+ * takeMedian(SAMPLES, MAX_PINGS, INTERVAL_MS), which a sketch can call again to override.
  *
  * Temperature: the speed of sound is 331.3 + 0.606 * T m/s, about 0.17% per degree C - 3.4cm at
  * 2m for a 10 degree error, which matters for the depth of a tank. So there is a wireable
@@ -82,8 +84,9 @@
  * divider when powered from 3V3.
  *
  * Blocking: roughly SENSOR_HCSR04_SAMPLES * SENSOR_HCSR04_INTERVAL_MS per read when every ping
- * echoes - 0.3s at the defaults. At worst, when nothing echoes, MAX_PINGS * (INTERVAL_MS +
- * TIMEOUT_US) - 15 * 90ms = 1.35s at the defaults.
+ * echoes - 0.6s at the defaults. At worst, when nothing echoes, MAX_PINGS * (INTERVAL_MS +
+ * TIMEOUT_US) - 1000 * 90ms = 90s at the defaults, so lower MAX_PINGS on a node that does
+ * anything else.
  *
  * Output published to MQTT - see sensor/ultrasonic.h for offset and scale:
  *   <id>/<id>          - distance in mm (offset + raw * scale)
@@ -94,13 +97,14 @@
  *   (the library reads no pin flags - the pins are constructor arguments; examples/ultrasonic passes
  *    SENSOR_ULTRASONIC_TRIG_PIN and SENSOR_ULTRASONIC_ECHO_PIN)
  *   SENSOR_HCSR04_TRIGGER_US     (10)    - length of the TRIG pulse
- *   SENSOR_HCSR04_SAMPLES        (5)     - echoes wanted per read, median taken
- *   SENSOR_HCSR04_MAX_PINGS      (10*SAMPLES) - give up after this many pings
+ *   SENSOR_HCSR04_SAMPLES        (10)    - good echoes wanted per read, median taken
+ *   SENSOR_HCSR04_MAX_PINGS      (100*SAMPLES) - give up after this many pings
  *   SENSOR_HCSR04_INTERVAL_MS    (60)    - wait between pings
  *   SENSOR_HCSR04_TIMEOUT_US     (30000) - give up on an echo (30ms is about 5m)
  *   SENSOR_HCSR04_MIN_MM (20), SENSOR_HCSR04_MAX_MM (4000) - valid range
  *   SENSOR_HCSR04_DEFAULT_TEMPERATURE (20) - C, until the temperature input has a value
- *   SENSOR_HCSR04_DEBUG            - Serial debug output
+ *   SENSOR_HCSR04_DEBUG            - Serial debug output: each ping's us ("r" before it if out of
+ *                                    range), 0 no echo, - not fired, b busy; then the median
  */
 
 #ifndef SENSOR_HCSR04_H
@@ -165,8 +169,7 @@ class Sensor_HCSR04 : public Sensor_Ultrasonic {
     void setup() override;
     void discover() override;
     void dispatch(System_Message &msg) override;
-    float readFloat() override;       // Median distance in mm, or NAN if no echo came back
-    bool validate(float mm) override; // Within the module's rated range
+    bool readRaw(int &mm) override;   // One ping: whole mm, false unless it echoed within MIN_MM..MAX_MM
     Sensor_HCSR04_Ping ping(uint32_t &us); // One ping; us is the round trip, 0 unless HCSR04_PING_ECHO
     float speedOfSound();             // m/s at the current temperature input
 };
