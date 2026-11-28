@@ -1782,6 +1782,14 @@ Enabled by `SYSTEM_MODBUS_WANT`, which `_settings.h` derives from any sensor tha
 transceiver auto-switches direction), `SYSTEM_RS485_RE_PIN` (0xFF = tied to DE),
 `SYSTEM_RS485_BAUD` (9600), `SYSTEM_MODBUS_RETRY_CYCLES` (10), `SYSTEM_MODBUS_DEBUG`.
 
+**`System_RS485::scan(slave_id)`** prints everything a slave will say about itself - the two
+identification functions, holding registers 0x00-0x1F, 0x100-0x107, 0x200-0x207, 0x7D0-0x7D7 and
+input registers 0x00-0x1F, each as a value, an exception or silence - for fingerprinting an
+unlabelled probe. It sends its own frames (CRC and all) rather than using ModbusMaster, whose fixed
+2 s timeout would make a sweep of mostly-silent registers take minutes:
+`SYSTEM_MODBUS_SCAN_TIMEOUT_MS` (200) per request, `SYSTEM_MODBUS_SCAN_GAP_MS` (100) between them.
+Blocking, ~15-25 s - call it once from `setup()` after `frugal_iot.setup()`, never from `loop()`.
+
 **Timing.** `ModbusMaster::ku16MBResponseTimeout` is `static const uint16_t = 2000` —
 compile-time, no setter — so a slave that does not answer blocks `loop()` for a full 2 s.
 Fine for a device that is really there (the watchdog is 180 s), but it would be paid every
@@ -2026,8 +2034,8 @@ boundary at 0xFFFF (-0.1 °C) and both ends of the datasheet range.
 
 ```cpp
 System_RS485* rs485 = new System_RS485(&Serial2);   // one transceiver, shared
-frugal_iot.sensors->add(new Sensor_SoilModbus("soil1", "Sector 1", 1, rs485, true));
-frugal_iot.sensors->add(new Sensor_SoilModbus("soil2", "Sector 2", 2, rs485, true));
+frugal_iot.sensors->add(new Sensor_SoilModbus("soilmodbus1", "Sector 1", 2, Sensor_SoilModbus::MOISTURE_FIRST, rs485, true));
+frugal_iot.sensors->add(new Sensor_SoilModbus("soilmodbus2", "Sector 2", 3, Sensor_SoilModbus::TEMP_FIRST, rs485, true));
 ```
 
 **Slave ids are constructor arguments, not a build flag.** `Sensor_UltrasonicModbus` is enabled by
@@ -2047,6 +2055,43 @@ a value from one moment with a value from another.
 
 `SENSOR_SOILMODBUS_REGISTER` (default `0x0000`) moves the pair, since DFRobot's soil range varies
 by part - some add conductivity and pH.
+
+**The register order is a required constructor argument, `MOISTURE_FIRST` or `TEMP_FIRST`.** The
+first probe tried on hardware (fiot02, 2026-11-28, a cheap unlabelled one - likely what most users
+buy) put temperature first: raw `293,34` in air was 29.3 °C beside an SHT at 30.6 °C and 3.4 %
+moisture, and in warm water the moisture landed in the temperature slot and failed `validate()`.
+OSPIT's probes put moisture first. It has no default, and the old five-argument constructor is
+`= delete`d with a comment saying what to add, because:
+
+- **The numbers cannot tell you.** Moisture is 0..1000 raw, temperature -400..850, so almost every
+  reading fits either. Only a negative (temperature) or >850 (moisture) is decisive, and ordinary
+  soil gives neither. Comparing with another thermometer works on a bench and silently swaps the
+  values in a field where soil and air differ.
+- **The probe cannot be asked.** `System_RS485::scan()` (added for this) on that probe: no answer
+  to 0x2B Read Device Identification, "illegal function" to 0x11 Report Server ID and to every
+  input register (function 0x04), only 0x0000/0x0001 non-zero among holding registers 0x00-0x0F,
+  and a fixed-looking 0x1100, 0x1200, 0x1400, 0x3700, 0x3800, 0x3900 at 0x0010-0x0015. Nothing to
+  recognise a model by.
+
+It was briefly a build flag, `SENSOR_SOILMODBUS_TEMP_FIRST`; per probe is better as one bus can
+carry both kinds. Water tells them apart: the register that heads towards 1000 is moisture.
+
+**That probe cannot be provisioned.** 0x07D0 (`SENSOR_SOILMODBUS_IDREGISTER`), 0x0100 and 0x0200
+all answer "illegal address", and no register holds its address (1). So one such probe per bus,
+unless its address can be set some other way.
+
+**Its firmware is sloppy, which `scan()` allows for.** It ignores a request sent within ~15 ms of
+its last reply (`SYSTEM_MODBUS_SCAN_GAP_MS` is 100), and its exception replies put the last byte
+of the *request's* CRC, with the top bit set, where the function code belongs - `scan()` reports
+any well-formed exception and flags the function byte as malformed. ModbusMaster would call such a
+reply an invalid function (0xE1); in normal reads it does not matter, as only an exception carries
+it and reads are a cycle apart.
+
+**`no reply` versus `not asked`.** `System_Modbus::readRegisters()` returns false both when the
+read failed and on the `SYSTEM_MODBUS_RETRY_CYCLES` cycles it skips afterwards, and the debug line
+used to say `no reply` for both - so one failed read at boot (the probe still starting up after
+the rail came on) looked like nine more. `retry_countdown` is public so the sensor can tell them
+apart: a read that was really tried has just reset it to the full count.
 
 ## Available Actuators
 

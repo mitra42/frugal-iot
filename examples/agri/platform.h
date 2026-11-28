@@ -86,8 +86,11 @@
   // #define SENSOR_DS18B20_DEBUG
 #endif // S2_MINI_6
 
-// [env:c3_wedoo] - Tools > Board: ESP32C3 Dev Module
-#if defined(ARDUINO_ESP32C3_DEV) || defined(C3_WEDOO)
+#if (defined(C3_WEDOO) + defined(FIOT02)) > 1
+  #error "C3_WEDOO, FIOT02 are alternative settings for one board - define at most one"
+#endif
+// [env:c3_wedoo] - Tools > Board: ESP32C3 Dev Module. The default of 2 for this board
+#if (defined(ARDUINO_ESP32C3_DEV) && !defined(FIOT02)) || defined(C3_WEDOO)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_OTA_SUFFIX "c3_wedoo"
   #define ARDUINO_USB_MODE 1
@@ -103,6 +106,19 @@
   #define SENSOR_DS18B20_PIN 5
   #define SENSOR_DS18B20_0v_PIN 7
 #endif // ARDUINO_ESP32C3_DEV
+
+// [env:fiot02] - Tools > Board: ESP32C3 Dev Module, then -DFIOT02 in a build_opt.h beside the .ino (see README.md)
+#if defined(FIOT02)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_OTA_SUFFIX "fiot02"
+  #define ARDUINO_FIOT02 // this board - see _settings.h
+  #define ARDUINO_USB_MODE 1 // native USB on the USB-C, no USB-UART chip
+  #if !ARDUINO_USB_CDC_ON_BOOT // Serial = USB
+    #error "Set Tools > USB CDC On Boot > Enabled - this board has no USB-serial chip, so without it the Serial Monitor stays empty"
+  #endif
+  #define SENSOR_DS18B20_PIN 0 // SENS1, J2 pin 6, 4.7k pull-up (R18) fitted
+  #define SENSOR_SOIL_PIN 1 // SENS2, J2 pin 9, 100nF filter (C12) fitted
+#endif // FIOT02
 
 // [env:heltec_wifi_lora_32_V32] - Tools > Board: Heltec WiFi LoRa 32(V3)
 #if defined(ARDUINO_heltec_wifi_lora_32_V3) || defined(HELTEC_WIFI_LORA_32_V32)

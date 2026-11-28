@@ -300,6 +300,55 @@
   #endif
 #endif
 
+// Frugal-IoT sensor board V0.2 (frugal_iot_sensor_v02, github.com/mitra42/frugal-iot-hw-sensor).
+// Built on the stock esp32c3 variant (PlatformIO esp32-c3-devkitm-1, Arduino "ESP32C3 Dev Module");
+// these are its differences from that variant. The LED (GPIO8, plain, LOW-on) is in actuator/ledbuiltin.h.
+// Has to come before the I2C defaults below, and after platform.h, which defines ARDUINO_FIOT02 in the IDE.
+#ifdef ARDUINO_FIOT02
+  #ifndef I2C_SDA
+    #define I2C_SDA 6               // J2 pin 2; pull-ups on 3V3_SW
+  #endif
+  #ifndef I2C_SCL
+    #define I2C_SCL 7               // J2 pin 3
+  #endif
+  #ifndef SYSTEM_POWER0_PIN
+    #define SYSTEM_POWER0_PIN 5     // nRAIL_EN: LOW = 3V3_SW on - every sensor, the I2C pull-ups and RS485
+  #endif
+  #if !defined(SENSOR_BATTERY_PIN) && !defined(SENSOR_BATTERY_NONE)
+    #define SENSOR_BATTERY_PIN 3    // VBAT_SENSE
+  #endif
+  #ifndef SENSOR_BATTERY_VOLTAGE_DIVIDER
+    #define SENSOR_BATTERY_VOLTAGE_DIVIDER 2 // 1M / 1M
+  #endif
+  #ifdef SYSTEM_MODBUS_WANT
+    // RS485 (SP3485 fitted) on J3 pins 2 (A) / 3 (B). System_RS485 releases these pins in its
+    // powerDown() - the transceiver is on 3V3_SW, which they would otherwise back-power.
+    #ifndef SYSTEM_RS485_RX_PIN
+      #define SYSTEM_RS485_RX_PIN 20
+    #endif
+    #ifndef SYSTEM_RS485_TX_PIN
+      #define SYSTEM_RS485_TX_PIN 21
+    #endif
+    #ifndef SYSTEM_RS485_DE_PIN
+      #define SYSTEM_RS485_DE_PIN 10  // HIGH = transmit; RE tied to DE; pulled to receive at reset
+    #endif
+    #ifndef SYSTEM_RS485_UART
+      #define SYSTEM_RS485_UART Serial1 // Serial is the USB
+    #endif
+  #else
+    /* Not using RS485: GPIO20/21 are UART0, which the ROM bootloader leaves as RX and a TX idling
+     * HIGH. Through the transceiver's input diodes that held the "off" 3V3_SW rail at 2.28V in
+     * deep sleep. See SYSTEM_RELEASE_PINS in system/power.h.
+     */
+    #ifndef SYSTEM_RELEASE_PINS
+      #define SYSTEM_RELEASE_PINS 20, 21
+    #endif
+  #endif
+  // Sensor inputs, not defaulted - set per sketch: SENS1 = GPIO0 (J2 pin 6, 4.7k pull-up fitted, e.g.
+  // DS18B20), SENS2 = GPIO1 (J2 pin 9, 100nF filter fitted, e.g. analog soil), and spares on J13:
+  // GPIO2 (strapping pin, must not be pulled low at reset) and GPIO4.
+#endif
+
 // A number of sensors will want to default to the boards I2C, 
 // But some boards have the pre-defined SDA and SCL wrong
 // So .... these settings define I2C_SDA and I2C_SCL so that a library can be explicit about 

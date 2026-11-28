@@ -30,6 +30,7 @@ Hand-edit freely — nothing regenerates this.
 | LOLIN C3 Mini + 72x40 OLED | `esp32c3_oled_72x40` | `lolin_c3_mini` / `lolin_c3_pico` | `ARDUINO_LOLIN_C3_MINI`<br>env adds `-D ARDUINO_C3_OLED_72x40` | **LOLIN C3 Mini** / `lolin_c3_mini` | `ARDUINO_LOLIN_C3_MINI` |
 | Sonoff Basic (R2) | `r2` | `sonoff_basic` | `ARDUINO_ESP8266_SONOFF_BASIC` | **ITEAD Sonoff** / `itead`<br>Model = **ITEAD Sonoff Basic** | `ARDUINO_ESP8266_SONOFF_BASIC` |
 | Sonoff Basic R4 | `r4` | `esp32-c3-devkitm-1` / `esp32c3` | `ARDUINO_ESP32C3_DEV`<br>env adds `-D ARDUINO_SONOFF_BASICR4` | **ESP32C3 Dev Module** / `esp32c3` | `ARDUINO_ESP32C3_DEV` |
+| Frugal-IoT sensor board V0.2 (`frugal_iot_sensor_v02`) | `fiot02` | `esp32-c3-devkitm-1` / `esp32c3` | `ARDUINO_ESP32C3_DEV`<br>env adds `-D ARDUINO_FIOT02` | **ESP32C3 Dev Module** / `esp32c3`<br>USB CDC On Boot = **Enabled** | `ARDUINO_ESP32C3_DEV` |
 
 † PlatformIO's `platform-espressif8266` is not installed here, so these could not be read from a
 board JSON. They are the Arduino core's `build.board`, which the PlatformIO definition mirrors, and
@@ -37,8 +38,8 @@ they agree with `board_defines` — inference, not measurement.
 
 ‡ Board JSON local to `examples/gps/boards/` - see Loose ends. No env currently needs `; PIO ONLY`.
 The Sonoff R4 and Frugal-IoT V0.2 used to need local variants (`examples/sonoff/variants/sonoff_basicr4`,
-and a `frugal_iot_v02` one); their few pin differences now live in the library under
-`ARDUINO_SONOFF_BASICR4` / `ARDUINO_FRUGAL_IOT_V02` on the stock `esp32c3` variant, so both
+and a `frugal_iot_v02` one for the sensor board); their few pin differences now live in the library under
+`ARDUINO_SONOFF_BASICR4` / `ARDUINO_FIOT02` (`_settings.h`, `actuator/ledbuiltin.h`) on the stock `esp32c3` variant, so both
 toolchains build them. The R4's variant file is kept for a PR to arduino-esp32.
 
 ## The board guards

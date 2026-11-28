@@ -31,10 +31,13 @@ Or from a terminal: `pio run -e c3_pico -t upload -t monitor`
 | NodeMCU-32S | `nodemcu-32s` |  |
 | LOLIN C3 Mini | `c3_oled_72x40` |  |
 | Nologo ESP32C3 Super Mini | `supermini` |  |
+| ESP32C3 Dev Module | `fiot02` |  |
 | LOLIN(WEMOS) D1 mini Pro | `d1_mini_pro` |  |
 | LOLIN(WEMOS) D1 R2 & mini | `d1_mini` |  |
 | LOLIN(WEMOS) D1 R2 & mini | `d1_mini_4x` | `D1_MINI_4X` |
 | Heltec WiFi LoRa 32(V3) | `heltec_wifi_lora_32_V32` |  |
+
+For `fiot02`, also set **Tools > USB CDC On Boot > Enabled**, or the Serial Monitor stays empty.
 
 ## Next steps
 
