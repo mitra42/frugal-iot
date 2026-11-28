@@ -30,8 +30,8 @@ Control_Blinken::Control_Blinken (const char* const id, const char * const name,
   #endif
 };
 
-void Control_Blinken::timer_set(unsigned long secs) {
-  blink_next_ms = millis() + secs*1000;
+void Control_Blinken::timer_set(unsigned long ms) {
+  blink_next_ms = millis() + ms;
   //frugal_iot.powercontroller->timer_set(timer_index, secs); // Alternative if want sleep safe timer
 }
 bool Control_Blinken::timer_expired() {
@@ -41,8 +41,8 @@ bool Control_Blinken::timer_expired() {
 
 void Control_Blinken::act() {
   // If calling act, then we know blinkSpeed changed
-  blinkOn = inputs[0]->floatValue();
-  blinkOff = inputs[1]->floatValue();
+  blinkOn = inputs[0]->floatValue() * 1000; // inputs are seconds, blinkOn/blinkOff are ms
+  blinkOff = inputs[1]->floatValue() * 1000;
   timer_set( outputs[0]->boolValue() ? blinkOn : blinkOff);
 }
 
