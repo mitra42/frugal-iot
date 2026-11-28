@@ -36,6 +36,16 @@
   #define SYSTEM_POWER0_PIN PIN_NONE
 #endif
 
+/* SYSTEM_RELEASE_PINS - optional, a comma-separated list of GPIOs to set as inputs, pulled down,
+ * at the very start of pre_setup(), e.g. -D 'SYSTEM_RELEASE_PINS=20,21'. Undefined: nothing is done.
+ *
+ * For pins that something other than this code leaves driven - typically the ROM bootloader's
+ * UART TX, which idles HIGH - and that would back-power a switched rail through a chip's input
+ * protection diodes while the rail is off (the Frugal-IoT sensor board V0.2 held its "off" 3V3_SW
+ * at 2.28V that way in deep sleep). Only list pins nothing else uses: a pin owned by a bus should
+ * be released by that bus's powerDown() instead, as System_RS485 does.
+ */
+
 /* How long to let a rail settle after switching it on, before talking to anything on it.
  *
  * In the header rather than power.cpp because System_Frugal::setup() waits the same amount after

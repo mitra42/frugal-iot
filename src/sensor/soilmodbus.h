@@ -8,14 +8,37 @@
  * is what OSPIT's modbr.lua reads (`string.char(node, 0x03, 0, 0, 0, 2)`, then `h_raw/10` and a
  * sign-corrected `t_raw/10`), and this class is a direct port of that reading.
  *
+ * ---------------------------------------------------------------------------------------------
+ * Register order - the sketch must say, per probe
+ *
+ * Not every probe sold as "RS485 soil moisture" agrees on the order. The first one tried on
+ * hardware (2026-11-28, a cheap unlabelled probe) put TEMPERATURE first: in air it read
+ * raw=293,34, i.e. 29.3C beside an SHT at 30.6C and 3.4% moisture, and in warm water the moisture
+ * landed in the temperature slot and failed validation. OSPIT's probes put moisture first.
+ *
+ * It cannot be detected. The two ranges (moisture 0..1000, temperature -400..850) overlap almost
+ * entirely, so the numbers alone cannot say. And the probe cannot be asked: System_RS485::scan()
+ * found no answer to either Modbus identification function (0x11, 0x2B), and nothing in its
+ * registers that identifies it. So the order is a constructor argument with NO default, and the
+ * old constructor is deleted - a sketch that does not choose does not compile. It is per probe,
+ * not a build flag, so a bus can mix the two kinds.
+ *
+ * To tell which you have, turn on SENSOR_SOILMODBUS_DEBUG and put the probe in water: the raw
+ * value that heads towards 1000 (100%) is moisture. In air, the one close to the air temperature
+ * (x10) is temperature.
+ *
+ * That same probe has no address register at SENSOR_SOILMODBUS_IDREGISTER (0x07D0 answers
+ * "illegal address"), nor at 0x0100 or 0x0200, so provision() cannot renumber it - one probe of
+ * that kind per bus, unless its address can be changed some other way.
+ *
  * One instance per probe, each with its own slave id, all sharing one System_RS485 - which is the
  * point of RS485 being multi-drop. That differs from Sensor_UltrasonicModbus, which is enabled by
  * SENSOR_ULTRASONIC_SLAVE_ID because a node has one of those; here a node has one per irrigation
  * sector, so the ids are constructor arguments and SENSOR_SOILMODBUS_WANT turns the class on.
  *
  *   System_RS485* rs485 = new System_RS485(&Serial2);
- *   frugal_iot.sensors->add(new Sensor_SoilModbus("soil1", "Sector 1", 1, rs485, true));
- *   frugal_iot.sensors->add(new Sensor_SoilModbus("soil2", "Sector 2", 2, rs485, true));
+ *   frugal_iot.sensors->add(new Sensor_SoilModbus("soilmodbus1", "Sector 1", 2, Sensor_SoilModbus::MOISTURE_FIRST, rs485, true));
+ *   frugal_iot.sensors->add(new Sensor_SoilModbus("soilmodbus2", "Sector 2", 3, Sensor_SoilModbus::TEMP_FIRST, rs485, true));
  *
  * A probe that does not answer publishes "nan" on both outputs rather than leaving stale readings
  * standing - see "Invalid readings" in CLAUDE.md. That is the same signal OSPIT carries as -127,
@@ -78,8 +101,17 @@
 
 class Sensor_SoilModbus : public Sensor {
   public:
-    Sensor_SoilModbus(const char* const id, const char * const name, uint8_t slave_id,
+    // Which of the probe's two registers holds which value - see "Register order" in the header comment
+    enum Order : uint8_t { MOISTURE_FIRST, TEMP_FIRST };
+    Sensor_SoilModbus(const char* const id, const char * const name, uint8_t slave_id, Order order,
       System_RS485* bus, const bool retain, uint16_t reg = SENSOR_SOILMODBUS_REGISTER);
+    /* The constructor before 2026-11-28, without an Order. Deleted rather than defaulted: probes
+     * disagree on the order, a cheap one cannot be asked, and the wrong guess publishes plausible
+     * numbers. If the compiler sent you here, add Sensor_SoilModbus::MOISTURE_FIRST or
+     * Sensor_SoilModbus::TEMP_FIRST after the slave id - the header comment says how to tell.
+     */
+    Sensor_SoilModbus(const char* const id, const char * const name, uint8_t slave_id,
+      System_RS485* bus, const bool retain, uint16_t reg = SENSOR_SOILMODBUS_REGISTER) = delete;
     // Its own outputs rather than a shared temperature+humidity base - see "There is no
     // Sensor_HT" in CLAUDE.md
     OUTfloat* humidity;
@@ -100,6 +132,7 @@ class Sensor_SoilModbus : public Sensor {
     // powerPins() applies to the shared RS485 bus, not to this slave - see system/interface.h
     System_Interface* powerInterface() override { return modbus.bus(); }
     uint8_t slave_id;     // Kept here too - provision() needs it, and it is what gets written
+    Order order;
     uint16_t reg;
     /* Every probe constructed, in construction order - which is the order sectors were added, and
      * so the order a person plugs probes in. Only used by autoProvision().

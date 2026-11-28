@@ -53,6 +53,7 @@
 #include "system/power.h"
 #include "system/interface.h"
 #include "misc.h" // pinsPowerUp / pinsPowerDown - System_Power is not a System_SensorActuator
+#include <initializer_list> // for (pin : {SYSTEM_RELEASE_PINS})
 #ifdef ESP32
   #include "driver/gpio.h" // gpio_deep_sleep_hold_en
 #endif
@@ -320,6 +321,15 @@ void System_Power::checkLevel() {
  * setup(). See SYSTEM_POWER3v3_PIN in power.h.
  */
 void System_Power::pre_setup() {
+  #ifdef SYSTEM_RELEASE_PINS // See power.h - pins left driven by e.g. the ROM, that would back-power a rail
+    for (const uint8_t pin : {SYSTEM_RELEASE_PINS}) {
+      #ifdef ESP32
+        pinMode(pin, INPUT_PULLDOWN);
+      #else
+        pinMode(pin, INPUT); // ESP8266 has no pull-downs, except on GPIO16
+      #endif
+    }
+  #endif
   #ifdef ESP8266 // The timers and the clock across deep sleep - see TIMER_LENGTH above
     if (wokeFromDeepSleep()) {
       struct timeval tv; // The clock, from the time the wake was due

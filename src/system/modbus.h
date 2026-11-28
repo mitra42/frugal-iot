@@ -83,6 +83,14 @@
 #ifndef SYSTEM_MODBUS_RETRY_CYCLES
   #define SYSTEM_MODBUS_RETRY_CYCLES 10
 #endif
+#ifndef SYSTEM_MODBUS_SCAN_TIMEOUT_MS
+  #define SYSTEM_MODBUS_SCAN_TIMEOUT_MS 200 // Per request in System_RS485::scan() - a reply at 9600 baud is ~10ms
+#endif
+#ifndef SYSTEM_MODBUS_SCAN_GAP_MS
+  // Between requests in scan(). A cheap soil probe (2026-11-28) ignored every request sent ~15ms
+  // after its last reply, so every second register in a sweep came back silent.
+  #define SYSTEM_MODBUS_SCAN_GAP_MS 100
+#endif
 
 /* The pins that switch power to the bus - the transceiver and, on most installations, the probes
  * on it too. An RS485 probe is typically fed from the same pair of wires that carry the data, so
@@ -104,6 +112,12 @@ class System_RS485 : public System_Interface {
       uint8_t de_pin = SYSTEM_RS485_DE_PIN, uint8_t re_pin = SYSTEM_RS485_RE_PIN,
       uint32_t baud = SYSTEM_RS485_BAUD);
     void initialize() override;  // Idempotent - every device on the bus calls it from its own setup()
+    /* Also releases the UART pins, and always reports the bus as needing initialize() again.
+     * With the transceiver on a switched rail, a TX idling HIGH (and a pulled-up RX) would
+     * back-power it through its input diodes while the rail is "off" - see SYSTEM_RELEASE_PINS in
+     * system/power.h for the same problem on a board not using RS485.
+     */
+    bool powerDown() override;
     // Blocking. Returns true on success, after which responseBuffer() holds the values.
     bool readHoldingRegisters(uint8_t slave_id, uint16_t reg, uint16_t count);
     /* Modbus function 0x06, write one holding register. Blocking, true on success.
@@ -116,6 +130,19 @@ class System_RS485 : public System_Interface {
     bool writeSingleRegister(uint8_t slave_id, uint16_t reg, uint16_t value);
     uint16_t responseBuffer(uint8_t i);
     uint8_t lastResult() { return last_result; }
+    /* Print everything a slave will say about itself - for identifying an unlabelled probe.
+     *
+     * Tries the two standard identification functions (0x11 Report Server ID, 0x2B/0x0E Read
+     * Device Identification), which ModbusMaster does not implement, then reads holding registers
+     * 0x0000-0x001F, 0x0100-0x0107, 0x0200-0x0207 and 0x07D0-0x07D7 and input registers 0x0000-0x001F one at a time, printing
+     * the value, the exception, or "-" for silence. The pattern of which registers exist is a
+     * fingerprint for telling probe families apart when there is no model number to read.
+     *
+     * Sends its own frames with a SYSTEM_MODBUS_SCAN_TIMEOUT_MS wait, rather than going through
+     * ModbusMaster, whose fixed 2s timeout would make a sweep of mostly-silent registers take
+     * minutes. Blocking - for a one-off in setup(), not for loop().
+     */
+    void scan(uint8_t slave_id);
   protected:
     ModbusMaster node; // One per bus - re-bound to a slave id before each transaction
     HardwareSerial* serial;
@@ -126,6 +153,9 @@ class System_RS485 : public System_Interface {
     uint32_t baud;
     uint8_t last_result = 0;
     void txEnable(bool on);
+    // One raw request/response for scan(): appends the CRC, returns the bytes received (0 = silence)
+    uint8_t rawTransaction(uint8_t* frame, uint8_t len, uint8_t* resp, uint8_t maxlen);
+    void scanOne(uint8_t slave_id, uint8_t fn, uint16_t reg);
     // ModbusMaster's callbacks are plain void(*)() with nowhere to pass an instance, so the
     // bus currently mid-transaction is parked in a static that the two trampolines read.
     // Safe with more than one bus because readHoldingRegisters() sets it around each - and
@@ -142,6 +172,9 @@ class System_Modbus {
     void initialize();  // Brings up the underlying bus
     // True while the slave is answering. False suppresses most transactions - see "Timing".
     bool connected = false;
+    // Cycles still to skip before retrying a silent slave. Set to SYSTEM_MODBUS_RETRY_CYCLES by
+    // a failed read, so a caller can tell "asked, no answer" from "not asked this cycle".
+    uint8_t retry_countdown = 0;
     // Read one holding register into *value. False if the read failed or was skipped.
     bool readRegister(uint16_t reg, uint16_t* value);
     /* Read `count` consecutive holding registers into out[0..count-1].
@@ -162,7 +195,6 @@ class System_Modbus {
   protected:
     uint8_t slave_id;
     System_RS485* _bus;
-    uint8_t retry_countdown = 0; // Cycles still to skip before retrying a silent slave
 };
 
 #endif // SYSTEM_MODBUS_WANT

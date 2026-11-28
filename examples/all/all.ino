@@ -158,8 +158,9 @@ void setup() {
     #ifndef SENSOR_ULTRASONIC_SLAVE_ID // Otherwise share the bus built just above
       System_RS485* rs485 = new System_RS485(&Serial1);
     #endif
-    frugal_iot.sensors->add(new Sensor_SoilModbus("soil1", "Sector 1", 1, rs485, true));
-    frugal_iot.sensors->add(new Sensor_SoilModbus("soil2", "Sector 2", 2, rs485, true));
+    // The order of the probe's two values has to be chosen per probe - see sensor/soilmodbus.h
+    frugal_iot.sensors->add(new Sensor_SoilModbus("soilmodbus1", "Sector 1", 1, Sensor_SoilModbus::MOISTURE_FIRST, rs485, true));
+    frugal_iot.sensors->add(new Sensor_SoilModbus("soilmodbus2", "Sector 2", 2, Sensor_SoilModbus::MOISTURE_FIRST, rs485, true));
   #endif
 
   // ========= Actuators  ==============

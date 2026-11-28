@@ -7,16 +7,17 @@
 #include <Arduino.h>
 #include "Frugal-IoT.h" // For frugal_iot
 
-#define SENSOR_SOILMODBUS_COUNT 2 // Moisture then temperature, consecutive
+#define SENSOR_SOILMODBUS_COUNT 2 // Moisture and temperature, consecutive - which first is `order`
 
 Sensor_SoilModbus::Sensor_SoilModbus(const char* const id, const char * const name, uint8_t slave_id,
-  System_RS485* bus, const bool retain, uint16_t reg)
+  Order order, System_RS485* bus, const bool retain, uint16_t reg)
   : Sensor(id, name, retain),
     humidity(new OUTfloat(id, "humidity", "Soil Moisture", 0, 1, IO_DEFAULTS(soilmodbus_humidity), false)),
     temperature(new OUTfloat(id, "temperature", "Soil Temperature", 0, 1,
       IO_DEFAULTS(soilmodbus_temperature), false)),
     modbus(slave_id, bus),
     slave_id(slave_id),
+    order(order),
     reg(reg)
   {
     humidity->unit = "%";
@@ -115,7 +116,15 @@ void Sensor_SoilModbus::readValidateConvertSet() {
     // whether to open a valve needs to know the difference between "still 40%" and "no idea".
     setOutputsInvalid();
     #ifdef SENSOR_SOILMODBUS_DEBUG
-      Serial.print(id); Serial.println(F(": no reply"));
+      // readRegisters() also returns false on the cycles it skips after a silent read. A read
+      // that was actually tried and failed has just reset the countdown to its full value.
+      Serial.print(id);
+      if (modbus.retry_countdown == SYSTEM_MODBUS_RETRY_CYCLES) {
+        Serial.println(F(": no reply"));
+      } else {
+        Serial.print(F(": not asked, retrying in ")); Serial.print(modbus.retry_countdown + 1);
+        Serial.println(F(" cycles"));
+      }
     #endif
     #ifdef SENSOR_SOILMODBUS_AUTOPROVISION
       // A sector with no probe is the only reason to go looking for an unprovisioned one
@@ -124,8 +133,9 @@ void Sensor_SoilModbus::readValidateConvertSet() {
   } else {
     // Both registers are scaled by ten. Temperature is signed two's complement - without the
     // correction a probe below freezing reads as about +6500C.
-    const float humy = raw[0] / 10.0f;
-    const int16_t t_signed = (int16_t)raw[1];
+    const bool temp_first = (order == TEMP_FIRST);
+    const float humy = raw[temp_first ? 1 : 0] / 10.0f;
+    const int16_t t_signed = (int16_t)raw[temp_first ? 0 : 1];
     const float temp = t_signed / 10.0f;
     #ifdef SENSOR_SOILMODBUS_DEBUG
       Serial.print(id); Serial.print(F(" raw=")); Serial.print(raw[0]);
