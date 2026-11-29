@@ -126,6 +126,7 @@ Menu_Display_OLED	KEYWORD2
 PromoteToNetworkManager	KEYWORD2
 RSSI	KEYWORD2
 SSID	KEYWORD2
+Sensor_DS18B20	KEYWORD2
 StringValue	KEYWORD2
 acceptPayload	KEYWORD2
 ack	KEYWORD2
@@ -321,6 +322,7 @@ queueLoopback	KEYWORD2
 queuedMessage	KEYWORD2
 queuedSubscribe	KEYWORD2
 quickAdvertise	KEYWORD2
+rawTransaction	KEYWORD2
 reQueueSubscriptions	KEYWORD2
 reSubscribeAll	KEYWORD2
 read	KEYWORD2
@@ -357,6 +359,7 @@ rowText	KEYWORD2
 rows	KEYWORD2
 rssi_to_bars	KEYWORD2
 scan	KEYWORD2
+scanOne	KEYWORD2
 screen	KEYWORD2
 send	KEYWORD2
 send1read	KEYWORD2
