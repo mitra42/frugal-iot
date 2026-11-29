@@ -11,16 +11,22 @@ Actuator_Digital_Expander::Actuator_Digital_Expander(const char * const id, cons
   invert(invert)
 { }
 
-/* Called before the config is read, as Actuator_Digital's is. Off is the safe state for a cold
- * boot; after a warm reboot or a deep sleep the chip's own state is kept - see configureOutput().
- * Either way Actuator_Digital::setup() then act()s with the restored value.
+/* Called from writeOutput() and does anything only the first time, as Actuator_Digital's does - so
+ * immediately before the first write, which is the restored value (or the default). Off is the
+ * safe state for a cold boot; after a warm reboot or a deep sleep the chip's own state is kept -
+ * see configureOutput().
  */
 void Actuator_Digital_Expander::beginOutput() {
+  if (output_begun) {
+    return;
+  }
+  output_begun = true;
   expander->initialize();
   expander->configureOutput(expander_pin, invert); // OFF, as a level: LOW unless inverted
 }
 
 void Actuator_Digital_Expander::writeOutput(const bool on) {
+  beginOutput(); // First write only
   expander->writeBit(expander_pin, on != invert);
 }
 

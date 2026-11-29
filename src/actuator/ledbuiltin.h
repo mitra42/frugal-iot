@@ -119,7 +119,7 @@ class Actuator_Ledbuiltin : public Actuator_Digital {
     Actuator_Ledbuiltin(const uint8_t p, uint8_t brightness = 255, const char* color = "0xFFFFFF");
     IN* defaultInput() override { return input; } // "on" - color and brightness are settings. See System_Base
   protected:
-    void act() override;
+    void writeOutput(const bool on) override; // RGB or plain, inverted or not
     INuint16* brightness; // Brightness of LED  0-255  // TODO-INuint8
     #ifdef RGB_BUILTIN
       INcolor* color;

@@ -13,8 +13,8 @@
  * Holding is three things, and missing any one of them looks like it works until it does not:
  *   prepare()  gpio_hold_en() on the pin, before the sleep
  *   recover()  gpio_hold_dis(), then re-assert
- *   setup()    gpio_hold_dis() before pinMode - and this is the one that matters after a DEEP
- *              sleep. recover() IS reached on that path (System_Power::setup() calls it when
+ *   beginOutput()  gpio_hold_dis() before pinMode, on the first write - which is in setup(), after
+ *              the config is read - and this is the one that matters after a DEEP sleep. recover() IS reached on that path (System_Power::setup() calls it when
  *              wokeFromDeepSleep() says we woke rather than powered on), but the system group
  *              is set up LAST, so an actuator's own setup() has already run by then. A held pin
  *              silently ignores pinMode and digitalWrite, so releasing it late would be too late.
@@ -53,7 +53,8 @@ class Actuator_Digital : public Actuator {
      * something other than a GPIO - Actuator_Digital_Expander drives one bit of an I2C expander.
      * The lifecycle, and the ORDER of the steps in it, stays here; only what each step touches moves.
      */
-    virtual void beginOutput();           // Make the output usable - before the config is read
+    virtual void beginOutput();           // Make the output usable - from writeOutput(), first time only
+    bool output_begun = false;            // Set by beginOutput()
     virtual void writeOutput(const bool on); // Drive it - true is "on", inversion is the hardware's business
     virtual void holdOutput();            // Before a sleep, if preserve_during_sleep
     virtual void releaseOutput();         // After a light sleep, before re-asserting

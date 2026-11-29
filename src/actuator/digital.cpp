@@ -40,6 +40,7 @@ void Actuator_Digital::act() {
 }
 
 void Actuator_Digital::writeOutput(const bool on) {
+  beginOutput(); // First write only - see setup()
   digitalWrite(pin, on ? HIGH : LOW); // Relay pin on Wemos shield is NOT inverted
 }
 #pragma GCC diagnostic push
@@ -55,9 +56,14 @@ void Actuator_Digital::set(const bool v) {
 
 /* Make the GPIO an output, releasing any deep-sleep hold first.
  *
- * Called from setup() BEFORE Actuator::setup() reads the config - see the note there.
+ * Called from writeOutput(), and does anything only the first time - so the pin becomes an output
+ * immediately before its first write, which is the restored or default value. See setup().
  */
 void Actuator_Digital::beginOutput() {
+  if (output_begun) {
+    return;
+  }
+  output_begun = true;
   #ifdef ESP32
     /* Release any hold left by a deep sleep BEFORE touching the pin.
      *
@@ -91,20 +97,8 @@ void Actuator_Digital::beginOutput() {
 }
 
 void Actuator_Digital::setup() {
-  /* Initialize the output, BEFORE Actuator::setup() reads the config.
-   *
-   * Restoring a saved value dispatches it, and Actuator_Digital::set() calls act(), which
-   * digitalWrites the pin - see the note in set(). With the config read first, that write
-   * landed on a pin the peripheral manager still had as ESP32_BUS_TYPE_INIT, so the ESP32
-   * core refused it and logged "IO n is not set as GPIO". Harmless, since the act() below
-   * repeated the write, but it put a red error in every boot log of a board with a saved value.
-   *
-   * The previous ordering was justified with "set pin after reading config as may change",
-   * but `pin` is a constructor argument (digital.h) and nothing assigns it from config.
-   */
-  beginOutput();
-  Actuator::setup(); // Read config AFTER setup inputs, and now also after the pin is an output
-  act(); // Set the digital output to match initial conditions.
+  Actuator::setup(); // Reads the config - a restored value act()s, and since is the pin's first write will call beginOutput
+  act(); // The value if nothing was restored; otherwise writes the same value again
 }
 
 /* Before any sleep. Holding is harmless for a light sleep - the state would have survived anyway -
