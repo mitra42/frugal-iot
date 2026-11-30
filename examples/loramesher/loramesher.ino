@@ -2,6 +2,7 @@
  *  Frugal IoT example - LoRaMesher demo - a work in progress
  *
  * Optional:
+ * LORAMESHER_REMOTE_SHT_DEVICE: Full MQTT path prefix of the device publishing SHT temperature/humidity, defaults to this device
  *
  */
 
@@ -9,20 +10,15 @@
 #include "system/mqtt.h"
 
 #ifdef ACTUATOR_OLED_WANT
-  #include "control_oled_sht.h"
+  #include "control_oled_ht.h"
   #include "control/oled_loramesher.h"
   #include "control/carousel.h"
   Control_Carousel* carousel;
 #endif
 
-// Full MQTT path prefix of the device publishing SHT temperature/humidity
-#ifndef LORAMESHER_REMOTE_SHT_DEVICE
-  #define LORAMESHER_REMOTE_SHT_DEVICE "dev/lotus/esp32-ac3d7a" //TODO switch to the office one
-#endif
-
 // Change the parameters here to match your ...
 // organization, project, id, description
-System_Frugal frugal_iot("dev", "developers", "loramesher", "LoraMesher Node");
+System_Frugal frugal_iot(SYSTEM_FRUGAL_ORG, SYSTEM_FRUGAL_PROJECT, "loramesher", "LoraMesher Node");
 
 
 void setup() {
@@ -31,10 +27,6 @@ void setup() {
     frugal_iot.configure_battery(SENSOR_BATTERY_PIN); // Adds default battery sensor can specify (pin, Scale)
   #endif
 
-  frugal_iot.pre_setup(); // Encapsulate setting up and starting serial and read main config
-  // Override MQTT host, username and password if you have an "organization" other than "dev" (developers)
-  frugal_iot.configure_mqtt("frugaliot.naturalinnovation.org", "dev", "public");
-
   // Configure power handling - type, cycle_ms, wake_ms
   // power will be awake wake_ms then for the rest of cycle_ms be in a mode defined by type
   // Loop= awake all the time;
@@ -42,7 +34,18 @@ void setup() {
   // LightWiFi=Light + WiFi on (not working);
   // Modem=Modem sleep - works but negligable power saving
   // Deep - works but slow recovery and slow response to UX so do not use except for multi minute cycles.
-  frugal_iot.configure_power(Power_Loop, 30000, 30000); // Take a reading every 30 seconds - awake all the time
+  // Lora - sensors and WiFi off between readings, while LoRaMesher light-sleeps the CPU between its slots.
+  //   A node that turns out to be the gateway (it has MQTT) stays awake regardless.
+  frugal_iot.configure_power(Power_Lora, 600000, 30000); // A reading every 10 minutes, awake 30 seconds of it
+
+  frugal_iot.pre_setup(); // Encapsulate setting up and starting serial and read main config
+  // The node fetches its OWN broker credential rather than sharing the organization's password.
+  // Host and secret both come from platformio.ini; the secret belongs in the uncommitted
+  // <name>-local.ini, never in a sketch. Built with no secret, the node is refused and listed on
+  // the dashboard's Nodes card for an administrator to approve - that is by design.
+  // The shared-password form still works - comment the last line and uncomment this to go back:
+  //frugal_iot.configure_mqtt(SYSTEM_MQTT_HOST, SYSTEM_MQTT_USER, SYSTEM_MQTT_PASSWORD);
+  frugal_iot.configure_mqtt_enrolled(SYSTEM_MQTT_HOST, SYSTEM_MQTT_ENROL_SECRET);
 
   // actuator_oled and actuator_ledbuiltin added automatically on boards that have them.
 
@@ -55,17 +58,35 @@ void setup() {
     frugal_iot.system->add(frugal_iot.loramesher);
   */
 
-  #ifdef ACTUATOR_OLED_WANT
-    Control_Oled_SHT* cos = new Control_Oled_SHT("Control OLED SHT");
-    frugal_iot.controls->add(cos);
-    cos->temperature->wireTo(LORAMESHER_REMOTE_SHT_DEVICE "/sht/temperature");
-    cos->humidity->wireTo(LORAMESHER_REMOTE_SHT_DEVICE "/sht/humidity");
-    cos->battery->wireTo(LORAMESHER_REMOTE_SHT_DEVICE "/battery/battery");
+  // Add sensors, actuators and controls - before the displays, so they can be wired to them
+  #ifdef SENSOR_SHT_WANT
+    Sensor_SHT* sht = new Sensor_SHT("SHT", SENSOR_SHT_ADDRESS, &I2C_WIRE, true);
+    frugal_iot.sensors->add(sht);
+  #endif
 
+  #ifdef ACTUATOR_OLED_WANT
+    Control_Oled_HT* cos = new Control_Oled_HT("Control OLED SHT");
+    frugal_iot.controls->add(cos);
+    // If LORAMESHER_REMOTE_SHT_DEVICE is defined point at that device, else at this device's own SHT (if SENSOR_SHT_WANT)
+    #ifdef LORAMESHER_REMOTE_SHT_DEVICE
+      cos->temperature->wireFrom(LORAMESHER_REMOTE_SHT_DEVICE "/sht/temperature");
+      cos->humidity->wireFrom(LORAMESHER_REMOTE_SHT_DEVICE "/sht/humidity");
+      cos->battery->wireFrom(LORAMESHER_REMOTE_SHT_DEVICE "/battery/battery");
+    #else
+      #ifdef SENSOR_SHT_WANT
+        cos->temperature->wireFrom(sht->temperature);
+        cos->humidity->wireFrom(sht->humidity);
+      #endif
+      #ifdef SENSOR_BATTERY_PIN // frugal_iot.battery only exists if configure_battery() was called
+        cos->battery->wireFrom(frugal_iot.battery);
+      #endif
+    #endif
 
     Control_Oled_LoRaMesher* col = new Control_Oled_LoRaMesher("Control OLED");
     frugal_iot.controls->add(col);
-    col->battery->wireTo(frugal_iot.messages->path("battery/battery"));
+    #ifdef SENSOR_BATTERY_PIN
+      col->wireFrom(frugal_iot.battery); // col's default input is its battery
+    #endif
     col->enabled = false; // Second in carousel, starts hidden
 
     carousel = new Control_Carousel("Carousel");
@@ -82,10 +103,6 @@ void setup() {
     #endif
   #endif
 
-  // Add sensors, actuators and controls
-  #ifdef SENSOR_SHT_WANT
-    frugal_iot.sensors->add(new Sensor_SHT("SHT", SENSOR_SHT_ADDRESS, &I2C_WIRE, true));
-  #endif
   // actuator_oled and actuator_ledbuiltin added automatically on boards that have them.
   // Dont change below here - should be after setup the actuators, controls and sensors
   frugal_iot.setup(); // Has to be after setup sensors and actuators and controls and sysetm
@@ -110,8 +127,10 @@ void loop()
     // But note, you do not have to put sensor loops etc here - the loop and periodic functions in
     // each sensor and actuator and control are called from frugal_iot.loop()
     // This is also a good place to put things that check how long since last running
-    frugal_iot.loramesher->printNetworkStatus();
-    frugal_iot.loramesher->printRouteTable();
+    #ifdef SYSTEM_LORAMESHER_DEBUG
+      frugal_iot.loramesher->printNetworkStatus();
+      frugal_iot.loramesher->printRouteTable();
+    #endif
     // Serial.print("XXY " __FILE__ " "); Serial.println(__LINE__);
   }
   frugal_iot.loop(); // Do not delete this call to frugal_iot.loop

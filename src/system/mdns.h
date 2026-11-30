@@ -1,3 +1,4 @@
+// Deep Sleep issues: none - re-announced in setup(), though anything browsing sees the node disappear and come back.
 /* Frugal-IoT - mDNS peer-to-peer messaging
  *
  * Discovers other Frugal-IoT devices on the same LAN via mDNS (_frugaliot._tcp)
@@ -10,6 +11,8 @@
  *   SYSTEM_MDNS_PORT       Port to register and POST to (default 80)
  *   SYSTEM_MDNS_DEBUG      Enable verbose debug prints
  */
+#include "_settings.h" // Before the #ifdef - that is where SYSTEM_MDNS_WANT comes from on Arduino
+
 #ifdef SYSTEM_MDNS_WANT
 
 #ifndef SYSTEM_MDNS_H

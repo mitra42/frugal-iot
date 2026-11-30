@@ -5,7 +5,7 @@
 *
 * Configuration
 
-* Required: SYSTEM_OTA_PREFIX short string for different apps e.g. sht30
+* Required: SYSTEM_OTA_PREFIX short string for different apps e.g. sht
 * Required: SYSTEM_OTA_SUFFIX short string for boards e.g. d1_mini
 * Optional: SYSTEM_OTA_DEBUG SYSTEM_OTA_S SYSTEM_OTA_SERVERPORTPATH
 * 
@@ -22,6 +22,7 @@
 #include "system/ota.h"
 #include "system/frugal.h"
 #include "actuator/ledbuiltin.h" // for correct LED_BUILTIN
+#include "system/rootca.h"
 
 // Note that OTA will fail (no space) on devices where the code is >50% of space - currently this includes SONOFFs
 #ifdef ESP8266
@@ -51,38 +52,7 @@
 
 #ifdef SYSTEM_OTA_USECERT
 
-  const char* rootCACertificateForNaturalInnovation = \
-      "-----BEGIN CERTIFICATE-----\n"
-  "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\n"
-  "-----END CERTIFICATE-----\n";
+  // The certificate now lives in system/rootca.cpp - see rootca.h for why.
 #endif
 
 System_OTA::System_OTA() 
@@ -142,7 +112,9 @@ void System_OTA::checkForUpdate() {
   // Set this if you want your OTA server to be able to return a redirect to force devices to collect the firmware from e.g. githubraw
   HTTPUPDATE.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); 
 
-  HTTPUPDATE.setLedPin(LED_BUILTIN, LOW); // Note that this is subject to usual issues with LED_BUILTIN being wrong on some boards (see actuator_ledbuiltin)
+  #ifdef LED_BUILTIN // A board is allowed to have no built-in LED - see actuator/ledbuiltin.h
+    HTTPUPDATE.setLedPin(LED_BUILTIN, LOW); // Note that this is subject to usual issues with LED_BUILTIN being wrong on some boards (see actuator_ledbuiltin)
+  #endif
   HTTPUPDATE.onStart(otaStartCB);
   HTTPUPDATE.onProgress(otaProgressCB);
   HTTPUPDATE.onEnd(otaEndCB);
@@ -160,10 +132,35 @@ void System_OTA::checkForUpdate() {
   t_httpUpdate_return ret = HTTPUPDATE.update(client, _otaServerAddress, _softwareVersion);
 
   switch (ret){
-    case HTTP_UPDATE_FAILED:
+    case HTTP_UPDATE_FAILED: {
   	  Serial.print(F("OTA error =")); Serial.print(HTTPUPDATE.getLastError()); Serial.print(F(",")); Serial.println(HTTPUPDATE.getLastErrorString());
+      /*
+       * The same report enrolment makes, for the same reason - and OTA is the harder case of the
+       * two. It runs AFTER MQTT has connected, so it meets a heap that enrolment has already
+       * churned: two 16KB TLS record buffers taken and given back, with MQTT's socket landing in
+       * the gap. A handshake needs those blocks CONTIGUOUS, so OTA can fail on fragmentation while
+       * the total still looks ample - which is why the largest block is printed beside it.
+       *
+       * -1 here is "connection refused" from HTTPClient, meaning nothing was sent. Do not go
+       * looking on the server for a request that was never made.
+       */
+      int err = HTTPUPDATE.getLastError();
+      if (err < 0) {
+        Serial.print(F("  free heap: ")); Serial.print(ESP.getFreeHeap());
+        #ifdef ESP32
+          Serial.print(F(", largest block: ")); Serial.print(ESP.getMaxAllocHeap());
+          Serial.print(F(", psram: ")); Serial.print(ESP.getPsramSize());
+          char tls[128] = "";
+          int tlsErr = client.lastError(tls, sizeof(tls));
+          if (tlsErr) { Serial.print(F(", TLS ")); Serial.print(tlsErr); Serial.print(' '); Serial.print(tls); }
+        #else
+          Serial.print(F(", largest block: ")); Serial.print(ESP.getMaxFreeBlockSize());
+        #endif
+        Serial.println();
+      }
       _isOK = false;
       break;
+    }
     
     case HTTP_UPDATE_NO_UPDATES:
 	    Serial.println(F("OTA up to date"));
@@ -191,7 +188,7 @@ void System_OTA::setup_after_mqtt_setup() {
   // Note this must run after WiFi has connected  and ideally before MQTT or Discovery except it needs xDiscovery::topicPrefix
   Serial.print(F("OTA url=")); Serial.println(url);
   #ifdef SYSTEM_OTA_USECERT
-    init(url, SYSTEM_OTA_VERSION, rootCACertificateForNaturalInnovation);
+    init(url, SYSTEM_OTA_VERSION, rootCAForServer());
   #else
     init(url, SYSTEM_OTA_VERSION, nullptr);
   #endif
@@ -201,6 +198,9 @@ void System_OTA::setup_after_mqtt_setup() {
 }
 
 void System_OTA::maybe_ota() {
+  #ifdef SYSTEM_OTA_PAUSE  // can define this in your platformio-local.ini to stop OTA overwriting your tests
+    return;
+  #endif
   if (frugal_iot.canOTA() && frugal_iot.powercontroller->timer_expired(timer_index)) {
     Serial.println(F("Check for OTA"));
     checkForUpdate();

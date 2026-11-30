@@ -38,9 +38,10 @@ static const char _wsn5[] PROGMEM = "Scanning";
 static const char _wsn6[] PROGMEM = "Scanned";
 static const char _wsn7[] PROGMEM = "Connecting";
 static const char _wsn8[] PROGMEM = "Stabilizing";
+static const char _wsn9[] PROGMEM = "Paused";
 const __FlashStringHelper* wifiStatusNames[] = {
   FPSTR(_wsn0), FPSTR(_wsn1), FPSTR(_wsn2), FPSTR(_wsn3), FPSTR(_wsn4),
-  FPSTR(_wsn5), FPSTR(_wsn6), FPSTR(_wsn7), FPSTR(_wsn8)
+  FPSTR(_wsn5), FPSTR(_wsn6), FPSTR(_wsn7), FPSTR(_wsn8), FPSTR(_wsn9)
 };
 #else
 const __FlashStringHelper* wifiStatusNames[] = {
@@ -52,7 +53,8 @@ const __FlashStringHelper* wifiStatusNames[] = {
   F("Scanning"),
   F("Scanned"),
   F("Connecting"),
-  F("Stabilizing")
+  F("Stabilizing"),
+  F("Paused")
 };
 #endif
 
@@ -90,6 +92,19 @@ void System_WiFi::setup() {
   #endif
 }
 bool System_WiFi::rescan() {
+  // The softAP and the STA share ONE radio, and a scan hops every channel for a couple of seconds.
+  // For that whole time the AP is simply not on air: a phone sitting on the captive portal loses
+  // its HTTP connection part-way through the page (so the portal comes up blank even though the
+  // handler ran to the end), and any device trying to associate just fails. Since this fires every
+  // SYSTEM_WIFI_SCANPERIOD while unconnected - which is exactly when someone is using the portal -
+  // it is almost guaranteed to land in the middle of a page load.
+  // So: while anyone is attached to the portal, don't scan. Nothing is lost by waiting. They are
+  // there to TELL us which network to join, and the captive POST handler calls switchSSID()
+  // directly, which does not need a fresh scan. Scanning resumes when they disconnect.
+  // Returning false leaves the state machine in WIFI_NEEDSCAN, which retries in 2s.
+  if (WiFi.softAPgetStationNum() > 0) {
+    return false;
+  }
   // ESP8266 scanNetworks(bool async = false, bool show_hidden = false, uint8 channel = 0, uint8* ssid = NULL);
   //bool async = false, bool show_hidden = false, bool passive = false, uint32_t max_ms_per_chan = 300, uint8_t channel = 0, const char *ssid = nullptr, const uint8_t *bssid = nullptr
   #ifdef ESP32
@@ -135,7 +150,7 @@ void System_WiFi::connectOneAndAllReset() {
 }
 bool System_WiFi::connectOne(String ssid, int32_t rssi) {
   Serial.print(ssid); Serial.print(F(" ")); if (rssi) { Serial.print(rssi); }; Serial.print(F(" "));
-  String filename = String("/wifi/") + ssid ;
+  String filename = frugal_iot.fs_LittleFS->configPath(id, ssid);
   String pw = frugal_iot.fs_LittleFS->slurp(filename, true);
   if (pw.length()) { // Do we have a password
     connectInnerAsync(ssid, pw); // Try and connect
@@ -145,6 +160,14 @@ bool System_WiFi::connectOne(String ssid, int32_t rssi) {
     return false;
   }
 }
+void System_WiFi::setTxPower() {
+  #if defined(ESP32) && defined(SYSTEM_WIFI_TX_POWER)
+    if (!WiFi.setTxPower(SYSTEM_WIFI_TX_POWER)) {
+      Serial.println(F("WiFi setTxPower failed"));
+    }
+  #endif
+}
+
 // Try and connect to a single network
 void System_WiFi::connectInnerAsync(String ssid, String pw) {
   Serial.print(F("Connecting to WiFi SSID "));
@@ -155,6 +178,7 @@ void System_WiFi::connectInnerAsync(String ssid, String pw) {
   #else
     WiFi.mode(WIFI_AP_STA);
   #endif
+  setTxPower(); // After mode(), which starts the radio
   WiFi.setHostname(frugal_iot.nodeid.c_str());
   #ifndef ESP8266
     // This won't work on ESP8266 which is unforgiving - if dont set all four then Serial.print(WiFi.localIP()) will report IP unset and DNS lookup will fail
@@ -199,25 +223,42 @@ void System_WiFi::addWiFi(String ssid, String password) {
 
 #ifdef ESP32 // Deep, Light and Modem sleep specific to ESP32
 // see https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/power_management.html for how to keep WiFi alive during sleep
+/* Stop the radio until recoverWiFi(), and say so in status.
+ *
+ * It used to be enough just to stop it, because a sleep always followed at once. With Power_Lora
+ * the node stays awake for minutes with the radio stopped (System_Power's dormant state), and loop()
+ * keeps running throughout - so left in WIFI_CONNECTED the state machine would see the link gone,
+ * reconnect and rescan, turning the radio back on; and connected() would still be true, sending
+ * MQTT into a blocking connect over a radio that is off. WIFI_PAUSED does nothing until recovered.
+ */
 bool System_WiFi::pauseWiFi() {
   // https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/sleep_modes.html
-   return (esp_wifi_stop() == ESP_OK); // Suggested to reduce dropping WiFi connection
+  const bool ok = (esp_wifi_stop() == ESP_OK); // Suggested to reduce dropping WiFi connection
+  if (ok) {
+    setStatus(WIFI_PAUSED);
+  }
+  return ok;
 }
 #endif
 
 #ifdef ESP32 // Deep, Light and Modem sleep specific to ESP32
 bool System_WiFi::recoverWiFi() {
-  if (esp_wifi_start() != ESP_OK) {
+  /* Out of WIFI_PAUSED whether or not the restart works - left there, nothing would ever try again.
+   * The link did not survive the stop, so the state machine reconnects from here; and
+   * System_MQTT::recover() straight after sees not-connected rather than trying a blocking connect.
+   */
+  setStatus(WIFI_DISCONNECTED);
+  const bool ok = (esp_wifi_start() == ESP_OK);
+  if (ok) {
+    // Spin till its started
+    while (WiFi.status() == WL_NO_SHIELD) {
+      /*Serial.print(F("w"));*/ 
+      delay(100); 
+    }
+  } else {
     Serial.println(F("Failed to restart esp_wifi"));
-    return false;
   }
-   // Spin till its started
-  while (WiFi.status() == WL_NO_SHIELD) {
-     /*Serial.print(F("w"));*/ 
-     delay(100); 
-  }
-  return true;
-  // Recover WiFi in stateMachine 
+  return ok; // Recover WiFi in stateMachine
 }
 #endif // ESP32
 
@@ -229,7 +270,7 @@ bool System_WiFi::recoverWiFi() {
 void System_WiFi::stateMachine() {
   // State machine — stabilizeTill blocks all transitions while waiting for WiFi stack to settle
   //Serial.print(F(" XXX Wifi=")); Serial.print(status); Serial.print(F(" ")); Serial.println(WiFi.status());
-  if (millis() >= stabilizeTill) {
+  if (millisReached(stabilizeTill)) {
     switch (status)
     {
       case WIFI_STARTING: //0
@@ -258,18 +299,18 @@ void System_WiFi::stateMachine() {
         }
         setStatus(WIFI_RECONNECTING);
         WiFi.reconnect();  // In theory should be quick if not possible.
-          // drop thru
+          [[fallthrough]];
       case WIFI_RECONNECTING: //2
           if (WiFi.status() == WL_CONNECTED) {
             setStatus(WIFI_CONNECTED);
             break; // Success
           }
-          if (millis() < (statusSince + 3000)) { // Failed to reconnect
+          if ((millis() - statusSince) < 3000) { // Failed to reconnect
             break; // Leave at WIFI_RECONNECTING
           }
           Serial.println(F("WiFi failed to reconnect"));
           setStatus(WIFI_NEEDSCAN);
-          // drop thru
+          [[fallthrough]];
       case WIFI_NEEDSCAN: //4
           if (rescan()) { // async
             setStatus(WIFI_SCANNING);
@@ -278,7 +319,7 @@ void System_WiFi::stateMachine() {
             stabilizeTill = millis() + 2000; // Retry in 2s, not on every loop tick
             break; // stay in WIFI_NEEDSCAN
           }
-          // drop thru
+          [[fallthrough]];
       case WIFI_SCANNING: //5
         switch (num_networks = WiFi.scanComplete()) {
           case WIFI_SCAN_FAILED: {
@@ -301,14 +342,14 @@ void System_WiFi::stateMachine() {
       case WIFI_SCANNED: //6 Each time it hits this, it will try and connect to one more node if possible
         if (!connectOneAndAllNext()) { // returns either true if started connecting, or false if nothing to try
           // Came to end but none found
-          if (millis() > (statusSince + SYSTEM_WIFI_SCANPERIOD)) { // Leave space between scans or portal wont work
+          if ((millis() - statusSince) > SYSTEM_WIFI_SCANPERIOD) { // Leave space between scans or portal wont work
             setStatus(WIFI_NEEDSCAN);
           }
           break; // Either still in WIFI_SCANNED at end of tries, OR with WIFI_NEEDSCAN
         } else {
           setStatus(WIFI_CONNECTING);
         }
-        // Drop thru
+        [[fallthrough]];
       case WIFI_CONNECTING: //7
         if (WiFi.status() == WL_CONNECTED) {
           setStatus(WIFI_STABILIZING);
@@ -327,7 +368,7 @@ void System_WiFi::stateMachine() {
           #endif
           stabilizeTill = millis() + 5000;
           setStatus(WIFI_SCANNED);
-        } else if (_disconnectReason != 0 && millis() > (_disconnectAt + 1500)) {
+        } else if (_disconnectReason != 0 && (millis() - _disconnectAt) > 1500) {
           // IDF fired a disconnect event — auth expired, AP rejected, etc.
           // Wait 1.5s from first event to allow one IDF internal retry before giving up.
           Serial.print(F("WiFi connect rejected reason=")); Serial.println(_disconnectReason);
@@ -357,7 +398,7 @@ void System_WiFi::stateMachine() {
           #endif
           stabilizeTill = millis() + 2000; // Clean failure — shorter wait than state error
           setStatus(WIFI_SCANNED);
-        } else if (millis() > (statusSince + 30000)) { // Give it 30 seconds to try
+        } else if ((millis() - statusSince) > 30000) { // Give it 30 seconds to try
           Serial.print(F("WiFi connect timeout status=")); Serial.println(WiFi.status());
           #ifdef ESP32
             // WiFi.disconnect(true,true) fails on IDF 5.x while connecting (ESP_ERR_WIFI_STATE).
@@ -380,14 +421,24 @@ void System_WiFi::stateMachine() {
         }
         // stabilizeTill guard above already waited 2000ms — proceed directly
         setStatus(WIFI_CONNECTED);
+        /*
+         * If heap is very tight, delete the scan details here. 
+         * But note this stops them being available for captive portal
+         * and captive portal can't do a scan without dropping the user. 
+         * It uses 80 bytes per WiFi node, so in busy area could be substantive and 
+         * hard to predict as would make one node fail while another succeeds.
+         */
+        //WiFi.scanDelete();
         frugal_iot.setup_after_wifi(); // Callback to MQTT, Time and OTA as first connected
-        //drop thru
+        [[fallthrough]];
       case WIFI_CONNECTED: //3
         if (WiFi.status() != WL_CONNECTED) {
           setStatus(WIFI_DISCONNECTED);
           Serial.print(F("WiFi connection lost, WiFi.status=")); Serial.println(WiFi.status());
         }
         break;
+      case WIFI_PAUSED: //9
+        break; // Nothing to do until recoverWiFi()
       default:
           Serial.println(F("WiFi: unhandled status"));
         break;
@@ -395,9 +446,9 @@ void System_WiFi::stateMachine() {
   }
   //WiFi.softAPgetStationNum() maybe relevant - but prob not - its number connected to captive portal
 }
-// This should not "yield" or "delay" as called from inside Captive, if that is a problem queue it as a message
+// Called from dispatch() on the main task, after the password (if any) has been saved
 void System_WiFi::switchSSID(const String ssid) {
-  if (ssid != WiFi.SSID()) {
+  if ((ssid != WiFi.SSID()) || !connected()) { // Not connected - e.g. retrying the same SSID with a corrected password
     WiFi.disconnect(); // Disconnect if connected.
     if (connectOne(ssid)) { // Will be false if no password
       setStatus(WIFI_CONNECTING); 
@@ -432,11 +483,24 @@ bool System_WiFi::connected() {
 unsigned long lasttime = 0L;
 
 void System_WiFi::loop() {
-  if (millis() > (lasttime + 100)) { // Unclear what right time delay is here - 2000 works - so does 100
+  if ((millis() - lasttime) > 100) { // Unclear what right time delay is here - 2000 works - so does 100
     lasttime = millis();
     stateMachine();
   }
 }
+/* Nothing here is dispatch-handled - the credentials live in /wifi/<ssid> on the filesystem,
+ * not in a member - so the short form says nothing. The full form answers the first question
+ * anyone asks of a node that is misbehaving: which network, and how well.
+ */
+void System_WiFi::statusLines(Print* out, bool full) {
+  System_Base::statusLines(out, full);
+  if (full) {
+    statusLine(out, "ssid", SSID());
+    statusLine(out, "bars", String(bars()));
+    statusLine(out, "status", String((int)status));
+  }
+}
+
 void System_WiFi::dispatch(System_Message &msg) {
   // Setting on wifi e.g. esp1234/set/wifi/foo/bar is setting the wifi password to "bar" for ssid=foo
   // No need to echo this to the UX
@@ -445,6 +509,11 @@ void System_WiFi::dispatch(System_Message &msg) {
     // msg.leaf() is ssid, msg.payload is password
     if (msg.payload.length()) {  // Only save if have a password
       addWiFi(msg.leaf(), msg.payload);
+    }
+    // From the portal's "Set WiFi" - switch only now the password is on disk, as connectOne()
+    // reads it from there. Not from the FS - that is just startup reading every known network.
+    if (msg.isFromCaptive()) {
+      switchSSID(msg.leaf());
     }
     // Intentionally not calling System_Base::dispatch(msg)
   }

@@ -1,3 +1,4 @@
+// Deep Sleep issues: blink timing uses millis(), which resets, so a pattern restarts from the beginning after each wake.
 /* Frugal IoT - Blinken demo, a simple control that blinks a light
  *
  * Optional: CONTROL_BLINKEN_DEBUG
@@ -16,7 +17,7 @@ class Control_Blinken : public Control {
     void act() override; // Override in Control
     void loop() override; // Override in FrugalBase
   private:
-    void timer_set(unsigned long t);
+    void timer_set(unsigned long ms); // next toggle in ms from now
     bool timer_expired();
     unsigned long blink_next_ms; // millis() value when next toggle is due
 };

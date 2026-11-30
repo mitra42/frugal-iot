@@ -32,7 +32,14 @@ void System_Captive::setupLanguages() {
     F("Settings Updated"),
     F("Soil Moisture Tare"),
     F("Cycle Time (ms)"),
-    F("Wake Time (ms)")
+    F("Wake Time (ms)"),
+    F("Offset"),
+    F("Device Time"),
+    F("Set time from this device"),
+    F("not set"),
+    F("Probe"),
+    F("not selected"),
+    F("Back")
   };
 
   T = TT[Language_EN];
@@ -62,7 +69,14 @@ void System_Captive::setupLanguages() {
       F("Paramètres mis à jour"),
       F("Humidité du Sol Tare"),
       F("Temps de Cycle (ms)"),
-      F("Temps d'Éveil (ms)")
+      F("Temps d'Éveil (ms)"),
+      F("Décalage"),
+      F("Heure de l'appareil"),
+      F("Regler depuis cet appareil"),
+      F("non reglee"),
+      F("Sonde"),
+      F("non selectionnee"),
+      F("Retour")
       };
   #endif //LANGUAGE_FR
 
@@ -91,7 +105,14 @@ void System_Captive::setupLanguages() {
       F("Configuración actualizada"),
       F("Tara de Humedad del Suelo"),
       F("Tiempo de Ciclo (ms)"),
-      F("Tiempo de Activación (ms)")
+      F("Tiempo de Activación (ms)"),
+      F("Desplazamiento"),
+      F("Hora del dispositivo"),
+      F("Ajustar desde este dispositivo"),
+      F("sin ajustar"),
+      F("Sonda"),
+      F("sin seleccionar"),
+      F("Volver")
  };
   #endif //LANGUAGE_SP
 
@@ -120,7 +141,14 @@ void System_Captive::setupLanguages() {
       F("Einstellungen aktualisiert"),
       F("Bodenfeuchtigkeit Tara"),
       F("Zykluszeit (ms)"),
-      F("Aufwachzeit (ms)")
+      F("Aufwachzeit (ms)"),
+      F("Versatz"),
+      F("Geraetezeit"),
+      F("Zeit von diesem Geraet setzen"),
+      F("nicht gesetzt"),
+      F("Fuehler"),
+      F("nicht gewaehlt"),
+      F("Zurueck")
       };
   #endif //LANGUAGE_DE
 
@@ -149,7 +177,14 @@ void System_Captive::setupLanguages() {
       F("Instellingen bijgewerkt"),
       F("Bodemvocht Tarra"),
       F("Cyclustijd (ms)"),
-      F("Wektijd (ms)")
+      F("Wektijd (ms)"),
+      F("Correctie"),
+      F("Apparaattijd"),
+      F("Tijd instellen vanaf dit apparaat"),
+      F("niet ingesteld"),
+      F("Sensor"),
+      F("niet gekozen"),
+      F("Terug")
       };
   #endif //LANGUAGE_NL
 
@@ -178,7 +213,14 @@ void System_Captive::setupLanguages() {
       F("Pengaturan diperbarui"),
       F("Tara Kelembaban Tanah"),
       F("Waktu Siklus (ms)"),
-      F("Waktu Aktif (ms)")
+      F("Waktu Aktif (ms)"),
+      F("Offset"),
+      F("Waktu Perangkat"),
+      F("Atur waktu dari perangkat ini"),
+      F("belum diatur"),
+      F("Probe"),
+      F("belum dipilih"),
+      F("Kembali")
       };
   #endif //LANGUAGE_ID
 
@@ -207,7 +249,14 @@ void System_Captive::setupLanguages() {
       F("सेटिंग्स अपडेट की गईं"),
       F("मृदा नमी टेर"),
       F("चक्र समय (ms)"),
-      F("जागरण समय (ms)")
+      F("जागरण समय (ms)"),
+      F("ऑफसेट"),
+      F("डिवाइस का समय"),
+      F("इस डिवाइस से समय सेट करें"),
+      F("सेट नहीं है"),
+      F("प्रोब"),
+      F("चयनित नहीं"),
+      F("वापस")
       };
   #endif //LANGUAGE_HI
 }

@@ -1,3 +1,4 @@
+// Deep Sleep issues: subscriptions are lost and re-made in setup(). Anything published while asleep is missed unless the broker retains it.
 /* Frugal IoT - message class
  *
  * This is a common class used by MQTT and LoraMesher 
@@ -12,14 +13,17 @@
 //#endif
 #include "system/base.h"
 #include "system/io.h"
+#ifdef ESP32
+  #include <mutex>
+#endif
 
-// If need an extra bit, can assume WakeOnTimerBit = LightSleepBit
 #define MsgIsSubscription 0x01
 #define MsgFromFS 0x02
 #define MsgIsSet 0x04
 #define MsgIsThisNode 0x08
 #define MsgFromCaptive 0x10
 #define MsgFromMQTT 0x20
+#define MsgFromSerial 0x1000      // A line from System_SerialConfig - see serialconfig.h
 #ifdef SYSTEM_LORAMESHER_WANT
   #define MsgFromLoRaMesher 0x40
 #endif
@@ -52,14 +56,17 @@ class System_Message { // Only used for outgoing queued messages
     String leaf();
     bool isSet();
     bool isSubscription();
+    bool isFromCaptive();
+    bool isFromSerial();
+    bool isFromFS();
     void maybeWriteToFS(bool appendValue = false);
     void maybeEcho();
     void maybeWriteToFSandEcho(bool appendValue = false);
-  protected:
-    friend class System_Messages;
-    // Only relevant/accurate on outgoing
+    // Only relevant/accurate on outgoing. Public so the tests in test/ can check them.
     const bool retain;
     const int qos;
+  protected:
+    friend class System_Messages;
     bool send();
     void dispatch();
     bool queuedMessage();
@@ -97,8 +104,13 @@ class System_Messages : public System_Base {
     String path(const String topicTwig); 
     //String twig(const String &topicPath); // unused
     bool reSubscribeAll(); // Called by MQTT after reconnection
+    void reQueueSubscriptions(); // Called by LoRaMesher when its gateway may have lost our subscriptions
+    // How many messages are waiting to go upstream. Discovery uses this as backpressure - see
+    // System_Group::discover(). std::list::size() is O(1), so this is cheap enough to call in a loop.
+    size_t outgoingCount() const { return outgoing.size(); }
     void queueIncoming(const String &topicPath, const String &payload, uint16_t flags); // Called by MQTT and LoRaMesher
     void queueFromCaptive(const String &twig, const String &payload);
+    void queueFromSerial(const String &twig, const String &payload);
     void queueLoopback(const String &topicPath, const String &payload);
     void sendRemote(const String topicPath, const String payload, bool retain, uint8_t qos, uint16_t flags); // Only remote send, no loopback
     #ifdef SYSTEM_MDNS_WANT
@@ -106,11 +118,18 @@ class System_Messages : public System_Base {
       // locally-registered subscription whose topic path starts with that peer's prefix.
       void subscribeViaMdns(const String& peerNodeId, IPAddress ip, uint16_t port);
     #endif
+    // Public so the tests in test/ can see what a module published: with no broker connected
+    // nothing leaves this queue, and sendRemote() keeps only the latest payload per topic.
+    std::list<System_Message> outgoing;
   protected:
     friend class System_Message;
-    std::list<System_Message> outgoing;
     std::list<System_Message> incoming;
     std::forward_list<System_Message> subscriptions;
+    #ifdef ESP32
+      // Guards outgoing, incoming and subscriptions: LoRaMesher's App_LoRa_Recv task calls in here too.
+      // Recursive because loop() dispatches to modules that send() again. ESP8266 has only one task.
+      std::recursive_mutex listsLock;
+    #endif
     void sendOutgoingQueued();
     void dispatchIncomingQueued();
     void setup();

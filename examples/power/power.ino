@@ -9,7 +9,7 @@
 #include "Frugal-IoT.h"
 // Change the parameters here to match your ... 
 // organization, project, device name, description
-System_Frugal frugal_iot("dev", "developers", "Power", "Power control development"); 
+System_Frugal frugal_iot(SYSTEM_FRUGAL_ORG, SYSTEM_FRUGAL_PROJECT, "Power", "Power control development"); 
 
 void setup() {
   // Battery sensor has to come before pre_setup, all others should come after
@@ -17,15 +17,20 @@ void setup() {
     frugal_iot.configure_battery(SENSOR_BATTERY_PIN); // Adds default battery sensor can specify (pin, Scale)
   #endif
   
-  frugal_iot.pre_setup(); // Encapsulate setting up and starting serial and read main config
-
-  // Override MQTT host, username and password if you have an "organization" other than "dev" (developers)
-  frugal_iot.configure_mqtt("frugaliot.naturalinnovation.org", "dev", "public");
-
   // See https://github.com/mitra42/frugal-iot/wiki/Frugal%E2%80%90IoT:-Power-reduction for explanation
   //   frugal_iot.configure_power(Power_Loop, 60000, 10000); 
   //   frugal_iot.configure_power(Power_LightWiFi, 20000, 10000); 
   frugal_iot.configure_power(Power_Deep, 70000, 60000); 
+
+  frugal_iot.pre_setup(); // Encapsulate setting up and starting serial and read main config
+
+  // The node fetches its OWN broker credential rather than sharing the organization's password.
+  // Host and secret both come from platformio.ini; the secret belongs in the uncommitted
+  // <name>-local.ini, never in a sketch. Built with no secret, the node is refused and listed on
+  // the dashboard's Nodes card for an administrator to approve - that is by design.
+  // The shared-password form still works - comment the last line and uncomment this to go back:
+  //frugal_iot.configure_mqtt(SYSTEM_MQTT_HOST, SYSTEM_MQTT_USER, SYSTEM_MQTT_PASSWORD);
+  frugal_iot.configure_mqtt_enrolled(SYSTEM_MQTT_HOST, SYSTEM_MQTT_ENROL_SECRET);
 
   // actuator_oled and actuator_ledbuiltin added automatically on boards that have them.
 
@@ -39,7 +44,7 @@ void setup() {
   // TODO-23 test Control_Blinken 
   //Control_Blinken* cb = new Control_Blinken("controlblinken", "Control Blinken", 5, 1);
   //frugal_iot.controls->add(cb);
-  //cb->outputs[0]->wireTo(frugal_iot.messages->setPath("ledbuiltin/on"));
+  //cb->wireTo(frugal_iot.led);
 
   // Dont change below here - should be after setup the actuators, controls and sensors
   frugal_iot.setup(); // Has to be after setup sensors and actuators and controls and sysetm

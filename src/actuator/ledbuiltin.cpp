@@ -34,12 +34,14 @@
 #include "actuator/digital.h"
 #include "misc.h" // for StringF
 
+#ifdef LED_BUILTIN // No built-in LED on this board - see the note in ledbuiltin.h
+
 #define ACTUATOR_LEDBUILTIN_WHITE "#FFFFFF"
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 Actuator_Ledbuiltin::Actuator_Ledbuiltin(const uint8_t pin, uint8_t brightnessInit, const char* colorInit) :
-  Actuator_Digital("ledbuiltin", "Built in LED", pin,  "yellow")
+  Actuator_Digital("ledbuiltin", "Built in LED", pin,  DEFAULT_ledbuiltin_on_color)
   { 
     #ifdef RGB_BUILTIN
       inputs.push_back(color = new INcolor("ledbuiltin", "color", "LED color", colorInit, false)); //TODO-131 color of UX should reflect color of LED
@@ -51,14 +53,18 @@ Actuator_Ledbuiltin::Actuator_Ledbuiltin(const uint8_t pin, uint8_t brightnessIn
   }
 #pragma GCC diagnostic pop
   
-void Actuator_Ledbuiltin::act() {
+/* Actuator_Digital::act() calls this with the "on" input; a brightness or colour change also
+ * act()s, so comes here too. beginOutput() makes the pin an output on the first write only.
+ */
+void Actuator_Ledbuiltin::writeOutput(const bool on) {
+  beginOutput();
   #ifdef RGB_BUILTIN
     #ifdef ESP8266
       // Fix this if encounter a ESP8266 board with RGB LED
       Serial.println(F("Do not have code for RGB LED on ESP8266")); 
     #else
       // TODO-131 should set brightness based on input message 
-      const uint16_t m = input->value ? brightness->value : 0;
+      const uint16_t m = on ? brightness->value : 0;
       uint8_t r, g, b;
       if (m == 0xFF) {
         r = color->r;
@@ -81,9 +87,11 @@ void Actuator_Ledbuiltin::act() {
     #endif
   #else // !RGB_BUILTIN
     #ifdef ACTUATOR_LEDBUILTIN_INVERT
-      digitalWrite(pin, input->value ? LOW : HIGH); // LED pin is inverted, at least on Lolin D1 Mini
+      digitalWrite(pin, on ? LOW : HIGH); // LED pin is inverted, at least on Lolin D1 Mini
     #else
-      digitalWrite(pin, input->value ? HIGH : LOW); // LED pin is not inverted, e.g. on Lolin S3 mini
+      digitalWrite(pin, on ? HIGH : LOW); // LED pin is not inverted, e.g. on Lolin S3 mini
     #endif
   #endif 
 }
+
+#endif // LED_BUILTIN

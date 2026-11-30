@@ -19,33 +19,79 @@
 #ifndef SYSTEM_FRUGAL_PROJECT
   #define SYSTEM_FRUGAL_PROJECT "developers"
 #endif
-#ifndef SYSTEM_MQTT_HOST
-  #define SYSTEM_MQTT_HOST "frugaliot.naturalinnovation.org"
-#endif
-#ifndef SYSTEM_MQTT_PASSWORD
-  #define SYSTEM_MQTT_PASSWORD "public"
-#endif    
-
 
 #include "_settings.h" // Note - ideally shouldnt be dependent on anything here
+
+#ifdef ESP32
+#include <mbedtls/platform.h>
+#include <esp_heap_caps.h>
+
+/*
+ * Give mbedTLS the PSRAM.
+ *
+ * A board with 2MB of PSRAM was failing a TLS handshake for want of 33KB, because mbedTLS never
+ * looks at PSRAM. Ordinary malloc does - CONFIG_SPIRAM_USE_MALLOC is set and anything over
+ * CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL (4096) goes external - but ESP-IDF deliberately opts mbedTLS
+ * out of that, in esp_config.h:
+ *
+ *   #define MBEDTLS_PLATFORM_MEMORY
+ *   #define MBEDTLS_PLATFORM_STD_CALLOC   esp_mbedtls_mem_calloc
+ *
+ * and with CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC set, that function demands MALLOC_CAP_INTERNAL. So a
+ * node can have two megabytes free and still fail to allocate a 16KB record buffer.
+ *
+ * STD_CALLOC rather than CALLOC_MACRO is what makes this fixable here: it is the initial value of a
+ * function pointer, so replacing it at runtime works and needs no rebuilt framework. Changing it
+ * through sdkconfig would mean custom_sdkconfig, which recompiles the whole IDF.
+ *
+ * The fallback to internal matters. Hardware AES, GCM, SHA and MPI are all enabled and those
+ * peripherals use DMA; ESP-IDF bounces external-RAM buffers through internal memory for them, but
+ * that is the part of this least travelled, and an allocation that PSRAM cannot serve should get
+ * internal RAM rather than fail.
+ */
+static void* frugal_mbedtls_calloc(size_t n, size_t size) {
+  void* p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!p) p = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  return p;
+}
+// heap_caps_free takes either kind of pointer, so this is safe for anything the previous allocator
+// handed out before the swap below.
+static void frugal_mbedtls_free(void* p) { heap_caps_free(p); }
+#endif // ESP32
+
+// The check that an ESP8266 Arduino IDE build has its <sketch>.ino.globals.h is in Frugal-IoT.h
 #include "system/frugal.h"
 #include "misc.h"
 #include "system/group.h"
+#include "system/interface.h"
 
 void System_Frugal::dispatch(System_Message &msg) {
   // Handle messages at top level - check for own, and if not loop through all other modules
-// e.g. topicSensorId: "sht30"  topicTwig: "temperature" or "temperature/max"  payload="23.0" 
+// e.g. topicSensorId: "sht"  topicTwig: "temperature" or "temperature/max"  payload="23.0" 
   if (msg.isSet() && (msg.module() == id)) {
     bool dispatched = false;
     bool needrestart = false;
     bool changed = false;
-    if (msg.leaf() == "project") { 
+    if (msg.leaf() == "org") {
+      // Same rule as project: blank is ignored, and the credential belongs to the old org
+      if (msg.payload.length() && (msg.payload != org)) {
+        org = msg.payload;
+        if (mqtt) { mqtt->forgetCredential(); }
+        needrestart = true;
+        changed = true;
+      }
+      dispatched = true;
+    } else if (msg.leaf() == "project") { 
       // Unclear we should be changing project on a device live
-      if ((msg.payload) != project) {
+      // A blank project would leave the node publishing under org//node and unable to enrol, so ignore it.
+      if (msg.payload.length() && ((msg.payload) != project)) {
         // Serial.print("XXX Project change from "); Serial.print(project); Serial.print(" to "); Serial.println(payload);
         project = String(msg.payload); // Note weirdness, it really needs to copy 
         // TODO needs to restart if the value changes - so 
         // TODO - needs to redo stuff that uses "project"
+        // A credential only lets a node publish under its own org/project/node, so the old one
+        // would connect and then have everything it sends dropped. Enrol afresh in the new project.
+        if (mqtt) { mqtt->forgetCredential(); }
         needrestart = true;
         changed = true;
       // } else {  Serial.println("XXX project matches");
@@ -61,6 +107,13 @@ void System_Frugal::dispatch(System_Message &msg) {
         changed = true;
       }
       dispatched = true;
+    } else if (msg.leaf() == "location") {
+      // Unlike org and project, blank is accepted: it is how a location is cleared
+      if ((msg.payload) != location) {
+        location = msg.payload;
+        changed = true;
+      }
+      dispatched = true;
     }
     if (changed) {
       msg.maybeWriteToFSandEcho(); // Save for next time (echo though not logged, so saved on MQTT server)
@@ -69,7 +122,11 @@ void System_Frugal::dispatch(System_Message &msg) {
       System_Base::dispatch(msg);
     }
     if (needrestart) {
-      ESP.restart();
+      if (msg.isFromSerial()) {
+        restartPending = true;
+      } else {
+        ESP.restart();
+      }
     }
   } 
   // Loop over all other actuators, sensors, controls etc -
@@ -78,11 +135,39 @@ void System_Frugal::dispatch(System_Message &msg) {
 }
 
 void System_Frugal::discover() {
-  messages->send(leaf2path("name"), name, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
-  messages->send(leaf2path("description"), description, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+  if (!discoveredSelf) {
+    messages->send(leaf2path("name"), name, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    messages->send(leaf2path("description"), description, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    // A node that has never been given a location publishes nothing for it
+    if (location.length()) {
+      messages->send(leaf2path("location"), location, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    }
+    discoveredSelf = true;
+  }
   // Commented out because already sending ota_key which contains it.
   //messages->send(leaf2path("board"), SYSTEM_OTA_SUFFIX, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
-  System_Group::discover();
+  System_Group::discover(); // Sets our own 'discovered' when every member is done
+}
+
+/* A header saying which node this came from and when, then every module.
+ *
+ * The header matters because these get pasted into bug reports: without it a dump is just a list
+ * of numbers that could have come from anywhere.
+ */
+void System_Frugal::statusLines(Print* out, bool full) {
+  out->print(nodeid); out->print(' '); out->print(org); out->print('/'); out->println(project);
+  out->print(name); out->print(" - "); out->println(description);
+  // Uptime is millis(), which deep sleep resets - so on a sleeping node this is time since the
+  // last wake, not since power on. Said plainly rather than quietly reported as uptime.
+  out->print(F("awake ")); out->print(millis() / 1000); out->println(F("s"));
+  if (time && time->isTimeSet()) {
+    out->print(F("time ")); out->println(time->dateTime());
+  } else {
+    // Distinguishes "no clock" from "clock says 1970", which look the same in a bare timestamp
+    out->println(F("time not set"));
+  }
+  out->println();
+  System_Group::statusLines(out, full);
 }
 
 void System_Frugal::captiveLines(AsyncResponseStream* response) {
@@ -126,7 +211,11 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
     messages(new System_Messages()),
   // mqtt is added in main.cpp > configure_mqtt(host,user,password)
   #ifdef ACTUATOR_OLED_WANT // Set in _settings.h on applicable boards or can be added by main.cpp
-    oled(new Actuator_OLED(&OLED_WIRE)),
+    #ifdef OLED_WIRE
+      oled(new Actuator_OLED(&OLED_WIRE)),
+    #else // An SPI panel has no I2C bus to name - the constructor defaults the unused argument
+      oled(new Actuator_OLED()),
+    #endif
   #endif // ACTUATOR_OLED_WANT
   #if defined(SYSTEM_OTA_PREFIX) && defined(SYSTEM_OTA_SUFFIX)
     ota(new System_OTA()), // Must be after Power (for timers)
@@ -137,7 +226,7 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
 {
   // Note order that things are added is significant - this is the order they will be run in each call that goes thru groups.
   #ifdef LED_BUILTIN // defined by board or _settings.h
-    actuators->add(new Actuator_Ledbuiltin(LED_BUILTIN)); // Default LED builtin actuator at default brightness and white
+    actuators->add(led = new Actuator_Ledbuiltin(LED_BUILTIN)); // Default LED builtin actuator at default brightness and white
   #endif
   #ifdef ACTUATOR_OLED_WANT // Set in _settings.h on applicable boards or can be added by main.cpp
     actuators->add(oled);
@@ -163,6 +252,9 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
     system->add(loramesher);
   #endif // SYSTEM_LORAMESHER_WANT
   system->add(captive); // Must come before mdns — captive starts the server
+  #ifdef SYSTEM_SERIALCONFIG_WANT
+    system->add(new System_SerialConfig());
+  #endif
   #ifdef SYSTEM_MDNS_WANT
     system->add(mdns);  // setup() adds its STA route to captive's server
   #endif // SYSTEM_MDNS_WANT
@@ -172,33 +264,75 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
 void System_Frugal::configure_mqtt(const char* hostname, const char* username, const char* password) {
   system->add(mqtt = new System_MQTT(hostname, username, password));  
 }
+// No username or password in the image: the node asks the server for its own at first boot, and
+// keeps it in LittleFS. The enrolment secret it presents grants only enrolment.
+void System_Frugal::configure_mqtt_enrolled(const char* hostname, const char* enrolment_secret) {
+  system->add(mqtt = new System_MQTT(hostname, nullptr, nullptr));
+  mqtt->configure_enrolment(enrolment_secret);
+}
 void System_Frugal::configure_power(System_Power_Type t, unsigned long cycle_ms, unsigned long wake_ms) {
   powercontroller->configure(t, cycle_ms, wake_ms);
 }
-void System_Frugal::configure_battery(const uint8_t pin, float_t voltage_divider) {
-  sensors->add(battery = new Sensor_Battery(pin, voltage_divider));
+void System_Frugal::configure_battery(const uint8_t pin, float_t voltage_divider, float min, float max) {
+  sensors->add(battery = new Sensor_Battery(pin, voltage_divider, min, max));
 } 
 
 void System_Frugal::pre_setup() {
   // Early initial stuff - happens BEFORE do System_Message::setup which uses config 
+  /* Note powercontroller->pre_setup() BEFORE checkLevel() in both branches: it turns on the
+   * board-level rail, and on a board where one pin gates everything that pin may gate the battery
+   * divider too, so a reading taken ahead of it would be a reading of nothing. It used to come
+   * after both, down beside fs_LittleFS->pre_setup().
+   */
   #ifdef SYSTEM_POWER_DEBUG
     // Need serial for debugging
     startSerial(); // Encapsulate setting up and starting serial
 
     Serial.println("Serial started");
+    powercontroller->pre_setup();
     powercontroller->checkLevel(); // Check voltage level
   #else
     // Shut down before enable startSerial to keep power draw minimal
+    powercontroller->pre_setup();
     powercontroller->checkLevel();
     startSerial(); // Encapsulate setting up and starting serial
   #endif
+  //delay(5000); // Was here from the PSRAM work - on a deep-sleep node it cost 5s of every wake
+  /*
+   * Before anything can open a TLS connection - enrolment is the first, from setup_after_wifi.
+   * Only where there is PSRAM to give it: getPsramSize() is a RUNTIME check on purpose, because
+   * BOARD_HAS_PSRAM is set by board definitions for modules that are also sold without the die.
+   */
+  #ifdef ESP32
+    if (ESP.getPsramSize() > 0) {
+      if (mbedtls_platform_set_calloc_free(frugal_mbedtls_calloc, frugal_mbedtls_free) == 0) {
+        Serial.print(F("TLS allocating from PSRAM, free: ")); Serial.println(ESP.getFreePsram());
+      } else {
+        Serial.println(F("Could not point TLS at PSRAM - it will use internal RAM"));
+      }
+    }
+  #endif
+  /* The language tables, before any module's setup() - T is null until then, and a module may show
+   * text in setup(): Control_Menu draws its home screen, which can include T->Back. They used to be
+   * built in System_Captive::setup(), but the system group is set up last, after the controls.
+   * The language actually chosen is still read later, by System_Captive::setup().
+   */
+  captive->setupLanguages();
   fs_LittleFS->pre_setup();
-  powercontroller->pre_setup(); // Turns on power pin on Lilygo, maybe others
   // Project BEFORE it builds the prefix for topics, which will happen when reads first entry in readConfigFromFS()
-  String newProject = fs_LittleFS->slurp("/frugal_iot/project", true); // ignores if not found
+  String newProject = fs_LittleFS->slurp(fs_LittleFS->configPath(id, "project"), true); // ignores if not found
   if (newProject.length()) {
-    Serial.print(F("Project set to:")); Serial.println(project);
     project = newProject;
+    // After the assignment, not before it - this printed the value it was about to replace, so the
+    // one line saying which project the node is in reported the compiled-in default while the node
+    // used the one from the filesystem.
+    Serial.print(F("Project set to:")); Serial.println(project);
+  }
+  // Org the same way, and for the same reason: it is part of the topic prefix
+  String newOrg = fs_LittleFS->slurp(fs_LittleFS->configPath(id, "org"), true);
+  if (newOrg.length()) {
+    org = newOrg;
+    Serial.print(F("Org set to:")); Serial.println(org);
   }
   // Note this will read project again
   readConfigFromFS(); // Reads config (project, name) and passes to our dispatch - note this just reads frugal_iot/ not other directories which are read in actuator,sensor,control,system_xxx.setup
@@ -208,6 +342,26 @@ void System_Frugal::setup() {
   #ifdef SYSTEM_FRUGAL_DEBUG
     Serial.print(F("Setup: "));
   #endif
+  #ifdef SYSTEM_GROUP_HEAP_DEBUG
+    // Baseline before any module runs, so the per-module lines below can be read as deltas.
+    Serial.printf("heap at start of setup: free=%u largest=%u\n",
+      (unsigned)ESP.getFreeHeap(),
+      #ifdef ESP8266
+        (unsigned)ESP.getMaxFreeBlockSize());
+      #else
+        (unsigned)ESP.getMaxAllocHeap());
+      #endif
+  #endif
+  /* Power up every bus before the devices on them are set up.
+   *
+   * The sketch has constructed its sensors by now, so the buses exist; each device's own pin is
+   * driven by its own setup(), inside System_Group::setup() below. Same ordering as
+   * System_Power::recover(), which is the other end of the same lifecycle - see
+   * system/interface.h.
+   */
+  if (System_Interface::powerUpAll()) {
+    delay(SYSTEM_POWER_ON_DELAY); // Only paid on a board that actually switches a bus rail
+  }
   System_Group::setup(); // includes WiFi
   #if defined(SYSTEM_OTA_PREFIX) && defined(SYSTEM_OTA_SUFFIX)
     ota->setup_after_mqtt_setup(); // just initializes - and not totally sure why do here and not in setup_after_wifi
@@ -250,6 +404,10 @@ void System_Frugal::periodically() {
 // Main loop() - call this from main.cpp
 void System_Frugal::loop() {
   //Serial.print(F("⏳1"));
+  // Held for the whole pass so an external sleep (LoRaMesher) cannot freeze it part way - see
+  // "External sleep" in power.cpp. Keep the delay() below OUTSIDE it: that is the only time an
+  // external sleeper can get in, and without it every request would be refused.
+  powercontroller->lockLoop();
   if (timeForPeriodic) { // Note it is true at first time thru this loop
     //heap_print(F("loop periodic"));
     periodically();  // Do things run once per cycle
@@ -261,30 +419,26 @@ void System_Frugal::loop() {
   if (powercontroller->maybeSleep()) { // Note this returns true if sleep, OR if period for POWER_MODE_LOOP
     timeForPeriodic = true; // reset after sleep (note deep sleep comes in at top again)
   }
+  powercontroller->unlockLoop();
   delay(10); // Slow down and let other things run
 }
-#ifdef ESP32 // Its in the RTC, no meaning in ESP8266
-  extern unsigned long wake_count;
-#endif
 void System_Frugal::startSerial(uint32_t baud, uint16_t serial_delay) {
   // Encapsulate setting up and starting serial
-  #ifdef ANY_DEBUG
+  #if defined(ANY_DEBUG) || defined(SYSTEM_SERIALCONFIG_WANT)
     Serial.begin(baud);
+  #endif
+  #ifdef ANY_DEBUG
     /*
     // Don't wait for serial - it will block if there is no USB connected. 
     while (!Serial) { 
       ; // wait for serial port to connect. Needed for Arduino Leonardo only
     }
     */
-    #ifdef ESP32
-      if (!wake_count) {
-    #endif
-        delay(serial_delay); // If dont do this on D1 Mini and Arduino IDE then miss next debugging
-    #ifdef ESP32
-      }
-    #endif
+    if (!System_Power::wokeFromDeepSleep()) { // Nobody is watching a serial monitor on a deep-sleep wake
+      delay(serial_delay); // If dont do this on D1 Mini and Arduino IDE then miss next debugging
+    }
     Serial.println(F("FrugalIoT Starting"));
-  #endif // ANY_DEBUG  
+  #endif // ANY_DEBUG
 }
 #ifndef SERIAL_BAUD
   #define SERIAL_BAUD 460800
@@ -299,10 +453,26 @@ void System_Frugal::startSerial() {
   #endif
 }
 
-// Called by OTA byt checking other modules
+// Called by OTA but checking other modules
 bool System_Frugal::canOTA() {
-  // Even though wifi->connected checks after supposed stability, another couple of seconds seems needed before OTA (MQTT works earlier for some reason)
-  return wifi->connected() && (millis() > (wifi->statusSince + 2000));
+  /* Connected is enough - there is deliberately no extra wait here.
+   *
+   * There used to be "&& (millis() > (wifi->statusSince + 2000))", from before WIFI_STABILIZING
+   * existed: OTA needed a moment after association that MQTT did not. The WiFi state machine now
+   * waits those 2000ms itself, in WIFI_STABILIZING, before it moves on to WIFI_CONNECTED.
+   *
+   * Keeping both was worse than redundant, it was unsatisfiable. setStatus(WIFI_CONNECTED) sets
+   * statusSince to the moment stabilizing ENDED, and setup_after_wifi() is called nine lines later
+   * in the same pass through the state machine - so the test read millis() > millis() + 2000, which
+   * is false on every node, every time. setup_after_wifi() latches after one call, so the boot-time
+   * OTA check never ran at all.
+   *
+   * What kept OTA working anywhere was infrequently(), which needs the node STILL AWAKE two seconds
+   * after connecting. A mains node always is. A deep sleeping one whose wake window has gone on
+   * discovery and MQTT may never be, and then it never checks for an update again, however long its
+   * timer has been expired - the timer itself is sleep-safe and was never the problem.
+   */
+  return wifi->connected();
 }
 bool System_Frugal::canMQTT() {
   return mqtt->connected();

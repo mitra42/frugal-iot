@@ -1,3 +1,4 @@
+// Deep Sleep issues: none. Note the group order: actuators, sensors, controls, then system - so a module's own setup() runs before System_Power::setup() calls recover().
 /* Frugal-IoT - system_group 
  * 
  * System_Group is a collection of System_Base (which could include other System_Group) and the 
@@ -24,10 +25,19 @@ class System_Group : public System_Base {
     void discover() override;
     void prepare() override;
     void recover() override;
+    bool okToSleep(unsigned long ms, uint16_t how) override;
+    #ifdef SYSTEM_POWER_DEBUG
+      // id of the innermost module that refused, or nullptr - System_Power clears it, asks, reports
+      static const char* refusedBy;
+    #endif
     void loop() override;
     void periodically() override;
     void infrequently() override;
-    void captiveLines(AsyncResponseStream* response) override; 
+    void captiveLines(AsyncResponseStream* response) override;
+    void captiveValues(Captive_Values* values, const String& moduleId) override;
+    void statusLines(Print* out, bool full) override;
+  private:
+    void forEach(const char* fnName, void (System_Base::*fn)());
 };
 
 #endif //SYSTEM_GROUP_H

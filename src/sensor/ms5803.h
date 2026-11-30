@@ -1,3 +1,4 @@
+// Deep Sleep issues: none - read fresh on each wake.
 #ifndef SENSOR_MS5803_H
 #define SENSOR_MS5803_H
 /* Frugal IoT MS803 pressure sensor support
@@ -18,11 +19,14 @@ class Sensor_ms5803 : public Sensor {
   public:
     Sensor_ms5803(const char* const id, const char * const name, uint8_t address, TwoWire* wire = &I2C_WIRE);
     ~Sensor_ms5803(); //TODO-132
+    OUT* defaultOutput() override { return pressure; } // Two outputs, but bought as a pressure/depth sensor - see System_Base
   protected: // Since this just overrides things in the Base class, its basically all private
     OUTfloat* pressure;  
     OUTfloat* temperature;
     // System_SPI interface; // SPI object // Not currently working - needs revising to match system_i2c patterns
     System_I2C interface; // I2C object
+    // powerPins() applies to the shared bus, not to this object - see system/interface.h
+    System_Interface* powerInterface() override { return interface.bus(); }
     uint16_t sensorCoefficients[8];
     //float press = 0;  // Stores actual pressure in mbars
     //float temp = 0;   // Stores actual temp in degrees C.

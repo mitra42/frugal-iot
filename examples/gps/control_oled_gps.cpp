@@ -4,14 +4,14 @@
 #ifdef ACTUATOR_OLED_WANT
 
 Control_Oled_GPS::Control_Oled_GPS(const char* name)
-  : latitude(  new INfloat("control_oled_gps", "latitude",   "Latitude",   0, 6, -90.0f,  90.0f,  "blue",   true)),
+  : Control_Oled("control_oled_gps", name, std::vector<IN*> { }),
+    latitude(  new INfloat("control_oled_gps", "latitude",   "Latitude",   0, 6, -90.0f,  90.0f,  "blue",   true)),
     longitude(  new INfloat("control_oled_gps", "longitude",  "Longitude",  0, 6, -180.0f, 180.0f, "blue",   true)),
     altitude(   new INfloat("control_oled_gps", "altitude",   "Altitude",   0, 1, -500.0f, 9000.0f,"green",  true)),
     speed(      new INfloat("control_oled_gps", "speed",      "Speed",      0, 1,    0.0f,  999.0f, "orange", true)),
     course(     new INfloat("control_oled_gps", "course",     "Course",     0, 1,    0.0f,  360.0f, "black",  true)),
     satellites( new INfloat("control_oled_gps", "satellites", "Satellites", 0, 0,    0.0f,   32.0f, "black",  true)),
-    hdop(       new INfloat("control_oled_gps", "hdop",       "HDOP",       0, 2,    0.0f,   50.0f, "black",  true)),
-    Control_Oled("control_oled_gps", name, std::vector<IN*> { })
+    hdop(       new INfloat("control_oled_gps", "hdop",       "HDOP",       0, 2,    0.0f,   50.0f, "black",  true))
 {
   inputs.push_back(latitude);
   inputs.push_back(longitude);
@@ -25,10 +25,10 @@ Control_Oled_GPS::Control_Oled_GPS(const char* name)
 void Control_Oled_GPS::setup() {
   Control_Oled::setup();
   if (enabled) {
-    Adafruit_SSD1306* display = &frugal_iot.oled->display;
+    auto* display = &frugal_iot.oled->display; // auto: the concrete driver is chosen at compile time, see actuator/oled.h
     display->clearDisplay();
     display->setTextSize(1);
-    display->setTextColor(SSD1306_WHITE);
+    display->setTextColor(OLED_FG);
     display->setCursor(0, 28);
     display->print(name);
     display->display();
@@ -37,10 +37,10 @@ void Control_Oled_GPS::setup() {
 
 void Control_Oled_GPS::act() {
   if (enabled) {
-    Adafruit_SSD1306* display = &frugal_iot.oled->display;
+    auto* display = &frugal_iot.oled->display; // auto: the concrete driver is chosen at compile time, see actuator/oled.h
     display->clearDisplay();
     display->setTextSize(1);
-    display->setTextColor(SSD1306_WHITE);
+    display->setTextColor(OLED_FG);
 
     // Line 1 (y=0): latitude with sign, 6 decimal places
     display->setCursor(0, 0);

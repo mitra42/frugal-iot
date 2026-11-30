@@ -1,12 +1,13 @@
+// Deep Sleep issues: none - calibration is persisted.
 #ifndef SENSOR_SOIL_H
 #define SENSOR_SOIL_H
 
 
 #ifndef SENSOR_SOIL_POWER3v3_PIN
-  #define SENSOR_SOIL_POWER3v3_PIN 0xFF
+  #define SENSOR_SOIL_POWER3v3_PIN PIN_NONE
 #endif
 #ifndef SENSOR_SOIL_POWER0_PIN
-  #define SENSOR_SOIL_POWER0_PIN 0xFF
+  #define SENSOR_SOIL_POWER0_PIN PIN_NONE
 #endif
 
 

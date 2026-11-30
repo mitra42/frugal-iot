@@ -4,14 +4,9 @@
 #if defined(ACTUATOR_OLED_WANT) && defined(SYSTEM_LORAMESHER_WANT) // Only compile if have an OLED
 Control_Oled_LoRaMesher::Control_Oled_LoRaMesher(const char* name)
   :
-  //temperature(new INfloat("control_oled_sht", "temperature", "Temperature", 0, 1, 0, 50, "#ff0000", true)),
-  //humidity(new INfloat("control_oled_sht", "humidity", "Humidity", 0, 1, 0, 100, "#0000ff", true)),
-  battery(new INfloat("control_oled_loramesher", "battery", "Battery", 0, 0, DEFAULT_control_oled_loramesher_battery_min, DEFAULT_control_oled_loramesher_battery_max, "#00ff00", true)),
-  //Control_Oled("control_oled_sht", name, { })
-  Control_Oled("control_oled_loramesher", name, std::vector<IN*> { })
+  Control_Oled("control_oled_loramesher", name, std::vector<IN*> { }),
+  battery(new INfloat("control_oled_loramesher", "battery", "Battery", 0, 0, IO_DEFAULTS(control_oled_loramesher_battery), true))
   {
-      //inputs.push_back(temperature);
-      //inputs.push_back(humidity);
       inputs.push_back(battery);
   }
 
@@ -19,7 +14,7 @@ Control_Oled_LoRaMesher::Control_Oled_LoRaMesher(const char* name)
     if (enabled) {
       // Called when any of the inputs change
       //TODO-176 probably want other things to trigger that aren't "inputs"
-      Adafruit_SSD1306* display  = &frugal_iot.oled->display;
+      auto* display = &frugal_iot.oled->display; // auto: the concrete driver is chosen at compile time, see actuator/oled.h
       display->clearDisplay();
       display->setCursor(0,0);
       display->setTextSize(1);

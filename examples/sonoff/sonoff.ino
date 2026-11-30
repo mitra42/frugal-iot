@@ -48,7 +48,7 @@ void Control_Sonoff::act() {
 
 // Change the parameters here to match your ... 
 // organization, project, device name, description
-System_Frugal frugal_iot("dev", "developers", "sonoff", "Sonoff switch");
+System_Frugal frugal_iot(SYSTEM_FRUGAL_ORG, SYSTEM_FRUGAL_PROJECT, "sonoff", "Sonoff switch");
 
 void setup() {
   // Battery sensor has to come before pre_setup, all others should come after
@@ -66,8 +66,13 @@ void setup() {
   // This has to happen AFTER battery and power are setup, and before mqtt and adding sensors actuators etc. 
   frugal_iot.pre_setup();
 
-  // Override MQTT host, username and password if you have an "organization" other than "dev" (developers)
-  frugal_iot.configure_mqtt("frugaliot.naturalinnovation.org", "dev", "public");
+  // The node fetches its OWN broker credential rather than sharing the organization's password.
+  // Host and secret both come from platformio.ini; the secret belongs in the uncommitted
+  // <name>-local.ini, never in a sketch. Built with no secret, the node is refused and listed on
+  // the dashboard's Nodes card for an administrator to approve - that is by design.
+  // The shared-password form still works - comment the last line and uncomment this to go back:
+  //frugal_iot.configure_mqtt(SYSTEM_MQTT_HOST, SYSTEM_MQTT_USER, SYSTEM_MQTT_PASSWORD);
+  frugal_iot.configure_mqtt_enrolled(SYSTEM_MQTT_HOST, SYSTEM_MQTT_ENROL_SECRET);
 
 
   // actuator_oled and actuator_ledbuiltin added automatically on boards that have them.
@@ -78,13 +83,13 @@ void setup() {
   // Add sensors, actuators and controls
   // actuator_oled and actuator_ledbuiltin added automatically on boards that have them.
   // Relay on Sonoff is on pin 12
-  frugal_iot.actuators->add(new Actuator_Digital("relay", "Relay", RELAY_BUILTIN, DEFAULT_relay_on_color));
+  Actuator_Digital* relay = new Actuator_Digital("relay", "Relay", RELAY_BUILTIN, DEFAULT_relay_on_color);
+  frugal_iot.actuators->add(relay);
 
   // Add the control and wire to the relay and the LED.
   Control_Sonoff* cs = new Control_Sonoff();
-  frugal_iot.controls->add(cs);
-  cs->outputs[0]->wireTo(frugal_iot.messages->setPath("relay/on")); // TODO refactor wireTo so can take a Base
-  cs->outputs[1]->wireTo(frugal_iot.messages->setPath("ledbuiltin/on")); // Turn on LED if manual (TODO-187 may want inverse) 
+  frugal_iot.controls->add(cs->wireTo(relay)); // Default output (out) -> the relay's default input (on)
+  cs->outputs[1]->wireTo(frugal_iot.led); // Turn on LED if manual (TODO-187 may want inverse) 
   // https://github.com/mitra42/frugal-iot/issues/159
   cs->outputs[1]->sendWired(); // Send current value to LED 
   // Create a button, and wire its single and long clicks to the control.

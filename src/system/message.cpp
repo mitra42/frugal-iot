@@ -14,6 +14,8 @@
  * There is also some reflection - i.e. where an Upstream message is reflected downstream 
  * to a different subscriber instead of going via the broker. 
  * 
+ * Rules: (TODO)
+ * 
  */
 
 #include <Arduino.h>
@@ -35,6 +37,12 @@ System_Message::System_Message(const String& topicPath, const String& payload, c
 System_Message::System_Message(const String& topicPath) // For subscriptions only
 : System_Message(topicPath, String(), false, 0, MsgIsSubscription) {}
 
+#ifdef ESP32
+  #define LOCK_LISTS std::lock_guard<std::recursive_mutex> listsGuard(listsLock)
+#else
+  #define LOCK_LISTS // ESP8266 has only one task
+#endif
+
 System_Messages::System_Messages() 
 : System_Base("messages", "Messages"),
 topicPrefix()
@@ -54,22 +62,23 @@ void System_Messages::setup() {
 }
 
 void System_Messages::loop() {
+  LOCK_LISTS;
   sendOutgoingQueued(); // Upstream
   dispatchIncomingQueued();
 }
 
 // =========== Helpers =====================
-// Convert a twig e.g. "set/#" to path e.g. dev/developers/esp123/sht30/temperature
+// Convert a twig e.g. "set/#" to path e.g. dev/developers/esp123/sht/temperature
 String System_Messages::path(char const * const topicTwig) { // TODO find other places do this and replace with call to TopicPath
     setup(); // Allow control wiring before setup by doing setup early
   return topicPrefix + topicTwig;
 }
-// Convert a twig e.g. "set/#" to path e.g. dev/developers/esp123/sht30/temperature
+// Convert a twig e.g. "set/#" to path e.g. dev/developers/esp123/sht/temperature
 String System_Messages::setPath(char const * const topicTwig) { // TODO find other places do this and replace with call to TopicPath
     setup(); // Allow control wiring before setup by doing setup early
   return topicPrefix + "set/" + topicTwig;
 }
-// Convert a twig e.g. sht30/temperature to path e.g. dev/developers/esp123/sht30/temperature
+// Convert a twig e.g. sht/temperature to path e.g. dev/developers/esp123/sht/temperature
 String System_Messages::path(const String topicTwig) { // TODO find other places do this and replace with call to TopicPath
   setup(); // Allow control wiring before setup by doing setup early
   return topicPrefix + topicTwig; // e.g. dev/lotus/esp1234/sht/temperature or .../temperature/max
@@ -91,16 +100,23 @@ String System_Messages::path(const char* id,  const char* const leaf, const char
 
 // Upstream: module => queued
 void System_Messages::subscribe(const String topicPath) {
+  LOCK_LISTS;
   for(System_Message& sub: subscriptions) {
     if (sub.topicPath == topicPath) {
       return; // Dont resubscribe
     }
   }
-  outgoing.emplace_back(topicPath); // Implicit new Message (subscription)
+  // Send subscription upstream UNLESS its a purely local !set subscription, in which case it can only be created 
+  // locally and will be reflected by Messages loopback without a subscription. 
+  if ( ! topicPath.startsWith(frugal_iot.messages->topicPrefix) 
+       || topicPath.substring(frugal_iot.messages->topicPrefix.length()).startsWith("set/")) {
+    outgoing.emplace_back(topicPath); // Implicit new Message (subscription)
+  }
 }
 
 // Upstream: module => queue outgoing (no reflection)
 void System_Messages::sendRemote(const String topicPath, const String payload, bool retain, uint8_t qos, uint16_t flags) {
+  LOCK_LISTS;
   // Instead of pushing a new message, update the payload
   for(System_Message& sm: outgoing) {
     if (sm.topicPath == topicPath) {
@@ -212,8 +228,21 @@ bool System_Message::queuedSubscribe() {
   return false; // Not connected, or failed to send over connection
 }
 
+// Send every subscription upstream again. LoRaMesher calls this when its gateway may not hold them:
+// this node has just joined a gateway (new, or back after going away), or the gateway has asked.
+// They go back on the outgoing queue rather than straight to the radio, so a send that fails is
+// retried like any other, and sendOutgoingQueued() puts each back in subscriptions once it is sent.
+void System_Messages::reQueueSubscriptions() {
+  LOCK_LISTS;
+  for (System_Message& sub : subscriptions) {
+    outgoing.push_back(sub);
+  }
+  subscriptions.clear();
+}
+
 // MQTT calls this when it has re-established a connection and no session is found. 
 bool System_Messages::reSubscribeAll() {
+  LOCK_LISTS;
   // TODO-125 may put a flag on subscriptions then only resubscribe those not done
   // TODO-125 should probably check connected each time go around loop and only flag if sendInner succeeds
   Serial.print(F("Resubscribing: ")); 
@@ -253,22 +282,25 @@ String System_Message::module() { return module_; } // sht
 String System_Message::leaf() { return leaf_; } // temperature or temperature/max
 bool System_Message::isSet() { return flags_ & MsgIsSet; } 
 bool System_Message::isSubscription() { return flags_ & MsgIsSubscription; } 
+bool System_Message::isFromCaptive() { return flags_ & MsgFromCaptive; } 
+bool System_Message::isFromFS() { return flags_ & MsgFromFS; }
+bool System_Message::isFromSerial() { return flags_ & MsgFromSerial; }
 
 
 // Downstream MQTT -> modules (note that LoRaMesher is a module that forwards based on subscriptions)
 // Message is on the front of the queue and will be destroyed and memory freed by dispatchIncomingQueued once dispatched
-// TODO-210. SMs.dispatchIncomingQueued -> SM.dispatch -> FIOT.dispatch -> 
 void System_Message::dispatch() {
   parse(); 
-  frugal_iot.dispatch(*this);
+  frugal_iot.dispatch(*this); // Send to all modules
 }
 
 void System_Message::maybeWriteToFS(bool appendValue) { // appendValue defaults to false
   if (!(flags_ & MsgFromFS)) {
-    String path = String("/") + module() + "/" + leaf(); // e.g. sht/temperature or sht/temperature/max
+    String twig = leaf(); // e.g. temperature or temperature/max
     if (appendValue) {
-      path = path + "/value";
+      twig += "/value";
     }
+    const String path = frugal_iot.fs_LittleFS->configPath(module(), twig);
     #if defined(SYSTEM_LITTLEFS_DEBUG) || defined(SYSTEM_MESSAGE_DEBUG)
       Serial.print(F("Writing config flags=")); Serial.print(flags_, HEX); Serial.print(F(" ")); Serial.print(path); Serial.print(F("=")); Serial.print(payload);
     #endif
@@ -280,7 +312,6 @@ void System_Message::maybeEcho() {
   #if defined(SYSTEM_MESSAGE_DEBUG)
     Serial.print(F("Echoing flags=")); Serial.print(flags_, HEX); Serial.print(F(" ")); Serial.print(path); Serial.print(F("=")); Serial.println(payload);
   #endif
-  // TODO-210 maybe more efficient way to get topicPath - need to check e.g. topicPath works here and doesnt include "set"
   frugal_iot.messages->send(path, payload, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
 }
 void System_Message::maybeWriteToFSandEcho(bool appendValue) { // appendValue defaults to false
@@ -301,10 +332,14 @@ void System_Messages::dispatchIncomingQueued() {
 // This is called by either the MQTT or LoRaMesher module on receiving a message
 // also by send to implement a loopBack, and by captive
 void System_Messages::queueIncoming(const String &topicPath, const String &payload, uint16_t flags) {
+  LOCK_LISTS;
   incoming.emplace_back(topicPath, payload, false, 0, flags);  // Implicit new Message (freed in dispatch)
 }
 void System_Messages::queueFromCaptive(const String &twig, const String &payload) {
   queueIncoming(path(twig), payload, MsgFromCaptive);
+}
+void System_Messages::queueFromSerial(const String &twig, const String &payload) {
+  queueIncoming(path(twig), payload, MsgFromSerial);
 }
 void System_Messages::queueLoopback(const String &topicPath, const String &payload) {
   queueIncoming(topicPath, payload, MsgIsLoopback);
@@ -315,6 +350,7 @@ void System_Messages::queueLoopback(const String &topicPath, const String &paylo
 // Iterates the local subscription list and sends an HTTP subscribe POST to the
 // peer for every topic whose path starts with that peer's org/project/nodeId/ prefix.
 void System_Messages::subscribeViaMdns(const String& peerNodeId, IPAddress ip, uint16_t port) {
+  LOCK_LISTS;
   String peerPrefix = frugal_iot.org + "/" + frugal_iot.project + "/" + peerNodeId + "/";
   bool anySent = false;
   for (const System_Message& sub : subscriptions) {

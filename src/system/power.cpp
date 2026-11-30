@@ -19,11 +19,17 @@
  * Normal control flow is .... 
  * System_Frugal::loop calls maybeSleep which if its the right time calls prepare sleep recover 
  * Except ... Deep sleep starts from scratch, like a reboot - and calls recover from setup
+ *
+ * ESP32 has all of the modes. ESP8266 has Power_Deep (and Power_Panic) only - see TIMER_LENGTH below
+ * for what it keeps across the sleep and how. Anything else runs as Power_Loop, see setMode().
  * 
- * For LoRaMesher ....
- *   maybeSleep should not sleep 
- *   ping from LoraMesher should .... prepare,light_sleep,recover
- * OR ... maybeSleep should be modified, so never if mode is Power_Lora, it never sleeps when called from loop and only when called from OnSleep
+ * Before any sleep every module is asked okToSleep() (System_Base), and any one can refuse.
+ *
+ * Power_Lora (ExternalSleepBit) works in two layers - see maybeSleep() and "External sleep" below:
+ *   Peripherals - maybeSleep() runs prepare() at the end of wake_ms and recover() at the end of the
+ *     cycle, but does not sleep: the node is "dormant" between them, with the CPU still running.
+ *   CPU - LoRaMesher light-sleeps it between its own slots, asking first through
+ *     externalSleepRequest(); allowed only while dormant, and only if it will wake before the cycle ends.
  * 
  * Required: None
  *
@@ -32,12 +38,12 @@
 
 
 #include <Arduino.h> // Required to get sdkconfig.h to get CONFIG_IDF_TARGET_xxx
-#ifdef ESP32 // Not available on ESP8266 - have not yet searched for equivalents
+#include <sys/time.h>        // gettimeofday()/settimeofday() - the sleep-safe clock, see sleepSafeSecs()
+#ifdef ESP32 // Light sleep, and the ESP32's own deep sleep - the ESP8266's is in Esp.h via Arduino.h
   // Next three .h might or might not be needed
   #include "esp_pm.h"
   #include "esp_wifi.h"
   #include "esp_sleep.h"
-  #include <sys/time.h>      // For gettimeofday() — RTC-backed clock, survives deep sleep
   #include "driver/uart.h"   // To allow disabling UART
   // To allow printing task list - which doesnt work anyway!
   //#include "freertos/FreeRTOS.h"
@@ -45,6 +51,12 @@
 #endif
 #include "_settings.h"
 #include "system/power.h"
+#include "system/interface.h"
+#include "misc.h" // pinsPowerUp / pinsPowerDown - System_Power is not a System_SensorActuator
+#include <initializer_list> // for (pin : {SYSTEM_RELEASE_PINS})
+#ifdef ESP32
+  #include "driver/gpio.h" // gpio_deep_sleep_hold_en
+#endif
 #include "system/frugal.h"
 
 // Low battery configuration ======
@@ -61,9 +73,21 @@
 #ifndef SYSTEM_POWER_LOW_MS
   #define SYSTEM_POWER_LOW_MS (60 * 60 * 1000) // Presume solar - lets go for 1 hour intervals - TODO-194 try longer or shorter levels
 #endif
-#ifndef SYSTEM_POWER_ON_DELAY
-  #define SYSTEM_POWER_ON_DELAY 100 // Sufficient for most sensors or actuator power to stabilize
-  // Intention is to extend this if needed e.g. based on a certain sensor leave it longer
+
+#ifndef SYSTEM_POWER_LOCK_WAIT_MS
+  // How long an external sleep request waits for loop() to finish its pass. Comes out of
+  // LoRaMesher's wake guard (100ms by default), so keep it well under that.
+  #define SYSTEM_POWER_LOCK_WAIT_MS 20
+#endif
+#ifndef SYSTEM_POWER_EXTERNAL_MARGIN_MS
+  // An external sleep must end at least this long before the cycle does - the sleep starts a little
+  // after it is allowed, and maybeSleep() must find the cycle over only once the CPU is awake again.
+  #define SYSTEM_POWER_EXTERNAL_MARGIN_MS 100
+#endif
+#ifndef SYSTEM_POWER_MIN_SLEEP_MS
+  // A sleep shorter than this is skipped - prepare() and recover() cost more than it saves, at
+  // least SYSTEM_POWER_ON_DELAY plus a WiFi reconnect when PauseWiFiBit is set.
+  #define SYSTEM_POWER_MIN_SLEEP_MS 100
 #endif
 
 /* Not using - without a better indicator it could just leave the chip in a deep-sleep state
@@ -86,34 +110,76 @@ void printTaskList() {
 
 #define TIMER_LENGTH 8 // Can make this longer (and add to initialization) if ever need >4 timers.
 #ifdef ESP32
-  RTC_DATA_ATTR unsigned long wake_count = 0L; // If 1 per minute, uint_16 would just be 45 days
   // Timers stored in seconds; uint32_t rolls over at 136 years vs 49 days for millis-based unsigned long.
   RTC_DATA_ATTR uint32_t timers[TIMER_LENGTH] = {0,0,0,0,0,0,0,0}; // Array used by entities - currently using max four (OTA, Discovery, time, Watchdog)
+#elif defined(ESP8266)
+/* ESP8266: what deep sleep does to the timers and the clock.
+ *
+ * An ESP8266 keeps nothing through deep sleep but 512 bytes of RTC user memory - RAM is gone, and
+ * the clock (micros64() plus an offset in RAM) is back at 1970. So the timers LIVE in that memory,
+ * as they do in RTC_DATA_ATTR on an ESP32: word-sized accesses to RTC_USER_MEM are the memory, no
+ * copying. What RTC_DATA_ATTR gets from the loader and this does not is zeroing on a cold boot -
+ * the words hold whatever they held - so pre_setup() clears them on any boot that is not a
+ * deep-sleep wake. The clock is written by sleep() as the time the wake is DUE and put back by
+ * pre_setup() on the wake, so sleepSafeSecs() carries on roughly where it would have on an ESP32:
+ * a few percent out per sleep (the ESP8266's RTC oscillator is not calibrated against anything),
+ * which the relative timers do not mind and NTP corrects when there is any.
+ *
+ * A soft reset (OTA, system_restart) between sleeps is not a deep-sleep wake, so it clears the
+ * timers and starts the clock over, which is what an ESP32 does on a power cycle.
+ *
+ * The user area is 128 4-byte words; this takes 10 from SYSTEM_POWER_RTC_OFFSET and the rest is
+ * the sketch's. The core itself only uses the system area below it.
+ *
+ * Waking from deep sleep at all needs D0 (GPIO16) wired to RST - the chip pulses it when the timer
+ * fires - and ESP.deepSleepMax() (about three and a half hours) is as long as the timer goes; a
+ * longer sleep is cut to that, so a longer cycle just gets a wake it did not ask for.
+ */
+  #ifndef SYSTEM_POWER_RTC_OFFSET
+    #define SYSTEM_POWER_RTC_OFFSET 96 // In words of the user area - the same units as ESP.rtcUserMemoryRead()
+  #endif
+  static_assert((SYSTEM_POWER_RTC_OFFSET + TIMER_LENGTH + 2) <= 128, "SYSTEM_POWER_RTC_OFFSET too high - the user area is 128 words");
+  static volatile uint32_t* const timers = RTC_USER_MEM + SYSTEM_POWER_RTC_OFFSET; // TIMER_LENGTH words
+  static volatile uint32_t* const wakeDueSecs = timers + TIMER_LENGTH; // Then two words of clock
+  static volatile uint32_t* const wakeDueUsecs = timers + TIMER_LENGTH + 1;
 #else
-  uint32_t timers[TIMER_LENGTH] = {0,0,0,0}; // Array used by entities
+  uint32_t timers[TIMER_LENGTH] = {0,0,0,0,0,0,0,0}; // Array used by entities
 #endif
 //TODO-23 think about roll-over of timers and routines that test against a number maybe not rolled over
 
 // ======
 
-#ifdef ESP32 // Deep, Light and Modem sleep specific to ESP32
-  // Note how this is placed in RTC code space so it can be executed prior to the restart - it has to be short, but not sure how short
-  // See https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/deep-sleep-stub.html#implement-wake-stub
-  void RTC_IRAM_ATTR esp_wake_deep_sleep(void) {
-      esp_default_wake_deep_sleep();
-      wake_count++; // This being non-zero is used as an indication recovering from a deep sleep 
-  }
-#endif
+/* Was an RTC_DATA_ATTR wake_count, incremented in a wake stub (esp_wake_deep_sleep) and tested
+ * for non-zero. The chip records why it booted, which is the same fact without the stub, and the
+ * ESP8266 records it too, so the test can be made everywhere rather than under #ifdef ESP32.
+ */
+bool System_Power::wokeFromDeepSleep() {
+  #ifdef ESP32
+    return (esp_reset_reason() == ESP_RST_DEEPSLEEP);
+  #elif defined(ESP8266)
+    return (ESP.getResetInfoPtr()->reason == REASON_DEEP_SLEEP_AWAKE);
+  #else
+    return false;
+  #endif
+}
 
 // Very basic power constructor, power_configure does most of the work
 System_Power::System_Power()
 : System_Base("power", "Power Controller"),
   mode(Power_Loop),
-  nextSleepTime(0L), // not sleepSafeSecs() as by definition dont sleep before this
   cycle_ms(10000),
+  cycleStart(0L), // not sleepSafeSecs() as by definition dont sleep before this
   wake_ms(10000),
   timer_index(0)
 { }
+
+// wake, cycle and mode are exactly what dispatch() below accepts and stores
+void System_Power::statusLines(Print* out, bool full) {
+  System_Base::statusLines(out, full);
+  statusLine(out, "wake", String(wake_ms));
+  statusLine(out, "cycle", String(cycle_ms));
+  statusLine(out, "mode", String((int)mode));
+}
 
 // The power module can be configured - from the SPIFFS, Captive or MQTT 
 // beware that changing power mode while running may not always do what is expected and a restart may be recommended. 
@@ -130,7 +196,7 @@ void System_Power::dispatch(System_Message &msg) {
       dispatched = true;
     } else if (msg.leaf() == "mode") {
       // TODO-23x this will almost certainly fail, switching modes isnt this easy!
-      mode = (System_Power_Type)msg.payload.toInt();
+      setMode((System_Power_Type)msg.payload.toInt());
       dispatched = true;
     } else {
       System_Base::dispatch(msg);
@@ -164,22 +230,56 @@ uint32_t System_Power::timer(uint8_t i) {
 void System_Power::timer_set(const uint8_t i, const uint32_t t_secs) {
     timers[i] = sleepSafeSecs() + t_secs;
 }
+// Absolute form - see power.h. sleepSafeSecs() IS the epoch, so there is nothing to convert.
+void System_Power::timer_set_to(const uint8_t i, const uint32_t t_secs_absolute) {
+    timers[i] = t_secs_absolute;
+}
 bool System_Power::timer_expired(const uint8_t i) {
   return (timer(i) <= sleepSafeSecs());
+}
+// See power.h. A timer of 0 is left alone - that is the "never armed, fires on the first check"
+// default, and shifting it would arm it.
+void System_Power::timers_shift(const int64_t delta_secs) {
+  for (uint8_t i = 0; i < TIMER_LENGTH; i++) {
+    if (timers[i]) {
+      const int64_t t = (int64_t)timers[i] + delta_secs;
+      timers[i] = (t < 0) ? 0 : (uint32_t)t;
+    }
+  }
+}
+// Bound the damage from a clock step of unknown size. Nothing in the library arms a timer for
+// more than SYSTEM_OTA_S (an hour), so anything further out than max_secs is not a real interval
+// - it is an interval measured against a clock that has since moved. Re-arm it to fire now:
+// firing one cycle early is recoverable, waiting years is not.
+void System_Power::timers_clampFuture(const uint32_t max_secs) {
+  const uint32_t now = sleepSafeSecs();
+  for (uint8_t i = 0; i < TIMER_LENGTH; i++) {
+    if (timers[i] > (now + max_secs)) {
+      timers[i] = now;
+    }
+  }
 }
 
 
 // ================== setup =========== called from main.cpp::setup ========
-// This section can contain ifdef-ed parts that manage things like power at the board level such as on LILYGOHIGROW
+// Board level power - a board with one pin gating its peripherals sets SYSTEM_POWER3v3_PIN (see
+// power.h); the LilyGo HiGrow's POWER_CTRL is wired to it there and no longer #ifdef-ed here.
 
 // Check level on the battery if possible, take actions to handle low battery to avoid brown out (see notes at top of file)
+/* Re-check the battery once per wake cycle - see the note on checkLevel() in power.h.
+ *
+ */
+void System_Power::periodically() {
+  checkLevel();
+}
+
 void System_Power::checkLevel() {
   // Note Serial is not enabled at this point
   // TODO-194 handle case where no battery measurement possible
   if (frugal_iot.battery) {
     const float vv = frugal_iot.battery->readValidateConvert(); // Millivolts
     #ifdef SYSTEM_POWER_DEBUG
-      Serial.print("Checking power at startup"); Serial.print(vv);
+      Serial.print(F("Checking power at startup ")); Serial.println(vv);
     #endif
     #ifdef SYSTEM_POWER_PANIC_MV // Not currently using
       if ( (vv > 1.0) && (vv < SYSTEM_POWER_PANIC_MV)) { // If its less than 1 (typically 0) then its a bad reading, ignore it
@@ -190,31 +290,84 @@ void System_Power::checkLevel() {
     #endif // SYSTEM_POWER_PANIC_MV
     #ifdef SYSTEM_POWER_LOW_MV
       if ( (vv > SYSTEM_POWER_BAD_READING_MV) && (vv < SYSTEM_POWER_LOW_MV)) {
-        Serial.println(" low power going sleep");
+        Serial.print(vv); Serial.println("mv low voltage going go sleep");
         // options here could be .... send readings, but with long gaps; just deep sleep now for longer time (so e.g. check every 60 mins for power back)
+        /* NO prepare() here, deliberately - do not "fix" this.
+         *
+         * checkLevel() exists to get to deep sleep FAST when the battery is low, before the rail
+         * collapses far enough that the board browns out and never comes back. An ESP32-C3 in
+         * particular will grey out and simply not reboot. maybeSleep() is the orderly path, where
+         * there is time to power sensors down and hold pins; this one is the emergency, and
+         * anything done on the way is time the battery does not have.
+         *
+         * The cost is that the pins are released on this path, so an output goes wherever the
+         * board's pulls take it - see Actuator::preserveDuringSleep. Holding them would only be a
+         * few register writes, but it would also hold a valve OPEN on a flat battery, so it is
+         * not obviously the safer choice and has not been done.
+         */
         sleep(Power_Deep, SYSTEM_POWER_LOW_MS);
       }
     #endif
   }
 }
 
-// Turn on board level power to peripherals
+/* Turn on board level power to peripherals - the outermost of the three power levels.
+ *
+ * Called from System_Frugal::pre_setup() BEFORE checkLevel() reads the battery, because on a board
+ * where one pin gates everything that pin may gate the battery divider too, and a reading taken
+ * with it off would be a reading of nothing.
+ *
+ * The buses inside it are brought up in System_Frugal::setup(), and each sensor's own pin by its
+ * setup(). See SYSTEM_POWER3v3_PIN in power.h.
+ */
 void System_Power::pre_setup() {
-  #ifdef LILYGOHIGROW
-    pinMode(POWER_CTRL, OUTPUT);
-    digitalWrite(POWER_CTRL, HIGH); // TODO-115 this is for power control - may need other board specific stuff somewhere
+  #ifdef SYSTEM_RELEASE_PINS // See power.h - pins left driven by e.g. the ROM, that would back-power a rail
+    for (const uint8_t pin : {SYSTEM_RELEASE_PINS}) {
+      #ifdef ESP32
+        pinMode(pin, INPUT_PULLDOWN);
+      #else
+        pinMode(pin, INPUT); // ESP8266 has no pull-downs, except on GPIO16
+      #endif
+    }
+  #endif
+  #ifdef ESP8266 // The timers and the clock across deep sleep - see TIMER_LENGTH above
+    if (wokeFromDeepSleep()) {
+      struct timeval tv; // The clock, from the time the wake was due
+      tv.tv_sec = *wakeDueSecs;
+      tv.tv_usec = *wakeDueUsecs;
+      settimeofday(&tv, NULL);
+    } else { // The RTC words hold whatever they held - zero them, as the loader does RTC_DATA_ATTR on an ESP32
+      for (uint8_t i = 0; i < TIMER_LENGTH; i++) {
+        timers[i] = 0;
+      }
+    }
+  #endif
+  if (pinsPowerUp(SYSTEM_POWER3v3_PIN, SYSTEM_POWER0_PIN)) {
+    delay(SYSTEM_POWER_ON_DELAY); // Nothing may be read until this rail is up
+  }
+  #ifdef ESP32
+    // Whatever the mode, since the mode can be changed later. A take and give per loop() pass is
+    // all it costs when nothing else ever asks for it.
+    if (!loopLock) {
+      loopLock = xSemaphoreCreateMutex();
+    }
   #endif
 }
 void System_Power::setup() {
-#ifdef ESP32 // Specific to ESP32s
-  if (wake_count) {
-    // Only time wake_count is non-zero is if recovering from a deep sleep - its false at startup and its false when recovering from other modes but setup() isn't run in those cases.
+  if (wokeFromDeepSleep()) {
+    // Only a deep sleep reboots - recovering from other modes doesn't run setup() at all.
     Serial.println(F("Power: Waking from deep"));
+    // For Deep, millis is ~0 - and the sleep lasted exactly the rest of the last cycle, so a new one starts now
+    cycleStart = millis(); // not sleepSafeSecs() as by definition dont deep sleep before this
+
     recover(); 
-  } else if (mode & DelaySleepBit) { // We'll use conditions to auto enter sleep (doesnt work yet)
-    LightWifi_setup();
+  } else {
+    #ifdef ESP32 // LightWiFi is ESP32 only
+      if (mode & DelaySleepBit) { // We'll use conditions to auto enter sleep (doesnt work yet)
+        LightWifi_setup();
+      }
+    #endif
   }
-#endif
   {
     readConfigFromFS(); // Reads config (mode, wake, cycle) and passes to our dispatch
     #ifdef SYSTEM_POWER_DEBUG
@@ -241,12 +394,39 @@ void System_Power::setup() {
   }
 #endif
 
+/* Every path that sets mode comes through here.
+ *
+ * ESP32 has every mode. ESP8266 has deep sleep only - Power_Deep and Power_Panic - as the chip
+ * has no light sleep worth the name and nothing here pauses its WiFi. Anywhere a mode is not
+ * implemented the node runs Power_Loop whatever was asked for, keeping cycle_ms as the period
+ * between readings. Forcing it here, rather than letting a sleeping mode run with a sleep() that
+ * does nothing, means prepare() and recover() are not power-cycling sensors for no saving.
+ */
+void System_Power::setMode(System_Power_Type m) {
+  if (dormant) { // recover() under the mode that was prepared, before that mode is forgotten
+    recover();
+    dormant = false;
+  }
+  #if defined(ESP8266)
+    if ((m != Power_Loop) && !(m & DeepSleepBit)) {
+      Serial.println(F("Power: only deep sleep is implemented on ESP8266 - using Power_Loop")); // Lost if Serial not yet started
+      m = Power_Loop;
+    }
+  #elif !defined(ESP32)
+    if (m != Power_Loop) {
+      Serial.println(F("Power: sleep modes are ESP32 and ESP8266 only - using Power_Loop")); // Lost if Serial not yet started
+    }
+    m = Power_Loop;
+  #endif
+  mode = m;
+}
+
 void System_Power::configure(const System_Power_Type mode_init, const unsigned long cycle_ms_init, const unsigned long wake_ms_init) {
   // Default configuration (from main.cpp) note that this should be superceeded by any settings in SPIFFS. 
-  mode = mode_init;
+  setMode(mode_init);
   cycle_ms = cycle_ms_init;
   wake_ms = wake_ms_init;
-  nextSleepTime = (millis() + wake_ms); // not sleepSafeSecs() as by definition dont sleep before this
+  cycleStart = millis(); // not sleepSafeSecs() as by definition dont sleep before this
   /* Serial not enabled yet
   #ifdef SYSTEM_POWER_DEBUG
     Serial.printf("%s: %lu of %lu\n", name.c_str(), wake_ms, cycle_ms); 
@@ -258,16 +438,21 @@ void System_Power::configure(const System_Power_Type mode_init, const unsigned l
 
 // prepare - just before sleeping  (loop->maybeSleep->prepare)
 void System_Power::prepare() {
-  #ifdef SYSTEM_POWER_DEBUG
-    Serial.println(F("Power Management: preparing"));
-  #endif
   if (mode) { // Not set here ! 
-    // Power down sensors before sleep
-    frugal_iot.sensors->prepare();
-    // Some things wont be done if just looping
-    #ifdef LILYGOHIGROW
-      digitalWrite(POWER_CTRL, LOW);
+    #ifdef SYSTEM_POWER_DEBUG
+      Serial.println(F("Power Management: preparing"));
     #endif
+    /* Power down inside out: each device's own pin, then the buses they sit on, then the whole
+     * node's rail. The reverse of recover() below, and the reason the bus pass is separate from
+     * the sensor pass at all - see system/interface.h.
+     */
+    frugal_iot.sensors->prepare();
+    /* And tell the actuators, which until now were never in the sleep lifecycle at all - which is
+     * why deep sleep releasing their pins had gone unnoticed. See actuator/digital.h.
+     */
+    frugal_iot.actuators->prepare();
+    System_Interface::powerDownAll(); // Every I2C, 1-Wire and RS485 bus - after the devices on them
+    pinsPowerDown(SYSTEM_POWER3v3_PIN, SYSTEM_POWER0_PIN); // And the whole-node rail, outside those
     #ifdef ESP32 // ESP8266 does not define UART_NUM_0 may be different way to shut down if relevant
       if (mode & PauseUARTBit) {
         // Need to turn anything off that could keep it awake
@@ -283,7 +468,6 @@ void System_Power::prepare() {
     #ifdef ESP32 // Not built yet to pause WiFi on ESP8266
       if (mode & PauseWiFiBit) { // Note thst currently Power_Deep does not bother to pause wifi
         frugal_iot.wifi->pauseWiFi();  // Disconnect WiFi gracefully - will lose it during sleep anyway
-        // TODO-23 note that mqtt and loramesher both define prepareForLightSleep but it isn't called
       }
     #endif
   }
@@ -309,32 +493,93 @@ void System_Power::sleep(System_Power_Type forceMode, unsigned long sleep_millis
       if (forceMode & LightSleepBit) {
         if (forceMode & WakeOnTimerBit) {
           #ifdef SYSTEM_POWER_DEBUG
-            Serial.print(F("Sleeping for ")); Serial.println(sleep_ms());
+            Serial.print(F("Sleeping for ")); Serial.println(sleep_millisecs);
           #endif
-          esp_sleep_enable_timer_wakeup(sleep_millisecs * 1000UL); // Wake on clock
+          // 64 bit: in 32, microseconds overflow for any sleep over ~71 minutes
+          esp_sleep_enable_timer_wakeup((uint64_t)sleep_millisecs * 1000ULL); // Wake on clock
         }
         if (forceMode & WakeOnWiFiBit) { // I don't think this is working yet
           esp_sleep_enable_wifi_wakeup();
         }
+        /* The sleep itself. This call went missing in January 2026 (45afe69) - the wakeups were still
+         * armed but nothing slept, so Power_Light ran prepare() and recover() back to back.
+         * Flush first: the UART stops with the clocks, cutting off whatever is still in its buffer.
+         */
+        Serial.flush();
+        /* Serial on the chip's own USB (USB Serial/JTAG - e.g. C3 Pico), not a USB-UART chip, stops
+         * answering the host while asleep and does not recover on its own: the port stays open on
+         * the computer but nothing more arrives. So unplug it cleanly first - end() drives D+/D-
+         * low, which the host sees as a disconnect - and re-attach after, so the host re-enumerates
+         * and a monitor that reconnects (PlatformIO's does by default) picks it up again. The sleep
+         * itself is the gap the host needs to notice, and the D+ pull-up is off meanwhile.
+         * Note HWCDC::begin() has a re-enumeration of its own commented out, as it hung a terminal.
+         */
+        #if defined(ANY_DEBUG) && ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+          Serial.end();
+        #endif
+        // https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/sleep_modes.html#_CPPv421esp_light_sleep_startv
+        esp_light_sleep_start();
+        #if defined(ANY_DEBUG) && ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+          Serial.begin();
+        #endif
       }
     #endif
     #ifdef ESP32
       // TODO I don't think this works yet 
-      // https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/sleep_modes.html#_CPPv421esp_light_sleep_startv
       if (forceMode & DelaySleepBit) {
         delay(sleep_millisecs); // Light sleep will be automatic
       }
     #endif
     #ifdef ESP32
       if (forceMode & DeepSleepBit) {
+        /* Make the pin holds survive the sleep itself.
+         *
+         * gpio_hold_en() alone is dropped as the digital domain powers down; this is what carries
+         * it through. Chip-wide rather than per-pin, so it belongs here rather than in the
+         * actuator - and this is the only place that knows the sleep is really a deep one, since
+         * checkLevel() forces one whatever `mode` says.
+         *
+         * Not on chips where each pin's own hold already lasts through deep sleep (the C6, H2 and
+         * later - SOC_GPIO_SUPPORT_HOLD_SINGLE_IO_IN_DSLP). The IDF does not declare it there at all.
+         */
+        #if !SOC_GPIO_SUPPORT_HOLD_SINGLE_IO_IN_DSLP
+          gpio_deep_sleep_hold_en();
+        #endif
         if (forceMode & WakeOnTimerBit) {
           // millis() and esp_timer_get_time() both reset to 0 after deep sleep - see sleepSafeSecs().
-          esp_deep_sleep(sleep_millisecs * 1000UL);
+          esp_deep_sleep((uint64_t)sleep_millisecs * 1000ULL); // 64 bit - see the light sleep above
           Serial.println(F("Power Management: failed to go into Deep Sleep - this should not happen!"));
         } else {  // Power_Panic
           // Currently this is just to avoid brownout - deep_sleep with no wakeup and is not used due to worries it will never come back from deep_sleep unless power drops to 0
           esp_deep_sleep_start();
         }
+      }
+    #endif
+    #ifdef ESP8266
+      if (forceMode & DeepSleepBit) { // The only sleep an ESP8266 gets - see setMode(), and TIMER_LENGTH above
+        uint64_t sleep_us = 0; // ESP.deepSleep(0) is "until RST" - Power_Panic
+        if (forceMode & WakeOnTimerBit) {
+          sleep_us = (uint64_t)sleep_millisecs * 1000ULL;
+          const uint64_t max_us = ESP.deepSleepMax();
+          if (sleep_us > max_us) {
+            Serial.print(F("Power: ESP8266 cannot sleep ")); Serial.print(sleep_millisecs);
+            Serial.print(F("ms - the most is ")); Serial.print((unsigned long)(max_us / 1000ULL)); Serial.println(F("ms"));
+            sleep_us = max_us;
+            sleep_millisecs = (unsigned long)(max_us / 1000ULL);
+          }
+          #ifdef SYSTEM_POWER_DEBUG
+            Serial.print(F("Deep sleeping for ")); Serial.println(sleep_millisecs);
+          #endif
+        }
+        { // The clock, which RAM will not keep - the time this wake is due. The timers are already in RTC memory
+          struct timeval tv;
+          gettimeofday(&tv, NULL);
+          const uint64_t due_us = ((uint64_t)tv.tv_sec * 1000000ULL + tv.tv_usec) + ((uint64_t)sleep_millisecs * 1000ULL);
+          *wakeDueSecs = (uint32_t)(due_us / 1000000ULL);
+          *wakeDueUsecs = (uint32_t)(due_us % 1000000ULL);
+        }
+        Serial.flush(); // The UART stops with the chip, cutting off whatever is still in its buffer
+        ESP.deepSleep(sleep_us); // Does not return - the chip restarts when D0 pulses RST
       }
     #endif
   }
@@ -345,80 +590,239 @@ void System_Power::sleep(System_Power_Type forceMode, unsigned long sleep_millis
 // It also has to setup the nextSleepTime - which varies from mode to mode. 
 
 void System_Power::recover() {
-  // For Power_Loop wake_ms = cycle_ms; for Deep millis is ~0 so this is good for all modes
-  nextSleepTime = (millis() + wake_ms); // not sleepSafeSecs() as by definition dont sleep before this
 
   if (mode) {
     if (mode & PauseUARTBit) { // TODO not sure this works yet
       frugal_iot.startSerial(); // Note turned UART off in prepare or sleep
     }
-    #ifdef LILYGOHIGROW
-      digitalWrite(POWER_CTRL, HIGH);
-    #endif
+    /* Power up outside in - the mirror of prepare(). The whole-node rail first, because it feeds
+     * the buses; then the buses, because they feed the devices; then each device's own pin below.
+     * Nothing is talked to until the settle delay at the end.
+     */
+    pinsPowerUp(SYSTEM_POWER3v3_PIN, SYSTEM_POWER0_PIN);
+    System_Interface::powerUpAll();
     #ifdef SYSTEM_POWER_DEBUG
-      Serial.print(F("Waking for")); Serial.println(wake_ms);
+      Serial.print(F("Waking for ")); Serial.println(wake_ms);
       #ifdef ACTUATOR_OLED_WANT // Maybe comment out once working
         frugal_iot.oled->display.setCursor(0,40);
         frugal_iot.oled->display.print("Recovering from Sleep");  
         frugal_iot.oled->display.display();
       #endif
     #endif
-    #ifdef ESP32
+    #ifdef ESP32 // The only chip that pauses WiFi - see wifi.h
       // Restore comms: Power_Loop & Power_Modem do not need it; and Power_Deep does it in setup
       bool WiFiOK = true;
       if (mode & PauseWiFiBit) {
         WiFiOK = frugal_iot.wifi->recoverWiFi();
       }
-      if (WiFiOK & PauseMQTTBit) { // Note MQTT not being explicitly paused
+      if (WiFiOK && (mode & PauseMQTTBit)) { // Note MQTT not being explicitly paused. Was `WiFiOK & PauseMQTTBit` - a bool & 2, never true
         frugal_iot.mqtt->recover(); // New or old session
       }
-      if (mode & DeepSleepBit) {
-        // Memory will have been wiped by the sleep, what can we assume?
-        // Note if required - can store stuff in RTC memory or on disk, but careful about overusing (writes) flash
-        // Note this is called from setup() after deep sleep, which will also call other sensors & actuators to repeat setup()
-        // TODO-23 test and add a note here about order - what is this before/after ? 
-        #ifdef SYSTEM_POWER_DEBUG
-          Serial.print(F("Power Management: recovering from Deep Sleep: ")); Serial.println(wake_count);
-        #endif
-        // TODO-23 be smarter about doneFullAdvertise, for example could have powered up, failed to get comms, then slept. 
-        frugal_iot.discovery->doneFullAdvertise = true; // Assume did this before sleep
-      }
     #endif
+    if (mode & DeepSleepBit) { // ESP32 and ESP8266
+      // Memory will have been wiped by the sleep, what can we assume?
+      // Note if required - can store stuff in RTC memory or on disk, but careful about overusing (writes) flash
+      // Note this is called from setup() after deep sleep, which will also call other sensors & actuators to repeat setup()
+      // TODO-23 test and add a note here about order - what is this before/after ? 
+      #ifdef SYSTEM_POWER_DEBUG
+        Serial.println(F("Power Management: recovering from Deep Sleep"));
+      #endif
+      // TODO-23 be smarter about doneFullAdvertise, for example could have powered up, failed to get comms, then slept. 
+      frugal_iot.discovery->doneFullAdvertise = true; // Assume did this before sleep
+    }
     // Power up sensors after sleep
     frugal_iot.sensors->recover();
+    frugal_iot.actuators->recover(); // Release the pin holds and re-assert - see prepare()
     delay(SYSTEM_POWER_ON_DELAY); // Allow power to sensors and actuators to stabilize
+    /* Now the rails are up and settled, begin() any bus that lost power - its pins, its UART, its
+     * enumeration of what is on it all went away with it. A no-op on a bus that is not switched,
+     * since initialize() is idempotent and only powerDown() clears the flag it tests.
+     *
+     * After the delay, deliberately: a 1-Wire scan and an RS485 begin() both talk to hardware that
+     * has to be awake to answer, which is the same reason Sensor_INA219::powerUp() defers its
+     * register writes rather than doing them here.
+     */
+    System_Interface::initializeAll();
   }
 }
 
 // ================== maybeSleep =========== called from main::loop() = doesnt return if deep-sleep ===
+/* Returns true when it is time to run periodically() again - NOT an indicator that sleep occurred.
+ *
+ * Each cycle is awake for wake_ms from cycleStart, then asleep for whatever is left of cycle_ms.
+ * Before sleeping every module is asked frugal_iot.okToSleep() - see System_Base::okToSleep(). A
+ * refusal is asked again on the next loop(), and the sleep that finally happens is only for the
+ * time still remaining, so cycles keep to their schedule. If the cycle ends without any sleep -
+ * Power_Loop, or every attempt refused - periodically() still runs on time.
+ *
+ * With ExternalSleepBit (Power_Lora) there is no sleep() here: prepare() runs and the node goes
+ * dormant - sensors off, WiFi paused, CPU running - until the cycle ends, when recover() runs here
+ * rather than straight after. Whether the CPU sleeps meanwhile is up to LoRaMesher.
+ *
+ * Times are compared as millis() - cycleStart, which is safe across the 49 day millis() rollover.
+ */
 bool System_Power::maybeSleep() {
-  if (nextSleepTime <= millis()) {
-    #ifdef SYSTEM_POWER_DEBUG
-      Serial.println(F("Sleeping")); delay(1000);
-    #endif
-    prepare();
-    sleep();
-    recover(); // Never gets here in deep sleep - in that case recover is called from setup
-    return true;
+  bool periodicDue = false;
+  const unsigned long elapsed = millis() - cycleStart;
+  if (dormant) {
+    if (elapsed >= cycle_ms) { // End of the dormant part of a Power_Lora cycle
+      recover();
+      dormant = false;
+      periodicDue = true;
+    }
+  } else if (elapsed >= cycle_ms) {
+    periodicDue = true; // Cycle over without sleeping
+  } else if (mode && (elapsed >= wake_ms)) {
+    const unsigned long remaining = cycle_ms - elapsed;
+    // ExternalSleepBit is not ours to apply - the CPU keeps running - so do not ask about it
+    if ((remaining >= SYSTEM_POWER_MIN_SLEEP_MS) && sleepPermitted(remaining, mode & ~ExternalSleepBit)) {
+      prepare(); // Get sensors ready, turn off their individual power and/or buses (I2C etc) and/or global peripheral power.
+      if (mode & ExternalSleepBit) {
+        dormant = true; // recover() when the cycle ends - top of this function
+      } else {
+        sleep(mode, remaining);
+        recover(); // Never gets here in deep sleep - in that case recover is called from setup
+        periodicDue = true;
+      }
+    }
+    // else refused, or too short to be worth it - ask again next loop(), the cycle end does not move
   }
-  return false;
+  if (periodicDue) {
+    cycleStart += cycle_ms; // Anchored to the schedule, not to now - no drift
+    /* Resync if that is not now within the cycle: either more than a cycle behind (e.g. a long
+     * blocking periodically()), or in the future because a sleep returned early, e.g. on
+     * WakeOnWiFiBit.
+     */
+    const long late = (long)(millis() - cycleStart);
+    if ((late < 0) || ((unsigned long)late >= cycle_ms)) {
+      cycleStart = millis();
+    }
+  }
+  return periodicDue;
 }
 
-#ifdef ESP32
-  // sleepSafeSecs: esp_timer_get_time() resets to 0 on every deep sleep wake (deep sleep is a
-  // full chip restart, and the ESP Timer counter lives in the digital domain that loses power).
-  // gettimeofday() is anchored to the RTC domain instead, which stays powered through deep sleep,
-  // so it keeps advancing across sleep/wake cycles regardless of wake source or sleep duration.
-  uint32_t System_Power::sleepSafeSecs() {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return (uint32_t)tv.tv_sec;
+/* ================== External sleep ========== LoRaMesher's OnSleep / OnWakeUp ==================
+ *
+ * LoRaMesher light-sleeps the CPU itself, from its own task, between the slots of its superframe:
+ * OnSleep is called once per SLEEP slot, and if allowed it then calls esp_light_sleep_start(),
+ * which stops BOTH cores - loop() freezes wherever it is. OnWakeUp follows the first non-SLEEP slot
+ * after a run of them, and only if at least one OnSleep in that run allowed it.
+ *
+ * Two things make that safe:
+ *  - okToSleep() below allows it only while dormant (peripherals already off - so no prepare() or
+ *    recover() is needed here, which LoRaMesher wants fast) and only if it will wake before the
+ *    cycle ends, so the last slot or so of each dormant period is refused and loop() is free to
+ *    recover() on time.
+ *  - loopLock. loop() holds it for its whole body and lets go only around its delay(10), so an
+ *    allowed sleep can never land part way through anything - a sensor read, a bus transaction,
+ *    maybeSleep() recovering. The request takes it, waiting up to SYSTEM_POWER_LOCK_WAIT_MS for the
+ *    current pass to finish (LoRaMesher's task outranks loopTask, so it gets it as soon as it is
+ *    given), and keeps it across the whole run of sleep slots, so loop() waits in lockLoop() until
+ *    OnWakeUp or a refusal. A FreeRTOS mutex must be given by the task that took it - which holds,
+ *    as LoRaMesher calls both callbacks from its protocol task.
+ *
+ * Holding the lock also makes it safe for every module's okToSleep() to read its own state from
+ * this other task: loop(), the only thing that changes that state, is held off meanwhile.
+ */
+bool System_Power::externalSleepRequest(const unsigned long ms) {
+  bool allow = false;
+  #ifdef ESP32
+    if (!externalHold && loopLock) { // Already held if an earlier slot in this run was allowed
+      externalHold = (xSemaphoreTake(loopLock, pdMS_TO_TICKS(SYSTEM_POWER_LOCK_WAIT_MS)) == pdTRUE);
+    }
+    if (externalHold) {
+      allow = sleepPermitted(ms, ExternalSleepBit | LightSleepBit | WakeOnTimerBit);
+      if (!allow) { // Let loop() go now - OnWakeUp may never come, and if it does externalWake() copes
+        externalHold = false;
+        xSemaphoreGive(loopLock);
+      }
+    }
+    // else loop() is in a long pass, e.g. periodically() - refuse, the next slot will ask again
+  #endif
+  return allow;
+}
+void System_Power::externalWake() {
+  #ifdef ESP32
+    if (externalHold) {
+      externalHold = false;
+      xSemaphoreGive(loopLock);
+    }
+  #endif
+}
+void System_Power::lockLoop() {
+  #ifdef ESP32
+    if (loopLock) {
+      xSemaphoreTake(loopLock, portMAX_DELAY);
+    }
+  #endif
+}
+void System_Power::unlockLoop() {
+  #ifdef ESP32
+    if (loopLock) {
+      xSemaphoreGive(loopLock);
+    }
+  #endif
+}
+/* Power's own say in okToSleep(). ExternalSleepBit in `how` means the request is from an external
+ * sleeper - see above. Refused outright unless this is a mode that expects one: on a node in
+ * Power_Loop - a gateway, typically - LoRaMesher would otherwise light-sleep the CPU and drop WiFi.
+ */
+bool System_Power::okToSleep(const unsigned long ms, const uint16_t how) {
+  bool ok = true;
+  if (how & ExternalSleepBit) {
+    ok = (mode & ExternalSleepBit) && dormant
+      && (((millis() - cycleStart) + ms + SYSTEM_POWER_EXTERNAL_MARGIN_MS) <= cycle_ms);
   }
-  // sleepSafeMillis: same RTC-backed clock as sleepSafeSecs(), not millis() (which resets to 0
-  // on deep sleep and is on a different epoch than gettimeofday() anyway).
-  unsigned long System_Power::sleepSafeMillis() {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return (unsigned long)tv.tv_sec * 1000UL + (unsigned long)(tv.tv_usec / 1000);
-  }
-#endif
+  return ok;
+}
+
+/* frugal_iot.okToSleep(), plus - with SYSTEM_POWER_DEBUG - saying who refused. Only when that
+ * changes: a refusal is asked again every loop() pass, so printing each one would be a line every
+ * 10ms for as long as it lasts. Called from loop() and from the external sleeper's task, but never
+ * both at once - see "External sleep" above.
+ */
+bool System_Power::sleepPermitted(const unsigned long ms, const uint16_t how) {
+  #ifdef SYSTEM_POWER_DEBUG
+    System_Group::refusedBy = nullptr;
+  #endif
+  const bool ok = frugal_iot.okToSleep(ms, how);
+  #ifdef SYSTEM_POWER_DEBUG
+    // One per caller - loop() and the external sleeper are usually refused by different modules, and
+    // sharing one would print both lines alternately on every request instead of each once
+    static const char* lastRefusedBy[2] = {nullptr, nullptr};
+    const char*& last = lastRefusedBy[(how & ExternalSleepBit) ? 1 : 0];
+    if (System_Group::refusedBy != last) {
+      if (System_Group::refusedBy) {
+        Serial.print(F("Power: sleep refused by ")); Serial.print(System_Group::refusedBy);
+        Serial.println((how & ExternalSleepBit) ? F(" (LoRaMesher request)") : F(""));
+      }
+      last = System_Group::refusedBy;
+    }
+  #endif
+  return ok;
+}
+
+// Make the current cycle already over - see power.h. Unsigned arithmetic, so fine with millis() < cycle_ms.
+void System_Power::wakeNow() {
+  cycleStart = millis() - cycle_ms;
+}
+
+// sleepSafeSecs: esp_timer_get_time() resets to 0 on every deep sleep wake (deep sleep is a
+// full chip restart, and the ESP Timer counter lives in the digital domain that loses power).
+// gettimeofday() is anchored to the RTC domain instead, which stays powered through deep sleep,
+// so it keeps advancing across sleep/wake cycles regardless of wake source or sleep duration.
+// On ESP8266 the same clock is carried across the sleep by hand - see TIMER_LENGTH at the top.
+uint32_t System_Power::sleepSafeSecs() {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (uint32_t)tv.tv_sec;
+}
+// sleepSafeMillis: same RTC-backed clock as sleepSafeSecs(), not millis() (which resets to 0
+// on deep sleep and is on a different epoch than gettimeofday() anyway).
+// Note tv_sec * 1000 does not fit in 32 bits, so this wraps every 49 days just as millis() does -
+// compare two readings by subtracting them, never with < or >.
+unsigned long System_Power::sleepSafeMillis() {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (unsigned long)tv.tv_sec * 1000UL + (unsigned long)(tv.tv_usec / 1000);
+}

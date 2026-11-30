@@ -1,3 +1,4 @@
+// Deep Sleep issues: as Actuator_Digital - the pin is held if preserveDuringSleep is set, which it is by default.
 /* Frugal IoT - LED control 
  *
  * LEDs have some historical problems, and legacy bugs so some of this code may look weird, 
@@ -49,10 +50,47 @@
   #define RGB_BUILTIN LED_BUILTIN
 #endif
 
-#ifndef LED_BUILTIN
-  // May need to comment this out if encounter voards with no LED as this is now always compiled
-  #error "No ACTUATOR_LEDBUILTIN_PIN pin defined and no default known for this board"
+/* C3 with the 0.42" 72x40 OLED. Its env borrows the lolin_c3_pico variant for SDA/SCL/USB, and that
+ * variant says the LED is a WS2812 on GPIO7 (LED_BUILTIN = RGB_BUILTIN = 7+SOC_GPIO_PIN_COUNT = 29).
+ * This board has a plain blue LED on GPIO8 that LOW turns on - the same as the supermini. Without this
+ * the node drove rgbLedWrite() at an LED that is not there, the real one never lit, and gpio_hold_dis(29)
+ * put an IDF error in every boot log.
+ */
+#ifdef ARDUINO_C3_OLED_72x40
+  #undef RGB_BUILTIN
+  #undef LED_BUILTIN
+  #define LED_BUILTIN 8
+  #define ACTUATOR_LEDBUILTIN_INVERT
 #endif
+
+/* Sonoff Basic R4 - built on the stock esp32c3 variant, which says the LED is a WS2812 on GPIO8.
+ * The R4 has a plain LED on GPIO6; ARDUINO_ESP32C3_DEV below makes it LOW-on, as before.
+ */
+#ifdef ARDUINO_SONOFF_BASICR4
+  #undef RGB_BUILTIN
+  #undef LED_BUILTIN
+  #define LED_BUILTIN 6
+#endif
+
+/* Frugal-IoT sensor board V0.2 (ARDUINO_FIOT02) - also on the stock esp32c3 variant, whose LED is a
+ * WS2812 on GPIO8. This board has a plain LED on GPIO8, LOW-on; ARDUINO_ESP32C3_DEV below inverts it.
+ * Its other pins are in _settings.h.
+ */
+#ifdef ARDUINO_FIOT02
+  #undef RGB_BUILTIN
+  #undef LED_BUILTIN
+  #define LED_BUILTIN 8
+#endif
+
+/* Everything below needs LED_BUILTIN, and a board is allowed not to have one.
+ *
+ * This used to #error instead. Since the header is included unconditionally, that made an LED pin
+ * mandatory on every board - yet System_Frugal only adds the actuator inside #ifdef LED_BUILTIN
+ * and nothing else refers to it, so the requirement bought nothing and the only way past it was
+ * to name a pin that does not exist. On a custom board that pin is likely to be doing something
+ * else: on the FF-ESP32-OpenMPPT the obvious guess, GPIO 2, is its 1-Wire bus.
+ */
+#ifdef LED_BUILTIN
 
 // Oddity - some digital boards are inverted 
 // TODO-141 reconfirm this  - including checking definition of HIGH and LOW 
@@ -79,12 +117,15 @@ class Actuator_Ledbuiltin : public Actuator_Digital {
   // Actuator_Digital value is on/off for LED
   public: 
     Actuator_Ledbuiltin(const uint8_t p, uint8_t brightness = 255, const char* color = "0xFFFFFF");
+    IN* defaultInput() override { return input; } // "on" - color and brightness are settings. See System_Base
   protected:
-    void act() override;
+    void writeOutput(const bool on) override; // RGB or plain, inverted or not
     INuint16* brightness; // Brightness of LED  0-255  // TODO-INuint8
     #ifdef RGB_BUILTIN
       INcolor* color;
     #endif
 };
+
+#endif // LED_BUILTIN - board has no built-in LED, so no actuator and nothing to configure
 
 #endif // ACTUATOR_LEDBUILTIN_H
