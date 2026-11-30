@@ -1098,14 +1098,10 @@ needs nothing — `lib/data-loader.js` already filters `isNaN` out of the graph 
 | `Sensor_MS5803` | sensor/ms5803 | Pressure + temperature |
 | `Sensor_ENS160` | sensor/ens160 | Air quality — AQI, TVOC, eCO2 (+ aqi500 on an ENS161). Takes temperature and humidity as **`IN`s** for its compensation |
 | `Sensor_Button` | sensor/button | Button press events |
-<<<<<<< HEAD
-| `Sensor_Analog` | sensor/analog | Raw ADC |
-| `Sensor_Rain` | sensor/rain | Accumulated rain (mm) from an LM393-based analog rain board; linear approximation, tare/calibrate against a manual gauge |
-=======
 | `Sensor_Analog` | sensor/analog | Raw ADC. `takeMedian(n)` (chainable) makes every read the median of n samples |
+| `Sensor_Rain` | sensor/rain | Accumulated rain (mm) from an LM393-based analog rain board; linear approximation, tare/calibrate against a manual gauge |
 | `Sensor_INA219` | sensor/ina219 | Current/voltage/power monitor — shunt (mV), bus (V), current (mA), power (mW), load (V). Freestanding, no external library |
 | `Sensor_DissolvedOxygen` | sensor/dissolvedoxygen | Dissolved oxygen (mg/L) from an analog probe, temperature compensated; extends `Sensor_Analog`. Has an `IN` (as `Sensor_ENS160` does) |
->>>>>>> main
 | `Sensor_Float` | sensor/float | Arbitrary float value |
 | `Sensor_UInt16` | sensor/uint16 | Arbitrary uint16 value |
 | `Sensor_Health` | sensor/health | Device health metrics |
@@ -2464,11 +2460,8 @@ SENSOR_ENS160_DEBUG
 SENSOR_HM3301_DEBUG
 SENSOR_LOADCELL_DEBUG
 SENSOR_MS5803_DEBUG
-<<<<<<< HEAD
 SENSOR_RAIN_DEBUG
-=======
 SENSOR_SDS011_DEBUG
->>>>>>> main
 SENSOR_SHT_DEBUG
 SENSOR_SOIL_DEBUG
 ACTUATOR_DIGITAL_EXPANDER_DEBUG (sets ACTUATOR_DIGITAL_DEBUG and SYSTEM_TCA9534_DEBUG)
