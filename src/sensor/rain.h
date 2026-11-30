@@ -35,7 +35,7 @@
  * sleep, same as it would with a physical gauge if power-cycled. Fine for Power_Loop; if used
  * with Power_Deep this will need revisiting.
  *
- * Configuration: SENSOR_RAIN_DEBUG
+ * Configuration: SENSOR_RAIN_DEBUG, SENSOR_RAIN_MEDIAN, SENSOR_RAIN_SCALE
  * 
  */
 #ifndef SENSOR_RAIN_H
@@ -51,6 +51,15 @@
 #ifndef SENSOR_RAIN_POWER3v3_PIN
   #define SENSOR_RAIN_POWER3v3_PIN 0xff
 #endif
+// Can put a default here, or override in platformio.ini - will be overridden later by calibration
+#ifndef SENSOR_RAIN_SCALE
+  #define SENSOR_RAIN_SCALE 0.01 // Just at first start - this will be calibrated against a manual gauge
+#endif
+// Every read - periodic and tare() - is the median of this many samples, as a droplet board is noisy.
+// A sketch can still override it with ->takeMedian(n); clamped to SENSOR_ANALOG_MEDIAN_MAX (15)
+#ifndef SENSOR_RAIN_MEDIAN
+  #define SENSOR_RAIN_MEDIAN 5
+#endif
 
 class Sensor_Rain : public Sensor_Analog {
   public:
@@ -62,8 +71,8 @@ class Sensor_Rain : public Sensor_Analog {
     // Sensor_Float's "output".
     float convert(const int raw);
     void setup() override;
-    void tare();
-    void calibrate(float measured_mm);
+    void tare() override;
+    void calibrate(float measured_mm) override;
     void captiveLines(AsyncResponseStream* response) override;
     // Note Analog.offset is the dry baseline,
     // Analog.scale is in mm per x-second (see rain.cpp) and is set by calibrate()

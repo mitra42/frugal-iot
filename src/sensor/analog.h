@@ -61,8 +61,8 @@ class Sensor_Analog : public Sensor_Float {
     using Sensor_Float::convert;
     virtual bool validate(int v);
     virtual float convert(int v);
-    void tare();
-    void calibrate(float v);
+    virtual void tare();
+    virtual void calibrate(float v);
     void dispatch(System_Message &msg) override;
 }; // Class Sensor_Analog
 #endif // SENSOR_ANALOG_H

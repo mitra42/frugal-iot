@@ -11,11 +11,12 @@
 #include "Frugal-IoT.h" // For frugal_iot
 
 Sensor_Rain::Sensor_Rain(const char* const id, const char * const name, uint8_t p, float max, float s, const char* color, bool r)
-  : Sensor_Analog(id, name, p, 2, DEFAULT_rain_rain_min, max, 0, scale, color, r),
+  : Sensor_Analog(id, name, p, 2, DEFAULT_rain_rain_min, max, 0, s, color, r),
     accumulated(0.0),
     mm(new OUTfloat(id, "mm", "Accumulated mm", 0, 2, DEFAULT_rain_rain_min, max, color, false))
   {
     outputs.push_back(mm);
+    takeMedian(SENSOR_RAIN_MEDIAN);
     setDefaultColor(DEFAULT_rain_rain_color);
   }
 
@@ -56,7 +57,7 @@ float Sensor_Rain::convert(const int raw) {
 
 
 void Sensor_Rain::tare() {
-  offset = analogRead(pin); //TODO-230 may not be valid if too much noise
+  Sensor_Analog::tare(); // sets offset from readMedian() to reject noise
   accumulated = 0.0;
   mm->set(0.0);
   #ifdef SENSOR_RAIN_DEBUG
@@ -69,7 +70,8 @@ void Sensor_Rain::calibrate(const float measured_mm) {
     scale = measured_mm / accumulated;
   }
   #ifdef SENSOR_RAIN_DEBUG
-    Serial.print(F("Rain calibrate: scale=")); Serial.println(scale);
+    Serial.printf("Rain calibrate: measured=%f acc=%f scale=%f",
+      measured_mm, accumulated, scale);
   #endif
 }
 

@@ -361,8 +361,6 @@
 #define DEFAULT_ms5803_temperature_color "#ff0000"
 #define DEFAULT_ms5803_temperature_min 0
 #define DEFAULT_ms5803_temperature_max 50
-#define DEFAULT_rain_rain_color "blue"
-#define DEFAULT_rain_rain_min 0
 #define DEFAULT_panel_panel_color "#800080"
 #define DEFAULT_panel_panel_min 0
 #define DEFAULT_panel_panel_max 30000
