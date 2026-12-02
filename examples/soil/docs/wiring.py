@@ -11,7 +11,7 @@ CHECK = "Check soil sensor connections, it varies from brand to brand"
 # so ground runs straight across. A0 and 3V3 are both on the far side: they go under the board,
 # 3V3 (nearer the corner) on the inner track to VCC, A0 on the outer one to AOUT - no crossings.
 d = Diagram(1240, 860, "soil on a Wemos D1 mini",
-            "The SHT temperature and humidity sensor is not shown - see the table in README.md")
+            "USB powered - for battery and solar see the wiki's Building a soil moisture sensor")
 b = d.board("wemos_d1_mini", x=150, y=140, width=360)
 gy = b["G"][1]
 p = d.soil_probe(x=680, y=gy - 22, facing="left")

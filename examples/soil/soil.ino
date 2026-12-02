@@ -1,9 +1,8 @@
 /* 
- *  Frugal IoT example - SOIL Sensor, with SHT
- * 
+ *  Frugal IoT example - capacitive soil moisture sensor
+ *  Building instructions: https://github.com/mitra42/frugal-iot/wiki/Building-a-soil-moisture-sensor
  */
 
-// defines SENSOR_SHT_ADDRESS if dont define here or in platformio.ini
 #include "Frugal-IoT.h"
 // Change the parameters here to match your ... 
 // organization, project, device name, description
@@ -22,7 +21,11 @@ void setup() {
   // LightWiFi=Light + WiFi on (not working); 
   // Modem=Modem sleep - works but negligable power saving
   // Deep - works but slow recovery and slow response to UX so do not use except for multi minute cycles. 
-  frugal_iot.configure_power(Power_Loop, 30000, 30000); // Take a reading every 30 seconds - awake all the time
+  #ifdef SENSOR_BATTERY_PIN
+    frugal_iot.configure_power(Power_Deep, 600000, 30000); // On battery: awake 30 seconds every 10 minutes, deep sleep between
+  #else
+    frugal_iot.configure_power(Power_Loop, 30000, 30000); // On USB: take a reading every 30 seconds - awake all the time
+  #endif
 
   frugal_iot.pre_setup(); // Encapsulate setting up and starting serial and read main config
 
@@ -37,17 +40,16 @@ void setup() {
   // Soil sensor: 0% at the DRY reading, 100% at the WET one. The pin and both readings are set per
   // board in platformio.ini, as the ADC's range differs by chip. Tare and Calibrate in the captive
   // portal to set them for your probe.
+  // SENSOR_SOIL_POWER3v3_PIN, if defined, powers the probe only while it reads.
   Sensor_Soil* soil = new Sensor_Soil("soil", "Soil", SENSOR_SOIL_PIN,
     SENSOR_SOIL_DRY, -100.0 / (SENSOR_SOIL_DRY - SENSOR_SOIL_WET), "brown", true);
+  soil->powerPins(SENSOR_SOIL_POWER3v3_PIN, SENSOR_SOIL_POWER0_PIN);
   frugal_iot.sensors->add(soil);
 
   // actuator_oled and actuator_ledbuiltin added automatically on boards that have them.
 
   // Add local wifis here, or see instructions in the wiki for adding via the /data
   //frugal_iot.wifi->addWiFi(F("mywifissid"),F("mywifipassword"));
-  
-  // Add sensors, actuators and controls
-  frugal_iot.sensors->add(new Sensor_SHT("SHT", SENSOR_SHT_ADDRESS, &I2C_WIRE, true));
   
   // On a board with an OLED, show the soil moisture on it - large, with its unit and a label
   #ifdef ACTUATOR_OLED_WANT
