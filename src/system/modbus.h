@@ -134,7 +134,7 @@ class System_RS485 : public System_Interface {
      *
      * Tries the two standard identification functions (0x11 Report Server ID, 0x2B/0x0E Read
      * Device Identification), which ModbusMaster does not implement, then reads holding registers
-     * 0x0000-0x001F, 0x0100-0x0107, 0x0200-0x0207 and 0x07D0-0x07D7 and input registers 0x0000-0x001F one at a time, printing
+     * 0x0000-0x003F, 0x0100-0x0107, 0x0200-0x0207 and 0x07D0-0x07D7 and input registers 0x0000-0x001F one at a time, printing
      * the value, the exception, or "-" for silence. The pattern of which registers exist is a
      * fingerprint for telling probe families apart when there is no model number to read.
      *
@@ -143,6 +143,20 @@ class System_RS485 : public System_Interface {
      * minutes. Blocking - for a one-off in setup(), not for loop().
      */
     void scan(uint8_t slave_id);
+    /* Talk at another speed for a while, e.g. to rescue a probe that shipped at 4800 - see
+     * Sensor_SoilModbus::fixBaud(). The configured `baud` is untouched, so a power cycle of the
+     * bus (initialize() again) comes back at it; restoreBaud() goes back to it without one.
+     */
+    void setBaud(uint32_t b);
+    /* One raw request/response, bypassing ModbusMaster: appends the CRC (frame needs len+2 bytes
+     * of room), returns the bytes received (0 = silence). For scan(), and public for diagnosing
+     * a probe ModbusMaster cannot - it discards a reply it does not understand, so a probe
+     * answering at another speed looks the same as one that ignored us.
+     */
+    uint8_t rawTransaction(uint8_t* frame, uint8_t len, uint8_t* resp, uint8_t maxlen,
+      uint16_t timeout_ms = SYSTEM_MODBUS_SCAN_TIMEOUT_MS);
+    void restoreBaud() { setBaud(baud); }
+    uint32_t baud; // The configured speed - public so a probe can check what it should be set to
   protected:
     ModbusMaster node; // One per bus - re-bound to a slave id before each transaction
     HardwareSerial* serial;
@@ -150,11 +164,8 @@ class System_RS485 : public System_Interface {
     uint8_t tx_pin;
     uint8_t de_pin;
     uint8_t re_pin;
-    uint32_t baud;
     uint8_t last_result = 0;
     void txEnable(bool on);
-    // One raw request/response for scan(): appends the CRC, returns the bytes received (0 = silence)
-    uint8_t rawTransaction(uint8_t* frame, uint8_t len, uint8_t* resp, uint8_t maxlen);
     void scanOne(uint8_t slave_id, uint8_t fn, uint16_t reg);
     // ModbusMaster's callbacks are plain void(*)() with nowhere to pass an instance, so the
     // bus currently mid-transaction is parked in a static that the two trampolines read.
@@ -192,6 +203,7 @@ class System_Modbus {
      * factory address in order to turn it into this slave.
      */
     System_RS485* bus() { return _bus; }
+    void scan(); // System_RS485::scan() of this slave's id
   protected:
     uint8_t slave_id;
     System_RS485* _bus;

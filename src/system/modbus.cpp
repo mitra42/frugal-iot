@@ -99,6 +99,15 @@ bool System_RS485::powerDown() {
   return any;
 }
 
+void System_RS485::setBaud(uint32_t b) {
+  initialize(); // The UART has to be running to change its speed
+  serial->flush(); // Let anything in flight go out at the old speed
+  serial->updateBaudRate(b);
+  #ifdef SYSTEM_MODBUS_DEBUG
+    Serial.print(F("RS485 baud=")); Serial.println(b);
+  #endif
+}
+
 // Blocks until the slave answers or ModbusMaster's 2 s timeout expires - see "Timing" in the .h
 bool System_RS485::readHoldingRegisters(uint8_t slave_id, uint16_t reg, uint16_t count) {
   node.begin(slave_id, *serial); // Re-bind the slave; does not disturb the callbacks
@@ -129,7 +138,8 @@ static uint16_t modbusCRC(const uint8_t* buf, uint8_t len) {
   return crc;
 }
 
-uint8_t System_RS485::rawTransaction(uint8_t* frame, uint8_t len, uint8_t* resp, uint8_t maxlen) {
+uint8_t System_RS485::rawTransaction(uint8_t* frame, uint8_t len, uint8_t* resp, uint8_t maxlen,
+  uint16_t timeout_ms) {
   const uint16_t crc = modbusCRC(frame, len);
   frame[len] = crc & 0xFF;
   frame[len + 1] = crc >> 8;
@@ -149,7 +159,7 @@ uint8_t System_RS485::rawTransaction(uint8_t* frame, uint8_t len, uint8_t* resp,
       last = millis();
     } else if (n && ((millis() - last) > 10)) {
       done = true; // A frame ends with 3.5 character times of silence - 4ms at 9600, so 10 is generous
-    } else if ((millis() - start) > SYSTEM_MODBUS_SCAN_TIMEOUT_MS) {
+    } else if ((millis() - start) > timeout_ms) {
       done = true;
     } else {
       delay(1);
@@ -167,7 +177,50 @@ static void printHex(const uint8_t* buf, uint8_t n) {
   }
 }
 
-// One register, one line: value (hex and decimal), "exception N", "-" for silence, or the raw bytes
+static bool crcOk(const uint8_t* resp, uint8_t n) {
+  return (n >= 5) && (modbusCRC(resp, n - 2) == (uint16_t)(resp[n - 2] | (resp[n - 1] << 8)));
+}
+
+// A well-formed exception reply - any function byte with the top bit set, see printException()
+static bool isException(const uint8_t* resp, uint8_t n) {
+  return crcOk(resp, n) && (n == 5) && (resp[1] & 0x80);
+}
+
+/* "exception N (meaning)". A cheap probe (2026-11-28) put the last byte of OUR request's CRC in
+ * the function field, so any function byte is accepted and a wrong one is pointed out.
+ */
+static void printException(const uint8_t* resp, uint8_t fn) {
+  Serial.print(F("exception ")); Serial.print(resp[2]);
+  switch (resp[2]) {
+    case 1: Serial.print(F(" (illegal function)")); break;
+    case 2: Serial.print(F(" (illegal address)")); break;
+    case 3: Serial.print(F(" (illegal value)")); break;
+    case 4: Serial.print(F(" (device failure)")); break;
+    case 6: Serial.print(F(" (busy)")); break;
+    default: break;
+  }
+  if (resp[1] != (fn | 0x80)) {
+    Serial.print(F(", function byte 0x")); Serial.print(resp[1], HEX); Serial.print(F(" - malformed"));
+  }
+}
+
+// One identification request's line: the reply with any printable text, or why there is none
+static void describeIdReply(const uint8_t* resp, uint8_t n, uint8_t fn) {
+  if (n == 0) {
+    Serial.println(F("no reply - not supported"));
+  } else if (isException(resp, n)) {
+    Serial.print(F("not supported - ")); printException(resp, fn); Serial.println();
+  } else {
+    printHex(resp, n);
+    Serial.print(F(" \"")); // The objects are ASCII strings - show any printable part
+    for (uint8_t i = 0; i < n; i++) {
+      Serial.print(((resp[i] >= 0x20) && (resp[i] < 0x7F)) ? (char)resp[i] : '.');
+    }
+    Serial.println('"');
+  }
+}
+
+// One register, one line: value (hex and decimal), the exception, "-" for silence, or the raw bytes
 void System_RS485::scanOne(uint8_t slave_id, uint8_t fn, uint16_t reg) {
   uint8_t frame[8] = { slave_id, fn, (uint8_t)(reg >> 8), (uint8_t)(reg & 0xFF), 0, 1 };
   uint8_t resp[16];
@@ -175,21 +228,15 @@ void System_RS485::scanOne(uint8_t slave_id, uint8_t fn, uint16_t reg) {
   Serial.print(F("  ")); Serial.print(fn == 3 ? F("holding") : F("input  "));
   Serial.print(F(" 0x")); if (reg < 0x1000) { Serial.print('0'); } if (reg < 0x100) { Serial.print('0'); }
   if (reg < 0x10) { Serial.print('0'); } Serial.print(reg, HEX); Serial.print(F(": "));
-  const bool crc_ok = (n >= 5) && (modbusCRC(resp, n - 2) == (uint16_t)(resp[n - 2] | (resp[n - 1] << 8)));
+  const bool crc_ok = crcOk(resp, n);
   if (n == 0) {
     Serial.println('-');
   } else if (crc_ok && (n == 7) && (resp[1] == fn) && (resp[2] == 2)) {
     const uint16_t v = (resp[3] << 8) | resp[4];
     Serial.print(F("0x")); Serial.print(v, HEX); Serial.print(F(" = ")); Serial.print(v);
     Serial.print(F(" (signed ")); Serial.print((int16_t)v); Serial.println(')');
-  } else if (crc_ok && (n == 5) && (resp[1] & 0x80)) {
-    // Exception 1 = illegal function, 2 = illegal address. A cheap probe (2026-11-28) put the last
-    // byte of OUR request's CRC in the function field, so accept any function byte and show it.
-    Serial.print(F("exception ")); Serial.print(resp[2]);
-    if (resp[1] != (fn | 0x80)) {
-      Serial.print(F(" (function byte 0x")); Serial.print(resp[1], HEX); Serial.print(F(" - malformed)"));
-    }
-    Serial.println();
+  } else if (isException(resp, n)) {
+    printException(resp, fn); Serial.println();
   } else {
     Serial.print(crc_ok ? F("unexpected: ") : F("bad CRC: ")); printHex(resp, n); Serial.println();
   }
@@ -205,23 +252,14 @@ void System_RS485::scan(uint8_t slave_id) {
   frame[0] = slave_id; frame[1] = 0x11; // Report Server ID
   n = rawTransaction(frame, 2, resp, sizeof(resp));
   Serial.print(F("  0x11 Report Server ID: "));
-  if (n) { printHex(resp, n); Serial.println(); } else { Serial.println('-'); }
+  describeIdReply(resp, n, 0x11);
 
   frame[0] = slave_id; frame[1] = 0x2B; frame[2] = 0x0E; frame[3] = 0x01; frame[4] = 0x00; // Basic ids from object 0
   n = rawTransaction(frame, 5, resp, sizeof(resp));
   Serial.print(F("  0x2B/0x0E Device Identification: "));
-  if (n) {
-    printHex(resp, n);
-    Serial.print(F(" \"")); // The objects are ASCII strings - show any printable part
-    for (uint8_t i = 0; i < n; i++) {
-      Serial.print(((resp[i] >= 0x20) && (resp[i] < 0x7F)) ? (char)resp[i] : '.');
-    }
-    Serial.println('"');
-  } else {
-    Serial.println('-');
-  }
+  describeIdReply(resp, n, 0x2B);
 
-  for (uint16_t reg = 0x0000; reg < 0x0020; reg++) { scanOne(slave_id, 3, reg); }
+  for (uint16_t reg = 0x0000; reg < 0x0040; reg++) { scanOne(slave_id, 3, reg); } // 0x0030 is the address on at least one cheap probe (its manual), 0x0031 baud
   for (uint16_t reg = 0x0100; reg < 0x0108; reg++) { scanOne(slave_id, 3, reg); }
   for (uint16_t reg = 0x0200; reg < 0x0208; reg++) { scanOne(slave_id, 3, reg); }
   for (uint16_t reg = 0x07D0; reg < 0x07D8; reg++) { scanOne(slave_id, 3, reg); }
@@ -252,6 +290,10 @@ bool System_RS485::writeSingleRegister(uint8_t slave_id, uint16_t reg, uint16_t 
     Serial.print(F(" result=0x")); Serial.println(last_result, HEX);
   #endif
   return last_result == ModbusMaster::ku8MBSuccess;
+}
+
+void System_Modbus::scan() {
+  _bus->scan(slave_id);
 }
 
 bool System_Modbus::readRegisters(uint16_t reg, uint16_t count, uint16_t* out) {

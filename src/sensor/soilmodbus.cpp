@@ -44,6 +44,98 @@ bool Sensor_SoilModbus::validate(float humy, float temp) {
       && (temp >= -40.0f) && (temp <= 85.0f); // Datasheet operating range for this class of probe
 }
 
+/* Where the probe at the factory address keeps its own slave id.
+ *
+ * Probe families disagree (see "Address register" in the header), and the one that holds it is
+ * the one that reads back as the factory id - the probe is, by definition, answering to that id
+ * right now. Falls back to SENSOR_SOILMODBUS_IDREGISTER when none reads back, which is what
+ * provision() did before there were two candidates, in case a family's register is write-only.
+ */
+uint16_t Sensor_SoilModbus::findIdRegister() {
+  static const uint16_t candidates[] = { SENSOR_SOILMODBUS_IDREGISTER, SENSOR_SOILMODBUS_IDREGISTER_ALT };
+  uint16_t found = SENSOR_SOILMODBUS_IDREGISTER;
+  bool matched = false;
+  for (uint8_t i = 0; (i < (sizeof(candidates) / sizeof(candidates[0]))) && !matched; i++) {
+    delay(SENSOR_SOILMODBUS_GAP_MS); // Some probes ignore a request sent right after their reply
+    if (modbus.bus()->readHoldingRegisters(SENSOR_SOILMODBUS_FACTORY_ID, candidates[i], 1)
+        && (modbus.bus()->responseBuffer(0) == SENSOR_SOILMODBUS_FACTORY_ID)) {
+      found = candidates[i];
+      matched = true;
+    }
+  }
+  #ifdef SENSOR_SOILMODBUS_DEBUG
+    Serial.print(id); Serial.print(F(": address register 0x")); Serial.print(found, HEX);
+    Serial.println(matched ? F("") : F(" (guessed - nothing read back the factory id)"));
+  #endif
+  return found;
+}
+
+
+/* This provisions a probe - it takes a probe at the default factory address of 1 and 
+   sets it to this probe's id by trying the various registeres that get used for this.
+   It will only work if there is exactly 1 probe attached still with the factory address (1)
+
+   If you ever need to unset that address (e.g. for retesting)
+   note it will report 0xE0 because the probe answers from its new address
+   rs485->writeSingleRegister(2, 0x30, 1);  // Some probes use 0x30 as address
+   rs485->writeSingleRegister(2, 0x7D0, 1); // Some use 0x7D0
+*/
+
+/* Where each family keeps its speed, what it reads at SENSOR_SOILMODBUS_SLOW_BAUD, and what to
+ * write for 9600. A register is only written after reading back its `slow` value.
+ */
+struct SoilModbusBaudRegister { uint16_t reg; uint16_t slow; uint16_t fast; };
+static const SoilModbusBaudRegister baud_registers[] = {
+  { 0x07D1, 1, 2 },           // OSPIT/Slicetex: a code. 2 = 9600 from mbpoll notes; 1 = 4800 assumed
+  { 0x0031, 0x4800, 0x9600 }, // The cheap probe: the digits of the speed, as hex (scan, 2026-12-02)
+};
+
+bool Sensor_SoilModbus::fixBaud() {
+  bool fixed = false;
+  System_RS485* bus = modbus.bus();
+  if (bus->baud == 9600) { // The only speed whose encodings are in baud_registers
+    bus->setBaud(SENSOR_SOILMODBUS_SLOW_BAUD);
+    delay(SENSOR_SOILMODBUS_GAP_MS);
+    if (bus->readHoldingRegisters(SENSOR_SOILMODBUS_FACTORY_ID, reg, SENSOR_SOILMODBUS_COUNT)) {
+      Serial.print(id); Serial.print(F(": a probe is answering at ")); Serial.print(SENSOR_SOILMODBUS_SLOW_BAUD);
+      Serial.println(F(" baud"));
+      bool matched = false;
+      for (uint8_t i = 0; (i < (sizeof(baud_registers) / sizeof(baud_registers[0]))) && !matched; i++) {
+        delay(SENSOR_SOILMODBUS_GAP_MS);
+        const bool read = bus->readHoldingRegisters(SENSOR_SOILMODBUS_FACTORY_ID, baud_registers[i].reg, 1);
+        Serial.print(id); Serial.print(F(": baud register 0x")); Serial.print(baud_registers[i].reg, HEX);
+        if (read && (bus->responseBuffer(0) == baud_registers[i].slow)) {
+          matched = true;
+          // Printed before the write, or SYSTEM_MODBUS_DEBUG's line lands in the middle of it
+          Serial.print(F(" reads 0x")); Serial.print(baud_registers[i].slow, HEX);
+          Serial.print(F(", setting it to 0x")); Serial.println(baud_registers[i].fast, HEX);
+          delay(SENSOR_SOILMODBUS_GAP_MS);
+          // Result ignored, as with the address: the acknowledgement may come at the NEW speed
+          bus->writeSingleRegister(SENSOR_SOILMODBUS_FACTORY_ID, baud_registers[i].reg, baud_registers[i].fast);
+        } else if (read) {
+          Serial.print(F(" reads 0x")); Serial.print(bus->responseBuffer(0), HEX); Serial.println(F(" - not ours"));
+        } else {
+          Serial.println(F(" not readable"));
+        }
+      }
+      if (!matched) {
+        Serial.print(id); Serial.println(F(": no baud register we recognise, left it alone"));
+      }
+      bus->restoreBaud();
+      if (matched) {
+        delay(SENSOR_SOILMODBUS_GAP_MS);
+        fixed = bus->readHoldingRegisters(SENSOR_SOILMODBUS_FACTORY_ID, reg, SENSOR_SOILMODBUS_COUNT);
+        Serial.print(id);
+        Serial.println(fixed ? F(": probe now answering at 9600 baud")
+                             : F(": probe not answering at 9600 baud yet - it may need a power cycle"));
+      }
+    } else {
+      bus->restoreBaud();
+    }
+  }
+  return fixed;
+}
+
 bool Sensor_SoilModbus::provision() {
   bool done = false;
   if (slave_id == SENSOR_SOILMODBUS_FACTORY_ID) {
@@ -51,20 +143,37 @@ bool Sensor_SoilModbus::provision() {
     Serial.print(id); Serial.println(F(": slave id is the factory default, cannot provision"));
   } else {
     // The read is the test for "exactly one probe is listening there" - two would collide
-    uint16_t probe[SENSOR_SOILMODBUS_COUNT];
-    if (!modbus.bus()->readHoldingRegisters(SENSOR_SOILMODBUS_FACTORY_ID, reg, SENSOR_SOILMODBUS_COUNT)) {
+    // ... or, failing that, a probe still at its shipped speed that fixBaud() could bring to ours
+    if (!modbus.bus()->readHoldingRegisters(SENSOR_SOILMODBUS_FACTORY_ID, reg, SENSOR_SOILMODBUS_COUNT)
+        && !fixBaud()) {
+      // fixBaud() has said what it found if it found anything; this is for a truly empty bus
       #ifdef SENSOR_SOILMODBUS_DEBUG
-        Serial.print(id); Serial.println(F(": nothing answering at the factory address"));
+        Serial.print(id); Serial.println(F(": no probe to provision"));
       #endif
     } else {
-      (void)probe;
-      done = modbus.bus()->writeSingleRegister(SENSOR_SOILMODBUS_FACTORY_ID,
-                                               SENSOR_SOILMODBUS_IDREGISTER, slave_id);
+      const uint16_t idreg = findIdRegister();
+      delay(SENSOR_SOILMODBUS_GAP_MS);
+      /* The write's own result is not the test. The cheap probe takes the new id at once and
+       * acknowledges FROM it, so ModbusMaster - expecting the factory id - discards the reply as
+       * 0xE0 (invalid slave id) although the write worked (2026-12-02). Others may only change
+       * after a power cycle. So: write, then ask at the new id.
+       */
+      const bool written = modbus.bus()->writeSingleRegister(SENSOR_SOILMODBUS_FACTORY_ID, idreg, slave_id);
+      const uint8_t write_result = modbus.bus()->lastResult(); // The read below overwrites it
+      delay(SENSOR_SOILMODBUS_GAP_MS);
+      done = modbus.bus()->readHoldingRegisters(slave_id, reg, SENSOR_SOILMODBUS_COUNT);
       Serial.print(id);
       if (done) {
         Serial.print(F(": provisioned a probe as slave ")); Serial.println(slave_id);
+        // Read it next cycle, rather than sitting out the backoff from the reads that failed
+        modbus.connected = true;
+        modbus.retry_countdown = 0;
+      } else if (written) {
+        Serial.print(F(": a probe took slave id ")); Serial.print(slave_id);
+        Serial.println(F(" but is not answering there yet - it may need a power cycle"));
       } else {
-        Serial.println(F(": a probe answered at the factory address but would not take a new id"));
+        Serial.print(F(": a probe answered at the factory address but would not take a new id, result 0x"));
+        Serial.println(write_result, HEX);
       }
     }
   }

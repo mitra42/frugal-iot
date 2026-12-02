@@ -1784,12 +1784,23 @@ transceiver auto-switches direction), `SYSTEM_RS485_RE_PIN` (0xFF = tied to DE),
 `SYSTEM_RS485_BAUD` (9600), `SYSTEM_MODBUS_RETRY_CYCLES` (10), `SYSTEM_MODBUS_DEBUG`.
 
 **`System_RS485::scan(slave_id)`** prints everything a slave will say about itself - the two
-identification functions, holding registers 0x00-0x1F, 0x100-0x107, 0x200-0x207, 0x7D0-0x7D7 and
+identification functions, holding registers 0x00-0x3F, 0x100-0x107, 0x200-0x207, 0x7D0-0x7D7 and
 input registers 0x00-0x1F, each as a value, an exception or silence - for fingerprinting an
 unlabelled probe. It sends its own frames (CRC and all) rather than using ModbusMaster, whose fixed
 2 s timeout would make a sweep of mostly-silent registers take minutes:
 `SYSTEM_MODBUS_SCAN_TIMEOUT_MS` (200) per request, `SYSTEM_MODBUS_SCAN_GAP_MS` (100) between them.
 Blocking, ~15-25 s - call it once from `setup()` after `frugal_iot.setup()`, never from `loop()`.
+`System_Modbus::scan()` and `Sensor_SoilModbus::scan()` pass on their own slave id, so a sketch
+can say `soil->scan()`; scanning a probe still at the factory id needs the bus form,
+`rs485->scan(1)`. Exceptions print with their meaning (`exception 2 (illegal address)`), and the
+identification lines say `not supported` rather than dumping an exception frame.
+
+**Reading other people's mbpoll notes.** mbpoll numbers registers from 1 unless given `-0`, so
+`-r 0x7D1` is protocol address 0x07D0 and `-r 0x1`/`-r 0x2` are 0x0000/0x0001 - check before
+concluding a probe uses a different register. A friend's "Slice tex" probe (2026-12-02) turned out
+to match OSPIT's: moisture first, address at 0x07D0, baud code at 0x07D1 (writing 2 moved it from
+4800 to 9600). It shipped at **4800 baud**, which `SYSTEM_RS485_BAUD` (9600) will not hear - such a
+probe has to be switched to 9600 with mbpoll first, or the bus built at 4800.
 
 **Timing.** `ModbusMaster::ku16MBResponseTimeout` is `static const uint16_t = 2000` —
 compile-time, no setter — so a slave that does not answer blocks `loop()` for a full 2 s.
@@ -2068,8 +2079,8 @@ OSPIT's probes put moisture first. It has no default, and the old five-argument 
   reading fits either. Only a negative (temperature) or >850 (moisture) is decisive, and ordinary
   soil gives neither. Comparing with another thermometer works on a bench and silently swaps the
   values in a field where soil and air differ.
-- **The probe cannot be asked.** `System_RS485::scan()` (added for this) on that probe: no answer
-  to 0x2B Read Device Identification, "illegal function" to 0x11 Report Server ID and to every
+- **The probe cannot be asked.** `System_RS485::scan()` (added for this) on that probe:
+  "illegal function" to 0x2B Read Device Identification, to 0x11 Report Server ID and to every
   input register (function 0x04), only 0x0000/0x0001 non-zero among holding registers 0x00-0x0F,
   and a fixed-looking 0x1100, 0x1200, 0x1400, 0x3700, 0x3800, 0x3900 at 0x0010-0x0015. Nothing to
   recognise a model by.
@@ -2077,9 +2088,43 @@ OSPIT's probes put moisture first. It has no default, and the old five-argument 
 It was briefly a build flag, `SENSOR_SOILMODBUS_TEMP_FIRST`; per probe is better as one bus can
 carry both kinds. Water tells them apart: the register that heads towards 1000 is moisture.
 
-**That probe cannot be provisioned.** 0x07D0 (`SENSOR_SOILMODBUS_IDREGISTER`), 0x0100 and 0x0200
-all answer "illegal address", and no register holds its address (1). So one such probe per bus,
-unless its address can be set some other way.
+**Its address register is 0x0030, not 0x07D0 - and `provision()` finds which.** A manual for the
+cheap probe (section 8.1) gave 0x0030 = address (1-253), 0x0031 = baud; a scan of 0x00-0x3F on
+2026-12-02 confirmed 0x0030 = 1 and 0x0031 = 0x9600 (baud as hex digits). 0x07D0
+(`SENSOR_SOILMODBUS_IDREGISTER`, OSPIT's) answers "illegal address". Unlike the register order
+this is detectable: a probe at the factory id has its address register reading back the factory
+id, so `findIdRegister()` tries 0x07D0 then `SENSOR_SOILMODBUS_IDREGISTER_ALT` (0x0030), and
+falls back to 0x07D0 if neither reads back (in case OSPIT's is write-only). An earlier scan only
+reached 0x1F, which is why this probe was briefly documented as unprovisionable. `provision()`
+also waits `SYSTEM_MODBUS_SCAN_GAP_MS` between its transactions - without that this probe would
+drop the write - and then reads at the new id, which is the real test of success. The write's own
+result is not: this probe switches id at once and acknowledges from the NEW id, so ModbusMaster
+reports 0xE0 (invalid slave id) for a write that worked. On success it also clears the sensor's
+retry backoff, so the probe is read next cycle rather than ten cycles later.
+
+**Its manual** (Mitra has it: "Multi-function Soil Sensor Four-pin Probe RS485") is for the
+8-value NPK family; this probe answers only the first two. It confirms temperature first, the
+address at 0x0030 (1-253), the baud at 0x0031 as the first four digits in hex (4800 = 0x4800,
+9600 = 0x9600, 19200 = 0x1920, 57600 = 0x5760, 115200 = 0x1152), and a **broadcast address of
+0xFE**, not 0. No factory-reset procedure.
+
+**Baud rescue - `fixBaud()` - confirmed on hardware 2026-12-02.** When `provision()` finds
+nothing at the factory id at 9600, it tries `SENSOR_SOILMODBUS_SLOW_BAUD` (4800); if a probe
+answers, it reads the candidate baud registers and writes 9600 only to the one that reads back
+4800 in its own encoding (`{0x07D1, 1, 2}` OSPIT/Slicetex code - 1 = 4800 is ASSUMED;
+`{0x0031, 0x4800, 0x9600}` this probe), then checks at 9600 before going on to the address. Run
+end to end: probe at id 1/4800 -> 9600 -> id 2 -> reading, all in one autoProvision() call.
+
+**The dead time after a reply scales badly with baud - `SENSOR_SOILMODBUS_GAP_MS` (1000).** This
+probe ignores any request arriving too soon after its own reply: ~15 ms at 9600, but more than
+100 ms at 4800. With 100 ms gaps every second request at 4800 was ignored, which for four rounds
+of diagnostics looked exactly like "this probe ignores writes at 4800" - no-op writes, real
+writes, function 0x10 (that one got exception 3) - and nearly ended in giving up on the probe.
+What gave it away was that every request that worked had followed a long silence. So
+`provision()` and `fixBaud()` wait a full second before each request; they only run while a
+probe is being fitted. `scan()` still uses `SYSTEM_MODBUS_SCAN_GAP_MS` (100), fine at 9600 but
+NOT enough to scan a 4800 bus. Unexplained (seen once): the first ordinary read ~10 s after a
+successful provision got no reply, costing one 10-cycle backoff; the next read was fine.
 
 **Its firmware is sloppy, which `scan()` allows for.** It ignores a request sent within ~15 ms of
 its last reply (`SYSTEM_MODBUS_SCAN_GAP_MS` is 100), and its exception replies put the last byte

@@ -1,7 +1,8 @@
 // Deep Sleep issues: address auto-provisioning state is lost, so it re-probes the factory address after each wake; ids already written into probes are in the probes and survive.
 /* Soil moisture and temperature probe over RS485 / Modbus RTU (DFRobot SEN0600 and similar)
  *
- * NOTE - UNTESTED AGAINST HARDWARE
+ * Tested on hardware (2026-12-02) with one cheap unlabelled probe: reading, provision() of its
+ * address, and fixBaud() rescuing it from 4800. Untested with OSPIT's probes.
  *
  * The probe answers function 0x03 with two consecutive holding registers: moisture first, then
  * temperature, both scaled by ten. Temperature is signed two's complement; moisture is not. This
@@ -18,8 +19,8 @@
  *
  * It cannot be detected. The two ranges (moisture 0..1000, temperature -400..850) overlap almost
  * entirely, so the numbers alone cannot say. And the probe cannot be asked: System_RS485::scan()
- * found no answer to either Modbus identification function (0x11, 0x2B), and nothing in its
- * registers that identifies it. So the order is a constructor argument with NO default, and the
+ * found only "illegal function" from both Modbus identification functions (0x11, 0x2B), and
+ * nothing in its registers that identifies it. So the order is a constructor argument with NO default, and the
  * old constructor is deleted - a sketch that does not choose does not compile. It is per probe,
  * not a build flag, so a bus can mix the two kinds.
  *
@@ -27,9 +28,29 @@
  * value that heads towards 1000 (100%) is moisture. In air, the one close to the air temperature
  * (x10) is temperature.
  *
- * That same probe has no address register at SENSOR_SOILMODBUS_IDREGISTER (0x07D0 answers
- * "illegal address"), nor at 0x0100 or 0x0200, so provision() cannot renumber it - one probe of
- * that kind per bus, unless its address can be changed some other way.
+ * ---------------------------------------------------------------------------------------------
+ * Baud rate - fixed on the way in
+ *
+ * Some probes ship at 4800 baud (a friend's Slicetex, 2026-12-02), and a bus at 9600 does not
+ * hear them at all. So when provision() finds nothing at the factory id it tries again at
+ * SENSOR_SOILMODBUS_SLOW_BAUD, and if a probe answers, sets it to 9600. Probes store the speed in
+ * different places AND different encodings - OSPIT/Slicetex a code at 0x07D1 (2 = 9600), the cheap
+ * one hex digits at 0x0031 (0x9600) - and writing one encoding into the other probe's register
+ * would leave it at a speed nobody tries. So the register is chosen by READING it: the one that
+ * says the speed the probe just answered at (1 or 0x4800) is the one, and that also confirms the
+ * encoding. If neither does, nothing is written. Only for a bus configured at 9600, the one speed
+ * whose encodings we know.
+ *
+ * ---------------------------------------------------------------------------------------------
+ * Address register - found, not chosen
+ *
+ * Probe families also disagree on where they keep their own slave id. OSPIT's write it to 0x07D0
+ * (SENSOR_SOILMODBUS_IDREGISTER). The cheap unlabelled one keeps it at 0x0030, with the baud rate
+ * at 0x0031 stored as hex digits (9600 reads 0x9600) - found with scan() on 2026-12-02 after a
+ * manual for it turned up; 0x07D0 answers "illegal address". Unlike the register order this CAN
+ * be detected: an unprovisioned probe is answering to the factory id, so its address register is
+ * the one that reads back as the factory id. provision() tries 0x07D0 then 0x0030, and falls back
+ * to 0x07D0 if neither reads back.
  *
  * One instance per probe, each with its own slave id, all sharing one System_RS485 - which is the
  * point of RS485 being multi-drop. That differs from Sensor_UltrasonicModbus, which is enabled by
@@ -67,6 +88,9 @@
  *   SENSOR_SOILMODBUS_AUTOPROVISION - opt in to automatic address assignment (see provision())
  *   SENSOR_SOILMODBUS_FACTORY_ID (1) - the address an unprovisioned probe answers to
  *   SENSOR_SOILMODBUS_IDREGISTER (0x07D0) - holding register holding the probe's own address
+ *   SENSOR_SOILMODBUS_IDREGISTER_ALT (0x0030) - the other place a probe may keep it - see above
+ *   SENSOR_SOILMODBUS_SLOW_BAUD (4800) - the other speed provision() looks for a probe at
+ *   SENSOR_SOILMODBUS_GAP_MS (1000) - quiet time before each request while provisioning
  *   SENSOR_SOILMODBUS_DEBUG     - Serial debug output
  * Bus wiring and the SYSTEM_RS485_* flags are documented in system/modbus.h.
  *
@@ -95,6 +119,21 @@
   // Where this class of probe keeps its own slave address. Same register OSPIT writes in
   // modb-set-nodeid.lua ("local TARGET_REG = 0x07D0", function code 0x06).
   #define SENSOR_SOILMODBUS_IDREGISTER 0x07D0
+#endif
+#ifndef SENSOR_SOILMODBUS_GAP_MS
+  /* Between the transactions of provision() and fixBaud(). The cheap probe ignores any request
+   * that arrives too soon after its own reply: ~15ms at 9600, but MORE than 100ms at 4800
+   * (2026-12-02) - which looked for four rounds of diagnostics like "ignores writes at 4800".
+   * Both run only when a probe is being fitted, so a generous gap costs nothing.
+   */
+  #define SENSOR_SOILMODBUS_GAP_MS 1000
+#endif
+#ifndef SENSOR_SOILMODBUS_SLOW_BAUD
+  #define SENSOR_SOILMODBUS_SLOW_BAUD 4800
+#endif
+#ifndef SENSOR_SOILMODBUS_IDREGISTER_ALT
+  // Where the cheap unlabelled probe keeps it (its manual, section 8.1; confirmed by scan())
+  #define SENSOR_SOILMODBUS_IDREGISTER_ALT 0x0030
 #endif
 
 #include <vector>
@@ -127,6 +166,11 @@ class Sensor_SoilModbus : public Sensor {
      * that only one is listening. That is why this starts with a read.
      */
     bool provision();
+    /* Print everything the probe at this sensor's slave id says about itself - see
+     * System_RS485::scan(). Blocking, ~25s: for a one-off after frugal_iot.setup(). A probe not
+     * yet provisioned is still at the factory id, so scan the bus at that id instead.
+     */
+    void scan() { modbus.scan(); }
   protected:
     System_Modbus modbus; // This probe as an addressed slave on the shared bus
     // powerPins() applies to the shared RS485 bus, not to this slave - see system/interface.h
@@ -151,6 +195,12 @@ class Sensor_SoilModbus : public Sensor {
      * back, so it is opt-in rather than opt-out.
      */
     static void autoProvision();
+    uint16_t findIdRegister(); // Which register the probe at the factory id keeps its id in
+    /* Look for a probe at the factory id at SENSOR_SOILMODBUS_SLOW_BAUD, and if one is there and
+     * its baud register is one we recognise, set it to the bus's speed. True if it then answers
+     * at the factory id at the bus's speed. See "Baud rate" in the header comment.
+     */
+    bool fixBaud();
     void setup() override;
     void readValidateConvertSet() override;
     bool validate(float humy, float temp);
