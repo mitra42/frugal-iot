@@ -46,6 +46,32 @@
   #define SENSOR_SOIL_WET 1000 // Raw reading in water = 100%, Calibrate to 100 to set
 #endif // ARDUINO_NodeMCU_32S
 
+// [env:supermini] - Tools > Board: Nologo ESP32C3 Super Mini
+#if defined(ARDUINO_NOLOGO_ESP32C3_SUPER_MINI) || defined(SUPERMINI)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_OTA_SUFFIX "supermini"
+  #define SENSOR_SOIL_PIN 3 // ADC1 (0-4); not 2, a strapping pin
+  #define SENSOR_SOIL_POWER3v3_PIN 5 // probe VCC, on only while reading
+  #define SENSOR_SOIL_DRY 3600 // Raw reading in dry air = 0%, 12-bit ADC, 0-4095 - a starting point, Tare to calibrate
+  #define SENSOR_SOIL_WET 1000 // Raw reading in water = 100%, Calibrate to 100 to set
+  #define SENSOR_BATTERY_PIN 4 // battery pack's sense lead, next to 3.3
+  #define SENSOR_BATTERY_VOLTAGE_DIVIDER 2 // 100k + 100k
+#endif // ARDUINO_NOLOGO_ESP32C3_SUPER_MINI
+
+// [env:fiot02] - Tools > Board: ESP32C3 Dev Module
+#if defined(ARDUINO_ESP32C3_DEV) || defined(FIOT02)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_OTA_SUFFIX "fiot02"
+  #define ARDUINO_FIOT02 // this board - see _settings.h
+  #define ARDUINO_USB_MODE 1 // native USB on the USB-C, no USB-UART chip
+  #if !ARDUINO_USB_CDC_ON_BOOT // Serial = USB
+    #error "Set Tools > USB CDC On Boot > Enabled - this board has no USB-serial chip, so without it the Serial Monitor stays empty"
+  #endif
+  #define SENSOR_SOIL_PIN 1 // SENS2, J2 pin 9, 100nF filter (C12) fitted
+  #define SENSOR_SOIL_DRY 3600 // Raw reading in dry air = 0%, 12-bit ADC, 0-4095 - a starting point, Tare to calibrate
+  #define SENSOR_SOIL_WET 1000 // Raw reading in water = 100%, Calibrate to 100 to set
+#endif // ARDUINO_ESP32C3_DEV
+
 // [env:d1_mini_pro] - Tools > Board: LOLIN(WEMOS) D1 mini Pro
 #if defined(ARDUINO_ESP8266_WEMOS_D1MINIPRO) || defined(D1_MINI_PRO)
   #define FRUGAL_IOT_BOARD_CONFIGURED
@@ -71,7 +97,7 @@
 #define FRUGAL_IOT_SECRETS_CHECKED // Tells _settings.h not to include it again
 
 #ifndef FRUGAL_IOT_BOARD_CONFIGURED
-  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: LOLIN C3 Pico / LOLIN S2 Mini / NodeMCU-32S / LOLIN(WEMOS) D1 mini Pro / LOLIN(WEMOS) D1 R2 & mini"
+  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: LOLIN C3 Pico / LOLIN S2 Mini / NodeMCU-32S / Nologo ESP32C3 Super Mini / ESP32C3 Dev Module / LOLIN(WEMOS) D1 mini Pro / LOLIN(WEMOS) D1 R2 & mini"
 #endif
 
 #endif // PLATFORM_H

@@ -73,6 +73,7 @@ Sensor_Health	KEYWORD1
 Sensor_INA219	KEYWORD1
 Sensor_LoadCell	KEYWORD1
 Sensor_PM	KEYWORD1
+Sensor_Rain	KEYWORD1
 Sensor_SDS011	KEYWORD1
 Sensor_SHT	KEYWORD1
 Sensor_Soil	KEYWORD1
@@ -223,6 +224,8 @@ exists	KEYWORD2
 externalSleepRequest	KEYWORD2
 externalWake	KEYWORD2
 findGatewayNode	KEYWORD2
+findIdRegister	KEYWORD2
+fixBaud	KEYWORD2
 floatValue	KEYWORD2
 forEach	KEYWORD2
 forgetCredential	KEYWORD2
@@ -354,6 +357,7 @@ rescan	KEYWORD2
 rescanIfEmpty	KEYWORD2
 resolveUnbound	KEYWORD2
 responseBuffer	KEYWORD2
+restoreBaud	KEYWORD2
 rmdir	KEYWORD2
 rowText	KEYWORD2
 rows	KEYWORD2
@@ -378,6 +382,7 @@ sendWired	KEYWORD2
 sent	KEYWORD2
 set	KEYWORD2
 setAddress	KEYWORD2
+setBaud	KEYWORD2
 setDefaultColor	KEYWORD2
 setEnvData	KEYWORD2
 setInvalid	KEYWORD2
