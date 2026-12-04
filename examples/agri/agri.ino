@@ -51,6 +51,15 @@ void setup() {
   #ifdef SENSOR_SOIL_PIN
     frugal_iot.sensors->add(new Sensor_Soil("soil", "Soil",SENSOR_SOIL_PIN, 4095, -100.0/4095, "brown", true))->powerPins(SENSOR_SOIL_POWER3v3_PIN, SENSOR_SOIL_POWER0_PIN);
   #endif
+  #ifdef SENSOR_SOILMODBUS_WANT
+    System_RS485* rs485 = new System_RS485(&Serial1);
+    frugal_iot.sensors->add(new Sensor_SoilModbus("soilmodbus", "Soil probe", 2, Sensor_SoilModbus::TEMP_FIRST, rs485, true)); // the cheap unlabelled probe
+  #endif
+  #ifdef SENSOR_RAIN_PIN
+    // max=500 assumes 500mm/day is a reasonable upper bound for the accumulated total between tares
+    frugal_iot.sensors->add(new Sensor_Rain("rain", "Rain", SENSOR_RAIN_PIN, 500.0, SENSOR_RAIN_SCALE, DEFAULT_rain_rain_color, true))
+      -> powerPins(SENSOR_RAIN_POWER3v3_PIN, SENSOR_RAIN_POWER0_PIN);
+  #endif
   // If required, add a control - this is just an example
   //Control_Hysteresis* cb = new Control_Hysteresis("controlhysteresis", "Control", 50, 1, 0, 100);
   //frugal_iot.controls->add(cb);
@@ -58,6 +67,9 @@ void setup() {
 
   // Dont change below here - should be after setup the actuators, controls and sensors
   frugal_iot.setup(); // Has to be after setup sensors and actuators and controls and sysetm
+  //#ifdef SENSOR_SOILMODBUS_WANT
+  //  rs485->scan(1); // TEMPORARY - dumps what the probe at slave id 1 reports; holds up boot ~20s
+  //#endif
   Serial.println(F("FrugalIoT Starting Loop"));
 }
 
