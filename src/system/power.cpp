@@ -66,7 +66,7 @@
 #ifndef SYSTEM_POWER_BAD_READING_MV
   // Any readings below this point are likely bad readings as device wouldnt be alive at 2.5V 
   // This may need tweaking with experience
-  // Examples seen: C3Pico pin3 floating = 1792 
+  // A floating pin is caught before this on ESP32 (Sensor_Battery::floating); this still covers ESP8266 and input-only pins
   #define SYSTEM_POWER_BAD_READING_MV 2500.0
 #endif
 //#define SYSTEM_POWER_LOW_MS 10000
@@ -275,11 +275,12 @@ void System_Power::periodically() {
 
 void System_Power::checkLevel() {
   // Note Serial is not enabled at this point
-  // TODO-194 handle case where no battery measurement possible
+  // No battery measurement possible - a floating pin - reads as NAN, which no comparison below is true for
   if (frugal_iot.battery) {
     const float vv = frugal_iot.battery->readValidateConvert(); // Millivolts
     #ifdef SYSTEM_POWER_DEBUG
       Serial.print(F("Checking power at startup ")); Serial.println(vv);
+      if (isnan(vv)) Serial.println(F("Battery: no reading, pin floating - not sleeping on it"));
     #endif
     #ifdef SYSTEM_POWER_PANIC_MV // Not currently using
       if ( (vv > 1.0) && (vv < SYSTEM_POWER_PANIC_MV)) { // If its less than 1 (typically 0) then its a bad reading, ignore it

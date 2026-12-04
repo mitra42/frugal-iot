@@ -4,6 +4,9 @@ Tests of the library's own behaviour (readings, wiring, controls, persistence) t
 messages a node sends and receives. They run on a real board with **no sensors attached**:
 readings come from `Sensor_Fake`, whose value each test sets.
 
+The exception is `test_battery`, which reads pin 3 with nothing on it: on a C3 Pico, the battery
+solder bridge must be open, or it fails.
+
 ```
 cd test
 pio test -e c3_pico                        # build, upload, run every suite, report

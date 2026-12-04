@@ -13,8 +13,10 @@
  * Note that BAT_VOLT is defined in /Users/mitra/.platformio/packages/framework-arduinoespressif32/variants/lilygo_t3_s3_sx1262/pins_arduino.h and maybe useful as a semi-standard
  * grep BAT_VOLT /Users/mitra/.platformio/packages/framework-arduinoespressif32/variants/\*./pins_arduino.h shows VBAT_VOLTAGE BAT_VOLTS or BAT_VOLT BAT_MEASURE VBAT_SENSE BATT_ADC_PIN BAT_ADC_PIN BAT_ADC BATT_MONITOR BAT_MEASURE BAT_LV on different boards
  *
- * Define SENSOR_BATTERY_NONE to suppress the board default pin, e.g. a C3 Pico with no battery
- * attached, where the floating pin reads as a flat battery and sends the node into deep sleep.
+ * On ESP32 a floating battery pin - a C3 Pico with its solder bridge open - reads as no reading,
+ * not as a flat battery (see Sensor_Battery::floating() and docs/BATTERY_FLOATING_PLAN.md).
+ * Define SENSOR_BATTERY_NONE for a board whose default battery pin is wired to something else, as
+ * that pin is not floating and would be read as a battery.
  *
  * Note its often not this simple e.g. on Heltecs it needs enabling and is different
  * on per revision (even minor revision). The docs at 
@@ -61,6 +63,19 @@
     //Leave undefined and don't allow default constructor
   #endif
   // See https://github.com/espressif/arduino-esp32/issues/11953 for suggestion to fix this problem
+#endif
+
+#ifdef ESP32
+  // Millivolts at the pin from Sensor_Battery::floating(); measured on a C3 Pico, see BATTERY_FLOATING_PLAN.md B-0
+  #ifndef SENSOR_BATTERY_FLOAT_LOW_MV
+    #define SENSOR_BATTERY_FLOAT_LOW_MV 100    // Under the pull-down: floating 0-4, a 100k+100k divider 500+
+  #endif
+  #ifndef SENSOR_BATTERY_FLOAT_HIGH_MV
+    #define SENSOR_BATTERY_FLOAT_HIGH_MV 2500  // Under the pull-up: floating reaches the ADC's top, 2796-2815 on a C3
+  #endif
+  #ifndef SENSOR_BATTERY_FLOAT_SETTLE_US
+    #define SENSOR_BATTERY_FLOAT_SETTLE_US 0   // A floating pin follows at once; waiting only lets a divider's capacitor follow too
+  #endif
 #endif
 
 // Some boards need the voltage divider enabling (probably also good to stop leakage)
@@ -118,6 +133,17 @@ class Sensor_Battery : public Sensor_Voltage {
     #else
       Sensor_Battery(const uint8_t pin, float_t voltage_divider,
                      float min = DEFAULT_battery_battery_min, float max = DEFAULT_battery_battery_max);
+    #endif
+    #ifdef ESP32
+      float readValidateConvert() override; // NAN when floating() - for the published reading and checkLevel() alike
+    #endif
+  protected:
+    #ifdef ESP32
+      /* True when nothing is connected to the pin. It follows the chip's ~45k pulls before a read
+       * can be taken, while a divider holds it - one with a capacitor barely moves, one without stays
+       * well clear of 0 under the pull-down. Leaves the pin pulled down, so read it first.
+       */
+      bool floating();
     #endif
 };
 
