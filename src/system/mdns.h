@@ -26,6 +26,27 @@
 #include <IPAddress.h>
 #include <forward_list>
 #include "system/base.h"
+#include "system/router.h"
+
+class System_MDNS;
+
+/* Pushing to peers what they subscribed to on this node. A peer is not below this node - it has its
+ * own way to the broker - so only what THIS node sends is passed on: its own messages, and what it
+ * relays up from nodes below (System_MDNS::dispatch gives the router loopbacks only). A message from
+ * the broker has reached the peer directly in most topologies, and so has one from another peer.
+ * And a peer's subscription is not made upstream on its behalf (subscribesUpstream false).
+ * A peer is known by its nodeid, so its router address is a hash of that - see addressOf().
+ */
+class System_Router_MDNS : public System_Router {
+  public:
+    explicit System_Router_MDNS(System_MDNS* mdns);
+    static uint64_t addressOf(const String& nodeId);
+    // A peer subscribes to a topic on this node: records its nodeid, then subscribeFrom(). Any task.
+    void subscribeFromPeer(const String& nodeId, const String& topicPath);
+  protected:
+    System_MDNS* const mdns;
+    bool sendDown(Node* node, const String& topicPath, const String& payload) override;
+};
 
 #ifndef SYSTEM_MDNS_ENDPOINT
   #define SYSTEM_MDNS_ENDPOINT "/"
@@ -39,6 +60,9 @@ public:
   System_MDNS();
   void setup() override;
   void periodically() override;
+  void dispatch(System_Message& msg) override; // Loopbacks on to the router
+  void loop() override;                        // Router's loop - sends what is queued for peers
+  System_Router_MDNS* router;
 
   // True when station WiFi is connected (can reach LAN peers)
   bool connected();
@@ -49,12 +73,7 @@ public:
   bool publishToPeer(const String& topicPath, const String& payload,
                      bool retain, uint8_t qos);
 
-  // Called by attemptMdns() — push this message to every peer that has
-  // registered a subscription matching this topic on this device.
-  // Returns true if at least one subscriber's HTTP POST succeeded.
-  bool publishToSubscribers(const String& topicPath, const String& payload);
-
-  // Called by the STA-side POST handler when a peer registers a subscription.
+  // Called by the STA-side POST handler (AsyncTCP task) when a peer registers a subscription.
   // subscriberNodeId comes from the peer's X-Frugal-Device request header (set on
   // every httpPost() this library sends) rather than a reverse IP lookup in _peers —
   // that would race against our own mDNS discovery of the subscribing peer.
@@ -69,20 +88,15 @@ public:
   bool httpPost(IPAddress ip, uint16_t port,
                 const String& name, const String& value);
 
-private:
+  // Public so System_Router_MDNS::sendDown can find a peer's current address. Main task only.
   struct MdnsPeer {
     String  nodeId;
     IPAddress ip;
     uint16_t port;
   };
-  struct MdnsSubscription {
-    String  topicPath;
-    String  subscriberNodeId; // Looked up from _peers; current IP/port fetched from there at publish time
-  };
-
   std::forward_list<MdnsPeer>         _peers;
-  std::forward_list<MdnsSubscription> _subscriptions; // what peers want FROM this device
 
+private:
   void onNewPeer(const String& nodeId, IPAddress ip, uint16_t port);
   void onPeerLost(const String& nodeId);
   static String urlEncode(const String& s);

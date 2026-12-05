@@ -1,0 +1,273 @@
+/* Frugal-IoT - System_Router - see router.h
+ *
+ * Moved out of System_LoraMesher (system/loramesher.cpp) in Phase 0 of the networking work, so that
+ * every link that relays shares one implementation.
+ */
+#include "_settings.h"
+#ifdef ESP32
+
+#include "system/router.h"
+#include "system/frugal.h"   // frugal_iot
+#include "system/message.h"
+#include "misc.h"            // match_topic
+
+System_Router::System_Router(const char* routerName, const bool subscribesUpstream)
+: routerName(routerName),
+  subscribesUpstream(subscribesUpstream)
+{ }
+
+// Caller holds routerLock
+System_Router::Node* System_Router::nodeAt(const uint64_t address) {
+  Node* found = nullptr;
+  for (Node& node : nodes) {
+    if (node.address == address) {
+      found = &node;
+    }
+  }
+  if (!found) {
+    nodes.emplace_front(address);
+    found = &nodes.front();
+  }
+  return found;
+}
+
+// Caller holds routerLock
+bool System_Router::hasSubscriptionFrom(Node* const node) {
+  bool found = false;
+  for (const Subscription& sub : subscriptions) {
+    if (sub.node == node) {
+      found = true;
+    }
+  }
+  return found;
+}
+
+/*
+ * Whether this address is allowed to have this router publish that topic on its behalf.
+ *
+ * Two questions, both cheap, and neither of which the broker can ask:
+ *
+ * 1. Is the topic in THIS node's own organization and project? Without this, anything in range on
+ *    the link could have its topics republished anywhere this node's own broker account can reach -
+ *    which is the whole organization.
+ * 2. For a topic in a node's OWN subtree, does the node id match the address that first claimed it?
+ *    Node ids come off the link and are self-asserted, so without a binding one transmitter can
+ *    publish as another node - forging its readings, or overwriting its retained values.
+ *
+ * Why here and not in an ACL: a gateway republishes what it hears onto MQTT under its OWN broker
+ * account, so the broker cannot tell a relayed reading from an invented one - it has to trust the
+ * gateway. That makes the gateway the only place a relayed topic can be checked at all. See
+ * SECURITY-REVIEW.md S7.
+ *
+ * Trust on first sight: the first address to claim a node id keeps it, so a later transmitter cannot
+ * take over an existing node's topics. It does not stop one that is first, which is accepted
+ * residual risk - a rogue node inside the organization is not the threat this is for.
+ *
+ * A "set/" topic is exempt from the second check, deliberately: one node commanding another is what
+ * a control driving an actuator elsewhere needs, and it is what the broker allows over MQTT too
+ * (publishClientSend <org>/+/+/set/#). So this closes forging another node's READINGS and leaves
+ * commanding it alone - which is the same line the broker draws. It does not create a binding
+ * either: a node whose first packet is a "set/" for somebody else must not thereby become them.
+ *
+ * Deliberately NOT checked: that the sender is a node we have heard of. A node's first packet is how
+ * we learn it exists, and refusing unknown nodes would mean no node could ever join.
+ */
+bool System_Router::relayPermitted(const uint64_t from, const String& topicPath, const String& payload) { // Any task
+  const String projectTopic = frugal_iot.org + "/" + frugal_iot.project;
+  const String prefix = projectTopic + "/";
+  bool permitted = false;
+  bool checkBinding = false;
+  String nodeid;
+  // The discovery announcement (System_Discovery) is the one topic that is not in a node's subtree:
+  // it is org/project itself, with the node id as the payload. It is the same claim as a topic in
+  // the subtree, so it goes through the same binding below - with the node id taken from the payload.
+  if (topicPath == projectTopic) {
+    nodeid = payload;
+    checkBinding = true;
+  } else if (topicPath.startsWith(prefix)) {
+    // org/project/nodeid/... - the segment after the prefix
+    const String rest = topicPath.substring(prefix.length());
+    const int slash = rest.indexOf('/');
+    nodeid = (slash < 0) ? rest : rest.substring(0, slash);
+    const String afterNode = (slash < 0) ? String() : rest.substring(slash + 1);
+    if (afterNode.startsWith("set/")) {
+      permitted = true; // Commanding another node stays open, as over MQTT - and binds nothing
+    } else {
+      checkBinding = true;
+    }
+  } else {
+    Serial.print(routerName); Serial.print(F(" refusing to relay outside ")); Serial.print(prefix);
+    Serial.print(F(" : ")); Serial.println(topicPath);
+  }
+  if (checkBinding) {
+    if (!nodeid.length()) {
+      Serial.print(routerName); Serial.print(F(" refusing a topic with no node in it: ")); Serial.println(topicPath);
+    } else {
+      std::lock_guard<std::mutex> guard(routerLock);
+      Node* self = nodeAt(from);
+      Node* claimant = nullptr; // Another address that already speaks for this node id
+      for (Node& node : nodes) {
+        if ((&node != self) && (node.nodeid == nodeid)) {
+          claimant = &node;
+        }
+      }
+      if (self->nodeid.length()) {
+        permitted = (self->nodeid == nodeid);
+        if (!permitted) {
+          Serial.print(routerName); Serial.print(F(" refusing: address ")); Serial.print(from, HEX);
+          Serial.print(F(" is ")); Serial.print(self->nodeid);
+          Serial.print(F(" but claimed ")); Serial.println(nodeid);
+        }
+      } else if (claimant) {
+        Serial.print(routerName); Serial.print(F(" refusing: ")); Serial.print(nodeid);
+        Serial.print(F(" already belongs to address ")); Serial.println(claimant->address, HEX);
+      } else {
+        self->nodeid = nodeid; // First sight: this address is that node
+        permitted = true;
+        Serial.print(routerName); Serial.print(F(": address ")); Serial.print(from, HEX);
+        Serial.print(F(" is ")); Serial.println(nodeid);
+      }
+    }
+  }
+  return permitted;
+}
+
+/* May a node below subscribe to this topic? Only within this node's organization and project. Without
+ * that, a subscribe off the link makes this node read anything its own broker account can reach and
+ * relay it back down - the read side of the hole relayPermitted() closes.
+ *
+ * NOT relayPermitted() itself, which is what this used to call. That takes the node id from the
+ * topic, which for a subscription is the node being LISTENED TO, not the one asking: a wired input on
+ * node A subscribing to node B's reading was refused if A had already claimed its address, or - if A
+ * had not published yet - bound A's address to B, after which A's own readings were refused.
+ */
+bool System_Router::subscribePermitted(const String& topicPath) {
+  const String projectTopic = frugal_iot.org + "/" + frugal_iot.project;
+  const bool permitted = (topicPath == projectTopic) || topicPath.startsWith(projectTopic + "/");
+  if (!permitted) {
+    Serial.print(routerName); Serial.print(F(" refusing a subscription outside ")); Serial.print(projectTopic);
+    Serial.print(F(" : ")); Serial.println(topicPath);
+  }
+  return permitted;
+}
+
+void System_Router::subscribeFrom(const uint64_t from, const String& topicPath) { // Any task
+  if (subscribePermitted(topicPath)) { // Reports if not
+    Serial.print(routerName); Serial.print(F(" forwarding subscription upstream ")); Serial.println(topicPath);
+    // Remember the subscription before subscribing, because retained data may come back at once.
+    // Nodes resend subscriptions (see resubscribePending), so a repeat is normal, and a second entry
+    // would send every matching message to the node twice.
+    {
+      std::lock_guard<std::mutex> guard(routerLock); // Released before messages->subscribe - see router.h
+      Node* node = nodeAt(from);
+      bool known = false;
+      for (const Subscription& sub : subscriptions) {
+        if ((sub.node == node) && (sub.topicPath == topicPath)) {
+          known = true;
+        }
+      }
+      if (!known) {
+        subscriptions.push_front({topicPath, node});
+      }
+    }
+    if (subscribesUpstream) {
+      frugal_iot.messages->subscribe(topicPath);
+    }
+  }
+}
+
+void System_Router::upstreamFrom(const uint64_t from, const String& topicPath, const String& payload, const bool retain, const int qos) { // Any task
+  // This is the one that mattered: without it, anything in range could have any topic in the
+  // organization republished under this node's account - forged readings for any node, commands to
+  // any actuator, retained values overwritten.
+  if (relayPermitted(from, topicPath, payload)) { // Reports if not
+    Serial.printf("%s forwarding upstream: %s=%s\n", routerName, topicPath.c_str(), payload.c_str());
+    Node* node;
+    {
+      std::lock_guard<std::mutex> guard(routerLock); // Released before messages->send - see router.h
+      node = nodeAt(from);
+      // A discovery packet from a node we hold no subscriptions for - so we have lost them, most
+      // likely by restarting too briefly for the node to notice. Ask it for them, from loop().
+      if ((topicPath == frugal_iot.org + "/" + frugal_iot.project) && !hasSubscriptionFrom(node)) {
+        resubscribePending.push_front(node);
+      }
+    }
+    // Up through whatever uplink we have. The loopback carries the node, so dispatch() does not send
+    // it straight back down to it.
+    frugal_iot.messages->send(topicPath, payload, retain, qos, node);
+  }
+}
+
+// Messages from anywhere - the broker, a loopback of this node's own, a node below - that match a
+// subscription held for a node below go down to it. A loopback is what makes this work with no
+// broker: a node's own publish, or one relayed up from another node below, reaches subscribers here.
+// Split horizon: never back down to the node it came up from. That covers the loopback; the broker's
+// echo of the same message carries no fromNode and still goes down - see "Duplicates" in
+// docs/NETWORK_ROUTING_PLAN.md for why that is left to the application.
+void System_Router::dispatch(System_Message& msg) { // Main task, inside System_Messages' lock
+  std::lock_guard<std::mutex> guard(routerLock);
+  for (const Subscription& sub : subscriptions) {
+    if ((sub.node != msg.fromNode) && match_topic(msg.topicPath, sub.topicPath)) { // + and # wildcards
+      queueDownstream(sub.node, msg.topicPath, msg.payload); // Sent from loop()
+    }
+  }
+}
+
+void System_Router::forgetNode(const uint64_t address) { // Main task
+  Node* node;
+  {
+    std::lock_guard<std::mutex> guard(routerLock);
+    node = nodeAt(address);
+    subscriptions.remove_if([node](const Subscription& sub) { return sub.node == node; });
+    resubscribePending.remove(node);
+  }
+  downstream.remove_if([node](const Downstream& m) { return m.node == node; });
+  Serial.print(routerName); Serial.print(F(" forgot node ")); Serial.println(address, HEX);
+}
+
+// Act on what the receive path asked for, and send what is waiting
+void System_Router::loop() { // Main task
+  std::forward_list<Node*> toAsk;
+  {
+    std::lock_guard<std::mutex> guard(routerLock);
+    toAsk.swap(resubscribePending);
+  }
+  for (Node* const node : toAsk) {
+    Serial.print(routerName); Serial.print(F(" asking node for subscriptions ")); Serial.println(node->address, HEX);
+    queueDownstream(node, "resubscribe", String());
+  }
+  sendDownstreamQueued();
+}
+
+// Downstream: matched => queued. A newer value for a topic still waiting replaces it, as
+// System_Messages::sendRemote does upstream, so a slow node gets the latest rather than a backlog.
+void System_Router::queueDownstream(Node* const node, const String& topicPath, const String& payload) { // Main task
+  bool updated = false;
+  for (Downstream& m : downstream) {
+    if ((m.node == node) && (m.topicPath == topicPath)) {
+      m.payload = payload;
+      updated = true;
+    }
+  }
+  if (!updated) {
+    if (downstream.size() >= SYSTEM_ROUTER_DOWNSTREAM_MAX) {
+      Serial.print(routerName); Serial.print(F(" downstream queue full, dropping ")); Serial.print(downstream.front().node->address, HEX);
+      Serial.print(F(" ")); Serial.println(downstream.front().topicPath);
+      downstream.pop_front();
+    }
+    downstream.push_back({node, topicPath, payload});
+  }
+}
+
+// Downstream: queued => link. Each gets a turn, so one unreachable node does not hold up the rest.
+void System_Router::sendDownstreamQueued() { // Main task
+  for (auto it = downstream.begin(); it != downstream.end(); ) {
+    if (sendDown(it->node, it->topicPath, it->payload)) {
+      it = downstream.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+#endif // ESP32

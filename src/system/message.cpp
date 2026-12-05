@@ -22,6 +22,7 @@
 #include <list>
 #include <forward_list>
 #include "system/message.h"
+#include "system/uplink.h"
 #include "system/frugal.h" // for frugal_iot
 #include "misc.h" // heap_print
 #ifdef ESP32
@@ -148,7 +149,11 @@ void System_Messages::send(const String topicPath, const String payload, bool re
   // TODO-210 may need to pass in flags to send, but not clear any but 0x00
   sendRemote(topicPath, payload, retain, qos, 0x00);
   // This does a local loopback, if anything is listening for this message it will get it twice - once locally and once via server.
-  queueLoopback(topicPath, payload); 
+  queueLoopback(topicPath, payload);
+}
+void System_Messages::send(const String topicPath, const String payload, bool retain, uint8_t qos, System_RouterNode* const fromNode) {
+  sendRemote(topicPath, payload, retain, qos, 0x00);
+  queueLoopback(topicPath, payload, fromNode);
 }
 
 // Upstream queued => MQTT or LoRaMesher (+ mDNS peers, independently, in parallel)
@@ -184,16 +189,14 @@ void System_Messages::sendOutgoingQueued() {
 // independently of MQTT/LoRaMesher below. For a subscription message, notifies the
 // matching peer directly (not gated on MQTT/LoRaMesher accepting the subscription).
 // For a data message, publishToPeer routes set/ commands to the target device by
-// nodeId, and publishToSubscribers pushes to peers that subscribed to this topic.
+// nodeId. Peers that subscribed to a topic are System_Router_MDNS's business (see mdns.h).
 void System_Message::attemptMdns() {
   if (!(flags_ & MsgMdnsDelivered)) {
     bool delivered;
     if (isSubscription()) {
       delivered = frugal_iot.mdns->notifyPeersOfSubscription(topicPath);
     } else {
-      bool toSubscribers = frugal_iot.mdns->publishToSubscribers(topicPath, payload);
-      bool toPeer = frugal_iot.mdns->publishToPeer(topicPath, payload, retain, qos);
-      delivered = toSubscribers || toPeer;
+      delivered = frugal_iot.mdns->publishToPeer(topicPath, payload, retain, qos);
     }
     if (delivered) {
       flags_ |= MsgMdnsDelivered;
@@ -202,33 +205,41 @@ void System_Message::attemptMdns() {
 }
 #endif
 
-// Upstream: queued => MQTT or LoRaMesher
-bool System_Message::queuedMessage() {
-  if (frugal_iot.mqtt->connected()) {
-    // This will be false if fail to send, true if either send or its unsendable (too big)
-    return frugal_iot.mqtt->send(topicPath, payload, retain, qos);
-  #ifdef SYSTEM_LORAMESHER_WANT
-  } else if (frugal_iot.loramesher && frugal_iot.loramesher->connected()) {
-    return frugal_iot.loramesher->publish(topicPath, payload, retain, qos);
-  #endif
-  } else {
-    return false; // Nothing else available - stay queued and retry next loop()
+// Uplinks are kept fewest hops first, so activeUplink() asks MQTT (0) before LoRaMesher (1) - the
+// order this always had - whatever order they were added in. MQTT is added later than LoRaMesher.
+void System_Messages::addUplink(System_Uplink* const uplink) {
+  auto it = uplinks.begin();
+  while ((it != uplinks.end()) && ((*it)->hops() <= uplink->hops())) {
+    ++it;
   }
+  uplinks.insert(it, uplink);
 }
 
-// Upstream: Outgoing queue => MQTT || LoRaMesher
-bool System_Message::queuedSubscribe() {
-
-  if (frugal_iot.mqtt->connected()) {
-    return frugal_iot.mqtt->subscribe(topicPath);
-  #ifdef SYSTEM_LORAMESHER_WANT
-  } else { 
-    if (frugal_iot.loramesher && frugal_iot.loramesher->connected()) {
-      return frugal_iot.loramesher->publish("subscribe", topicPath,0,1);
+// The first connected uplink. Stops at the first, so a later one's connected() is only asked when the
+// ones before it are down - as before, where LoRaMesher's connected() (which looks for a gateway) was
+// only called with MQTT down.
+System_Uplink* System_Messages::activeUplink() {
+  System_Uplink* active = nullptr;
+  for (auto it = uplinks.begin(); (it != uplinks.end()) && !active; ++it) {
+    if ((*it)->connected()) {
+      active = *it;
     }
-  #endif
   }
-  return false; // Not connected, or failed to send over connection
+  return active;
+}
+
+// Upstream: queued => active uplink
+bool System_Message::queuedMessage() {
+  System_Uplink* const uplink = frugal_iot.messages->activeUplink();
+  // False if it could not be sent, so it stays queued and is retried next loop(); true if it was sent
+  // or is unsendable (MQTT says so for one too big). False also with no uplink at all.
+  return uplink && uplink->publish(topicPath, payload, retain, qos);
+}
+
+// Upstream: Outgoing queue => active uplink
+bool System_Message::queuedSubscribe() {
+  System_Uplink* const uplink = frugal_iot.messages->activeUplink();
+  return uplink && uplink->subscribe(topicPath); // False if not connected, or failed to send
 }
 
 // Send every subscription upstream again. LoRaMesher calls this when its gateway may not hold them:
@@ -288,6 +299,7 @@ bool System_Message::isSubscription() { return flags_ & MsgIsSubscription; }
 bool System_Message::isFromCaptive() { return flags_ & MsgFromCaptive; } 
 bool System_Message::isFromFS() { return flags_ & MsgFromFS; }
 bool System_Message::isFromSerial() { return flags_ & MsgFromSerial; }
+bool System_Message::isLoopback() { return flags_ & MsgIsLoopback; }
 
 
 // Downstream MQTT -> modules (note that LoRaMesher is a module that forwards based on subscriptions)
@@ -344,8 +356,10 @@ void System_Messages::queueFromCaptive(const String &twig, const String &payload
 void System_Messages::queueFromSerial(const String &twig, const String &payload) {
   queueIncoming(path(twig), payload, MsgFromSerial);
 }
-void System_Messages::queueLoopback(const String &topicPath, const String &payload) {
-  queueIncoming(topicPath, payload, MsgIsLoopback);
+void System_Messages::queueLoopback(const String &topicPath, const String &payload, System_RouterNode* const fromNode) {
+  LOCK_LISTS;
+  incoming.emplace_back(topicPath, payload, false, 0, MsgIsLoopback);  // Implicit new Message (freed in dispatch)
+  incoming.back().fromNode = fromNode;
 }
 
 #ifdef SYSTEM_MDNS_WANT

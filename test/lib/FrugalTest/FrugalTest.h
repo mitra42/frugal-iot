@@ -134,6 +134,109 @@ inline String statusValue(const String& twig) {
   return value;
 }
 
+// A full topic path on another node, e.g. topicOf("esp32-aaaaaa", "sht/temperature")
+inline String topicOf(const String& nodeid, const String& twig) {
+  return frugal_iot.org + "/" + frugal_iot.project + "/" + nodeid + "/" + twig;
+}
+
+// Is a message (not a subscription) on this full topic path waiting to go upstream?
+inline bool outgoingHas(const String& topicPath) {
+  bool found = false;
+  for (System_Message& m : frugal_iot.messages->outgoing) {
+    if (!m.isSubscription() && (m.topicPath == topicPath)) {
+      found = true;
+    }
+  }
+  return found;
+}
+
+#ifdef ESP32 // System_Router is ESP32 only
+#include <vector>
+#include "system/router.h"
+#include "system/uplink.h"
+
+/* A way to the broker whose connected() the test sets. Add it with
+ * frugal_iot.messages->addUplink(); it records what goes through it, and accepts everything.
+ */
+class Uplink_Fake : public System_Uplink {
+  public:
+    bool up = false;
+    std::vector<String> sent;          // "topic=payload"
+    std::vector<String> subscriptions;
+    Uplink_Fake(const char* name, uint8_t hopCount) : name(name), hopCount(hopCount) { }
+    bool connected() override { return up; }
+    bool publish(const String& topicPath, const String& payload, bool, int) override {
+      sent.push_back(topicPath + "=" + payload);
+      return true;
+    }
+    bool subscribe(const String& topicPath) override { subscriptions.push_back(topicPath); return true; }
+    uint8_t hops() override { return hopCount; }
+    const char* uplinkName() override { return name; }
+    bool hasSent(const String& topicPath, const String& payload) {
+      bool found = false;
+      for (const String& s : sent) {
+        if (s == topicPath + "=" + payload) {
+          found = true;
+        }
+      }
+      return found;
+    }
+  protected:
+    const char* name;
+    uint8_t hopCount;
+};
+
+/* A router whose link is a list: sendDown() records what would have gone down, and fails while
+ * accept is false. Frames "from below" are injected by calling subscribeFrom()/upstreamFrom()
+ * directly, which is the path a link's receive code takes.
+ */
+class Router_Fake : public System_Router {
+  public:
+    struct Sent { uint64_t address; String topicPath; String payload; };
+    std::vector<Sent> sent;
+    bool accept = true;
+    Router_Fake() : System_Router("RouterFake") { }
+    // Forget what was sent and what is queued - but not the nodes or their subscriptions
+    void reset() { sent.clear(); downstream.clear(); accept = true; }
+    size_t queued() { return downstream.size(); }
+    size_t count(uint64_t address, const String& topicPath) {
+      size_t n = 0;
+      for (const Sent& s : sent) {
+        if ((s.address == address) && (s.topicPath == topicPath)) {
+          n++;
+        }
+      }
+      return n;
+    }
+    String lastPayload(uint64_t address, const String& topicPath) {
+      String payload = "<none>";
+      for (const Sent& s : sent) {
+        if ((s.address == address) && (s.topicPath == topicPath)) {
+          payload = s.payload;
+        }
+      }
+      return payload;
+    }
+  protected:
+    bool sendDown(Node* node, const String& topicPath, const String& payload) override {
+      if (accept) {
+        sent.push_back({node->address, topicPath, payload});
+      }
+      return accept;
+    }
+};
+
+// The link module a router lives in, as System_LoraMesher is for LoRa: in the system group, passing
+// dispatch() and loop() on to its router
+class Link_Fake : public System_Base {
+  public:
+    Router_Fake* router;
+    Link_Fake() : System_Base("linkfake", "Link Fake"), router(new Router_Fake()) { }
+    void dispatch(System_Message& msg) override { System_Base::dispatch(msg); router->dispatch(msg); }
+    void loop() override { router->loop(); }
+};
+#endif // ESP32
+
 // TEST_ASSERT on a String containing another, printing both if it does not
 #define TEST_ASSERT_CONTAINS(needle, haystack) \
   TEST_ASSERT_MESSAGE(String(haystack).indexOf(needle) >= 0, (String("expected \"") + (needle) + "\" in:\n" + (haystack)).c_str())

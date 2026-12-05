@@ -28,10 +28,27 @@
 #include <forward_list>
 #include "system/base.h"
 #include "system/io.h"
+#include "system/uplink.h"
+
+class System_MQTT;
+
+// The broker connection, as System_Messages sees it - see system/uplink.h
+class System_Uplink_MQTT : public System_Uplink {
+  public:
+    System_Uplink_MQTT(System_MQTT* mqtt) : mqtt(mqtt) { }
+    bool connected() override;
+    bool publish(const String& topicPath, const String& payload, bool retain, int qos) override;
+    bool subscribe(const String& topicPath) override;
+    uint8_t hops() override { return 0; }
+    const char* uplinkName() override { return "MQTT"; }
+  protected:
+    System_MQTT* mqtt;
+};
 
 class System_MQTT : public System_Base {
   public:
     System_MQTT(const char* hostname, const char* username, const char* password);
+    System_Uplink_MQTT* uplink; // Registered with System_Messages by System_Frugal::configure_mqtt
     void configure_enrolment(const char* secret) { enrolmentSecret = secret; }
     void setup_after_wifi();
     bool connected(); // Check if connected, dont change status

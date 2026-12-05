@@ -12,8 +12,64 @@
 #include "system/mdns.h"
 #include "system/frugal.h" // for frugal_iot
 
+System_Router_MDNS::System_Router_MDNS(System_MDNS* const mdns)
+: System_Router("mDNS", false), // false: a peer has its own way to the broker - see mdns.h
+  mdns(mdns)
+{ }
+
+// FNV-1a over the nodeid. Only has to tell this LAN's peers apart, and a nodeid is unique already.
+uint64_t System_Router_MDNS::addressOf(const String& nodeId) {
+  uint64_t hash = 0xcbf29ce484222325ULL;
+  for (size_t i = 0; i < nodeId.length(); i++) {
+    hash ^= (uint8_t)nodeId[i];
+    hash *= 0x100000001b3ULL;
+  }
+  return hash;
+}
+
+void System_Router_MDNS::subscribeFromPeer(const String& nodeId, const String& topicPath) {
+  const uint64_t address = addressOf(nodeId);
+  {
+    std::lock_guard<std::mutex> guard(routerLock); // Released before subscribeFrom, which takes it
+    nodeAt(address)->nodeid = nodeId;
+  }
+  subscribeFrom(address, topicPath);
+}
+
+// POST it to the peer at wherever it is now. False - so it stays queued and is retried - while the
+// peer has not been found yet (a subscribe can arrive before our own query finds it) or the POST fails.
+bool System_Router_MDNS::sendDown(Node* const node, const String& topicPath, const String& payload) {
+  bool sent = false;
+  if (mdns->connected()) {
+    for (const auto& peer : mdns->_peers) {
+      if (peer.nodeId == node->nodeid) {
+        #ifdef SYSTEM_MDNS_DEBUG
+          Serial.print(F("mDNS: pushing ")); Serial.print(topicPath);
+          Serial.print(F(" to subscriber ")); Serial.println(peer.nodeId);
+        #endif
+        sent = mdns->httpPost(peer.ip, peer.port, topicPath, payload);
+      }
+    }
+  }
+  return sent;
+}
+
 System_MDNS::System_MDNS()
-: System_Base("mdns", "mDNS") {}
+: System_Base("mdns", "mDNS"),
+  router(new System_Router_MDNS(this))
+{ }
+
+// Only what this node sends goes to peers - see System_Router_MDNS in mdns.h
+void System_MDNS::dispatch(System_Message& msg) {
+  System_Base::dispatch(msg);
+  if (msg.isLoopback()) {
+    router->dispatch(msg);
+  }
+}
+
+void System_MDNS::loop() {
+  router->loop();
+}
 
 void System_MDNS::setup() {
   if (!MDNS.begin(frugal_iot.nodeid.c_str())) {
@@ -141,10 +197,8 @@ void System_MDNS::onPeerLost(const String& nodeId) {
   #ifdef SYSTEM_MDNS_DEBUG
     Serial.print(F("mDNS: lost peer ")); Serial.println(nodeId);
   #endif
-  // Remove subscriber-table entries that came from this peer
-  _subscriptions.remove_if([&nodeId](const MdnsSubscription& sub) {
-    return sub.subscriberNodeId == nodeId;
-  });
+  // Its subscriptions, and anything queued for it, go
+  router->forgetNode(System_Router_MDNS::addressOf(nodeId));
 }
 
 bool System_MDNS::connected() {
@@ -180,46 +234,8 @@ bool System_MDNS::publishToPeer(const String& topicPath, const String& payload,
   return sent;
 }
 
-// Send message to MDNS peers who have subscribed 
-// These aren't queued, 
-// and messages will typically also go through MQTT if available
-bool System_MDNS::publishToSubscribers(const String& topicPath,
-                                       const String& payload) {
-  bool sent = false;
-  if (connected()) {
-    for (const auto& sub : _subscriptions) {
-      if (sub.topicPath == topicPath) {
-        for (const auto& peer : _peers) {
-          if (peer.nodeId == sub.subscriberNodeId) {
-            #ifdef SYSTEM_MDNS_DEBUG
-              Serial.print(F("mDNS: pushing ")); Serial.print(topicPath);
-              Serial.print(F(" to subscriber ")); Serial.println(sub.subscriberNodeId);
-            #endif
-            if (httpPost(peer.ip, peer.port, topicPath, payload)) {
-              sent = true;
-            }
-          }
-        }
-      }
-    }
-  }
-  return sent;
-}
-
 void System_MDNS::addPeerSubscription(const String& topicPath, const String& subscriberNodeId) {
-  bool duplicate = false;
-  for (const auto& sub : _subscriptions) {
-    if (sub.topicPath == topicPath && sub.subscriberNodeId == subscriberNodeId) {
-      duplicate = true;
-    }
-  }
-  if (!duplicate) {
-    _subscriptions.push_front({topicPath, subscriberNodeId});
-    #ifdef SYSTEM_MDNS_DEBUG
-      Serial.print(F("mDNS: added subscription ")); Serial.print(topicPath);
-      Serial.print(F(" for ")); Serial.println(subscriberNodeId);
-    #endif
-  }
+  router->subscribeFromPeer(subscriberNodeId, topicPath); // Remembered once, however often it is sent
 }
 
 bool System_MDNS::httpPost(IPAddress ip, uint16_t port,

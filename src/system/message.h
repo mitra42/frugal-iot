@@ -11,6 +11,7 @@
 //#ifdef ESP8266
   #include <forward_list> // Doesnt seem to be required (and may be problmatic) for ESP32
 //#endif
+#include <vector>
 #include "system/base.h"
 #include "system/io.h"
 #ifdef ESP32
@@ -30,7 +31,7 @@
 #define MsgIsLoopback 0x80        // Outgoing message, but looped back in case any wired topics listening
 #ifdef SYSTEM_MDNS_WANT
   #define MsgFromMDNS 0x100
-  #define MsgMdnsDelivered 0x200 // Outgoing: mDNS peer delivery (publishToSubscribers or publishToPeer)
+  #define MsgMdnsDelivered 0x200 // Outgoing: mDNS peer delivery (publishToPeer, or notifyPeersOfSubscription)
                                  // has already succeeded for the current payload - set in attemptMdns(),
                                  // cleared in sendRemote() when the payload changes. Until it's set,
                                  // attemptMdns() keeps retrying every loop() (independent of whether
@@ -38,6 +39,8 @@
 #endif
 
 class System_Messages; // to allow forward reference
+class System_Uplink;   // system/uplink.h
+struct System_RouterNode; // system/router.h
 
 // Types of messages ... fromFS; fromLoRa; fromMQTT; 
 
@@ -59,12 +62,17 @@ class System_Message { // Only used for outgoing queued messages
     bool isFromCaptive();
     bool isFromSerial();
     bool isFromFS();
+    bool isLoopback(); // Sent by this node (its own, or relayed up from a node below), looped back
     void maybeWriteToFS(bool appendValue = false);
     void maybeEcho();
     void maybeWriteToFSandEcho(bool appendValue = false);
     // Only relevant/accurate on outgoing. Public so the tests in test/ can check them.
     const bool retain;
     const int qos;
+    // Incoming only: the node below this one that the message was relayed up from, or nullptr if it
+    // did not come from one (the broker, this node's own modules, the portal...). A router uses it
+    // not to send a message back down to where it came from - see System_Router::dispatch.
+    System_RouterNode* fromNode = nullptr;
   protected:
     friend class System_Messages;
     bool send();
@@ -73,7 +81,7 @@ class System_Message { // Only used for outgoing queued messages
     bool queuedSubscribe();
     #ifdef SYSTEM_MDNS_WANT
       // Attempt mDNS peer delivery for this message: notifyPeersOfSubscription for a
-      // subscription message, or publishToSubscribers + publishToPeer for a data
+      // subscription message, or publishToPeer for a data
       // message's current payload. Retries every loop() until it succeeds
       // (MsgMdnsDelivered), independently of MQTT/LoRaMesher - called from
       // sendOutgoingQueued() for every queued message, each tick, regardless of
@@ -96,6 +104,8 @@ class System_Messages : public System_Base {
     void subscribe(const String topicPath);
     // This will be re-overloaded as send, but keeping separate as deal with some mem leaks
     void send(const String topicPath, const String payload, bool retain, uint8_t qos);     // send and loopback
+    // The same, for a router relaying up a message from a node below: the loopback remembers the node
+    void send(const String topicPath, const String payload, bool retain, uint8_t qos, System_RouterNode* fromNode);
     String path(const char* id, const char* const leaf, const char* const leafparm);
     String setPath(char const * const topicTwig);
     String path(const char* id, const char* const leaf);
@@ -111,7 +121,7 @@ class System_Messages : public System_Base {
     void queueIncoming(const String &topicPath, const String &payload, uint16_t flags); // Called by MQTT and LoRaMesher
     void queueFromCaptive(const String &twig, const String &payload);
     void queueFromSerial(const String &twig, const String &payload);
-    void queueLoopback(const String &topicPath, const String &payload);
+    void queueLoopback(const String &topicPath, const String &payload, System_RouterNode* fromNode = nullptr);
     void sendRemote(const String topicPath, const String payload, bool retain, uint8_t qos, uint16_t flags); // Only remote send, no loopback
     #ifdef SYSTEM_MDNS_WANT
       // Send HTTP subscribe POSTs to a newly-discovered mDNS peer for every
@@ -121,6 +131,10 @@ class System_Messages : public System_Base {
     // Public so the tests in test/ can see what a module published: with no broker connected
     // nothing leaves this queue, and sendRemote() keeps only the latest payload per topic.
     std::list<System_Message> outgoing;
+    // Ways towards the broker, fewest hops first - see system/uplink.h. Public so the tests can add a fake.
+    std::vector<System_Uplink*> uplinks;
+    void addUplink(System_Uplink* uplink);
+    System_Uplink* activeUplink(); // The first connected one, or nullptr
   protected:
     friend class System_Message;
     std::list<System_Message> incoming;

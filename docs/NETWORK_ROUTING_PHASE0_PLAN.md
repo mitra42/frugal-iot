@@ -178,9 +178,12 @@ stay; other code tests them.
 Each step builds (on 3.3.13 **and** 4.0, once `arduino-4` builds at all) and passes the tests
 before the next, and is one or two commits.
 
-1. **Fakes and tests first** (see Tests), against today's code, so the refactor is checked against
-   what the code does now. Tests of the bugs in step 6 are written to show today's behaviour, then
-   flipped when each is fixed.
+1. **Fakes and tests** (see Tests). *Changed while doing it (2026-12-05):* the plan was to write
+   them first, against today's code, but the router could not be reached without LoRa hardware
+   until it was extracted - so steps 2-4 came first, done as a pure move, and the tests were written
+   against the extracted router. The fixes in step 6 were made at the same time as the move, so
+   their tests pass from the start rather than having failed first; each test's comment says what
+   the old code did.
 2. **Frame codec** out of `System_LoraMesher`. No behaviour change.
 3. **`System_Uplink`**, `System_Uplink_MQTT`, `System_Uplink_LoRaMesher`, and the uplink list in
    `System_Messages`.
@@ -196,6 +199,12 @@ before the next, and is one or two commits.
    straight to the node it is for), `subscribeViaMdns()` and the `MsgMdnsDelivered` retries are
    unchanged - and it gets no uplink in Phase 0. (It could be one later, e.g. a LoRa node and a
    WiFi node on a router with no internet; unusual enough to wait.)
+   *Decided by Mitra, 2026-12-05:* peer subscriptions now match `+`/`#` as the router does (they were
+   exact matches) - fine. But only what this node SENDS goes to peers: `System_MDNS::dispatch()`
+   gives the router loopbacks only, never a message from the broker or another peer, since in most
+   topologies that reached the peer directly. That is what `publishToSubscribers()` did, as it ran
+   on the outgoing queue. A peer's subscription is not made upstream either (`subscribesUpstream`
+   false). A peer's router address is an FNV-1a hash of its nodeid, the only id mDNS has.
 6. **Fixes**, each with a test that failed first:
    - **Split horizon.** The router's `dispatch()` skips a subscription whose `node` is the message's
      `fromNode`.
@@ -224,8 +233,9 @@ On the board, in `test/`, with the existing `FrugalTest` helpers. Two fakes in `
 - **`Uplink_Fake`**: a `System_Uplink` whose `connected()` the test sets, recording what is
   published and subscribed. Uplink choice can then be tested with no broker.
 - **`Link_Fake`**: a `System_Base` link module with a `Router_Fake`, whose `sendDown()` records
-  `(nodeid, topic, payload)` and whose `receive(address, topic, payload)` injects a frame "from
-  below" through the same `relayPermitted()` path a radio frame takes.
+  `(address, topic, payload)` and can be made to fail (`accept = false`). A frame "from below" is
+  injected by calling the router's `subscribeFrom()`/`upstreamFrom()` directly - the calls a link's
+  receive path makes, so it goes through the same `relayPermitted()` a radio frame does.
 
 New suite **`test_router`**:
 
@@ -241,7 +251,7 @@ New suite **`test_router`**:
 | coalescing | Two values for one topic queued for one node while `sendDown()` fails: only the latest goes |
 | queue limit | Past `SYSTEM_ROUTER_DOWNSTREAM_MAX` the oldest is dropped |
 | resubscribe | A discovery from a node with no subscriptions queues a `resubscribe` to it |
-| forgetNode | After `forgetNode(A)` nothing more goes to A, and a message queued earlier with `fromNode == A` is still safe to dispatch |
+| forgetNode (with step 5) | After `forgetNode(A)` nothing more goes to A, and a message queued earlier with `fromNode == A` is still safe to dispatch |
 | uplink order | Both fakes connected: MQTT's used; only LoRa's: LoRa; none: messages stay queued and go when one connects |
 
 The frame codec gets a host-side check (round trips, and the malformed packets: too short, too long,

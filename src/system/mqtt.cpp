@@ -105,7 +105,16 @@ System_MQTT::System_MQTT(const char* hostname, const char* username, const char*
   nextLoopTime(0), 
   password(password),
   username(username)
-{}
+{
+  uplink = new System_Uplink_MQTT(this);
+}
+
+bool System_Uplink_MQTT::connected() { return mqtt->connected(); }
+// False if it failed to send, true if it was sent or is unsendable (too big) - see System_MQTT::send
+bool System_Uplink_MQTT::publish(const String& topicPath, const String& payload, const bool retain, const int qos) {
+  return mqtt->send(topicPath, payload, retain, qos);
+}
+bool System_Uplink_MQTT::subscribe(const String& topicPath) { return mqtt->subscribe(topicPath); }
 
 void System_MQTT::setup() {
   readConfigFromFS(); // Reads config (hostname, and username/password if enrolled) into our dispatch
