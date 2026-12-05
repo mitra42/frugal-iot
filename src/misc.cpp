@@ -23,6 +23,12 @@ bool changed(double a, double b) {
   return !((a == b) || (std::isnan(a) && std::isnan(b)));
 }
 
+String StringFloat(const float value, const uint8_t width) {
+  String s(value, (unsigned int)width);
+  s.trim(); // The padding - see misc.h
+  return s;
+}
+
 const String StringF(const char* format, ...) {
     char buffer[PRINTF_BUFFER_SIZE]; // out of scope at end of this
     va_list args;

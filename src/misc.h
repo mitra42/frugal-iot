@@ -54,6 +54,13 @@ bool pinsPowerDown(uint8_t pin3v3, uint8_t pin0v);
  */
 #define IO_PAYLOAD_INVALID "nan"
 
+/* A float as text with `width` decimal places, and nothing else. String(v, dp) pads to dp+2
+ * characters (the same dtostrf field width as above), so at 0 places a single digit came out with a
+ * leading space - " 0" on the wire for an uptime of 0, while 10 was "10". Use this, not
+ * String(v, width), for anything published or shown. NaN is the caller's business (IO_PAYLOAD_INVALID).
+ */
+String StringFloat(float value, uint8_t width);
+
 /* Value comparison for the send-on-change tests, NaN-aware.
  *
  * IEEE says NaN != NaN, so a plain `newvalue != value` reports "changed" on every read while a

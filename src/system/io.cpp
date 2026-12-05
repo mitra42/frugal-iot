@@ -179,7 +179,7 @@ bool INfloat::isValid() {
 // TODO do we really need all these interconversions, it might be for something we never do 
 String INfloat::StringValue() {
   // Canonical, not String(NAN, width) - see IO_PAYLOAD_INVALID in misc.h for why that pads
-  return std::isnan(value) ? String(F(IO_PAYLOAD_INVALID)) : String(value, (int)width);
+  return std::isnan(value) ? String(F(IO_PAYLOAD_INVALID)) : StringFloat(value, width);
 }
 
 // See the note on IN::convertAndSet in io.h for when an IN has a setter at all
@@ -242,7 +242,7 @@ bool OUTfloat::boolValue() {
 String OUTfloat::StringValue() {
   // This is what goes on the wire, so the invalid form has to be exactly IO_PAYLOAD_INVALID and
   // not whatever dtostrf pads it to - see misc.h.
-  return std::isnan(value) ? String(F(IO_PAYLOAD_INVALID)) : String(value, (int)width);
+  return std::isnan(value) ? String(F(IO_PAYLOAD_INVALID)) : StringFloat(value, width);
 }
 float OUTuint16::floatValue() {
   return value;
@@ -661,10 +661,10 @@ bool INtext::convertAndSet(const String &payload) {
 
 void INfloat::discover() {
   if (min != default_min) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), String(min, (int)width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), StringFloat(min, width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
   }
   if (max != default_max) { // Was "min != default_max" - compared the wrong field
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), String(max, (int)width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), StringFloat(max, width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
   }
   IN::discover();
 }
@@ -795,10 +795,10 @@ void OUTfloat::setInvalid() {
 void INfloat::statusLines(Print* out, bool full) {
   IN::statusLines(out, full);
   if (full || (min != default_min)) {
-    statusLine(out, "min", String(min, (int)width), persisted("min"), full ? String(default_min, (int)width) : String());
+    statusLine(out, "min", StringFloat(min, width), persisted("min"), full ? StringFloat(default_min, width) : String());
   }
   if (full || (max != default_max)) {
-    statusLine(out, "max", String(max, (int)width), persisted("max"), full ? String(default_max, (int)width) : String());
+    statusLine(out, "max", StringFloat(max, width), persisted("max"), full ? StringFloat(default_max, width) : String());
   }
 }
 void INuint16::statusLines(Print* out, bool full) {
@@ -813,10 +813,10 @@ void INuint16::statusLines(Print* out, bool full) {
 void OUTfloat::statusLines(Print* out, bool full) {
   OUT::statusLines(out, full);
   if (full || (min != default_min)) {
-    statusLine(out, "min", String(min, (int)width), persisted("min"), full ? String(default_min, (int)width) : String());
+    statusLine(out, "min", StringFloat(min, width), persisted("min"), full ? StringFloat(default_min, width) : String());
   }
   if (full || (max != default_max)) {
-    statusLine(out, "max", String(max, (int)width), persisted("max"), full ? String(default_max, (int)width) : String());
+    statusLine(out, "max", StringFloat(max, width), persisted("max"), full ? StringFloat(default_max, width) : String());
   }
 }
 void OUTuint16::statusLines(Print* out, bool full) {
@@ -831,10 +831,10 @@ void OUTuint16::statusLines(Print* out, bool full) {
 
 void OUTfloat::discover() {
   if (min != default_min) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), String(min, (int)width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), StringFloat(min, width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
   }
   if (max != default_max) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), String(max, (int)width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), StringFloat(max, width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
   }
   OUT::discover();
 }

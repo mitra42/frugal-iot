@@ -356,15 +356,20 @@ void System_Messages::subscribeViaMdns(const String& peerNodeId, IPAddress ip, u
   LOCK_LISTS;
   String peerPrefix = frugal_iot.org + "/" + frugal_iot.project + "/" + peerNodeId + "/";
   bool anySent = false;
-  for (const System_Message& sub : subscriptions) {
-    if (sub.topicPath.startsWith(peerPrefix)) {
+  // Both lists: a subscription only moves from outgoing to subscriptions once an uplink has taken it,
+  // so with no broker - the case mDNS is most needed for - every subscription is still in outgoing.
+  // Looking only at subscriptions, a peer that came back after a restart was never told again.
+  auto sendIfForPeer = [&](System_Message& sub) {
+    if (sub.isSubscription() && sub.topicPath.startsWith(peerPrefix)) {
       #ifdef SYSTEM_MDNS_DEBUG
         Serial.print(F("mDNS: subscribing to ")); Serial.println(sub.topicPath);
       #endif
       frugal_iot.mdns->httpPost(ip, port, "subscribe", sub.topicPath);
       anySent = true;
     }
-  }
+  };
+  for (System_Message& sub : subscriptions) { sendIfForPeer(sub); }
+  for (System_Message& m : outgoing) { sendIfForPeer(m); }
   #ifdef SYSTEM_MDNS_DEBUG
     if (!anySent) {
       Serial.print(F("mDNS: no local subscriptions match peer ")); Serial.println(peerNodeId);
