@@ -2581,6 +2581,66 @@ build_flags =
 
 See `examples/loramesher/` for a gateway + node pair.
 
+## Routing: uplinks and routers
+
+Plans and decisions: `docs/NETWORK_ROUTING_PLAN.md` and `docs/NETWORK_ROUTING_PHASE0_PLAN.md`.
+Messages go **up** a tree towards the broker and subscribed messages come **down** it. Each link
+plays one or both of two roles, as plain classes it HAS - not as base classes, as there is no
+multiple inheritance here:
+
+| Link module (in `frugal_iot.system`) | Has an uplink (`system/uplink.h`) | Has a router (`system/router.h`) |
+|---|---|---|
+| `System_MQTT` | `System_Uplink_MQTT`, 0 hops | - |
+| `System_LoraMesher` | `System_Uplink_LoRaMesher`, 1 hop | `System_Router_LoRaMesher` - for the nodes below a gateway |
+| `System_MDNS` | - (could be one later) | `System_Router_MDNS` - for peers on the LAN |
+
+**Uplinks.** `System_Messages::uplinks` is kept sorted by `hops()`; `activeUplink()` is the first
+whose `connected()` is true, and `queuedMessage()`/`queuedSubscribe()` send through it. A link adds
+its uplink with `messages->addUplink()` (done in `System_Frugal`). That keeps the old order - MQTT,
+then LoRa only with MQTT down - and is where GSM will go.
+
+**`System_Router`** is everything about serving nodes below that is not about the radio: a node table
+(`System_RouterNode`, records never erased, so a pointer to one never dangles), subscriptions with
+`+`/`#` matching, a downstream queue that keeps only the newest value per node and topic and holds at
+most `SYSTEM_ROUTER_DOWNSTREAM_MAX` (16; was `SYSTEM_LORAMESHER_DOWNSTREAM_MAX`), the resubscribe
+handshake, and the identity checks (`relayPermitted()`, see SECURITY-REVIEW.md S7). The link module
+calls `router->dispatch(msg)` from its `dispatch()` and `router->loop()` from its `loop()`; its receive
+path calls `subscribeFrom()`/`upstreamFrom()`; it implements `sendDown()`, returning false to leave a
+message queued.
+
+- **No broker needed.** `upstreamFrom()` sends through `messages->send()`, whose loopback reaches the
+  router's `dispatch()`, so node A's reading reaches subscriber B below the same router - and a local
+  module's output does too - with no uplink connected.
+- **Split horizon.** The loopback carries `System_Message::fromNode`, and `dispatch()` never sends a
+  message back down to the node it came from. The broker's echo carries no node and does come back
+  down; duplicates are left to the application (a sequence number), since two button clicks look the
+  same.
+- **A subscription is checked for org/project only** (`subscribePermitted()`). It used to go through
+  `relayPermitted()`, which took the node id from the topic - the node being *listened to* - and so
+  refused, or bound the wrong address for, a wired input on one node reading another node's sensor.
+- **mDNS forwards only what this node sends.** `System_MDNS::dispatch()` passes loopbacks only to its
+  router, never a message from the broker or another peer, which in most topologies reached the peer
+  directly. Its router has `subscribesUpstream` false, as a peer has its own way to the broker; a peer's
+  address is an FNV-1a hash of its nodeid; `onPeerLost()` calls `forgetNode()`. `publishToPeer()`
+  (a `set/` straight to its node) and `subscribeViaMdns()` stay as a side channel.
+
+**Lock order.** A link may call `subscribeFrom()`/`upstreamFrom()` from its own task (LoRaMesher's
+`App_LoRa_Recv`, the AsyncTCP task for mDNS). `routerLock` is taken inside `System_Messages`'
+`listsLock` (dispatch runs under it), so it is **never held while calling into
+`frugal_iot.messages`**. The downstream queue is main task only and not locked.
+
+**The LoRa frame** is in `system/frame.h/.cpp`: `<qos><retain><topic>:<payload>\0`, qos `12`
+(`QOS_DOWNSTREAM`) marking a frame going down. `frameDecode()` copies into a terminated buffer, as
+nothing guarantees a NUL in bytes off the air.
+
+**Adding a link:** a `System_Base` module in the system group; a `System_Uplink` subclass if it can
+reach the broker, added with `addUplink()`; a `System_Router` subclass if nodes can reach the broker
+through it, with `sendDown()` and the receive path calling `subscribeFrom()`/`upstreamFrom()`.
+
+**Tests:** `test/suites/test_router` drives a router through `Link_Fake`/`Router_Fake` and the uplink
+choice through `Uplink_Fake` (all in `test/lib/FrugalTest`), with no radio. It found a bug in
+`sendRemote()`, which folded a new value into a queued *subscription* on the same topic and lost it.
+
 ## Filesystem (LittleFS)
 
 - Default filesystem is **LittleFS** (not SPIFFS).
