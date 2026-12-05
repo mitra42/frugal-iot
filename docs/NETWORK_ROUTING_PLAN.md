@@ -304,6 +304,15 @@ and [NETWORK_ROUTING_PHASE0_PLAN.md](NETWORK_ROUTING_PHASE0_PLAN.md).
    hardware.
 1. **WiFi application-level relaying** via the AP, with depth-based subnets, and **ESP-NOW**.
    Reaches the LCD case. Route advertisement and uplink selection with hysteresis.
+   **mDNS uplink** (decided by Mitra, 2026-12-06: a later phase, possibly after ESP-NOW). For a LAN
+   whose router has no internet but where a peer (say a LoRa node) has its own path. The peer
+   advertises a route and hop count in its mDNS TXT record, but only for an uplink it did not learn
+   over mDNS, so routes cannot loop. B then adds a `System_Uplink_MDNS`, used only when its own MQTT
+   is down. B's upstream publishes and subscriptions (including its `set/#`) go to the peer as
+   "child" POSTs, and those POSTs are the "you are my route" signal, so no handshake is needed. The
+   peer gets a second, child router with `subscribesUpstream` set and no loopback-only filter, so
+   broker or LoRa messages for B come back down to it, with split horizon. Peer-to-peer mDNS (Phase
+   0) stays as it is: only a node's own readings, and only to peers subscribed to that node.
 2. **802.11 LR** - exploratory, with ESP-NOW.
 3. **Multi-hop across mixed links** - hop counts end to end, loop prevention, path-change cleanup,
    topology publishing and dashboard.
