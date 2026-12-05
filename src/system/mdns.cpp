@@ -67,8 +67,31 @@ void System_MDNS::dispatch(System_Message& msg) {
   }
 }
 
+void System_MDNS::resubscribeRequested(const String& peerNodeId) { // AsyncTCP task
+  #ifdef SYSTEM_MDNS_DEBUG
+    Serial.print(F("mDNS: resubscribe requested by ")); Serial.println(peerNodeId);
+  #endif
+  std::lock_guard<std::mutex> guard(resubscribeLock);
+  resubscribePending.remove(peerNodeId); // Once each, however often asked
+  resubscribePending.push_front(peerNodeId);
+}
+
 void System_MDNS::loop() {
   router->loop();
+  // Resend our subscriptions to any peer that asked. A peer not found (yet) is dropped: our own
+  // query finding it calls onNewPeer(), which sends them anyway.
+  std::forward_list<String> toSend;
+  {
+    std::lock_guard<std::mutex> guard(resubscribeLock);
+    toSend.swap(resubscribePending);
+  }
+  for (const String& nodeId : toSend) {
+    for (const auto& peer : _peers) {
+      if (peer.nodeId == nodeId) {
+        frugal_iot.messages->subscribeViaMdns(peer.nodeId, peer.ip, peer.port);
+      }
+    }
+  }
 }
 
 void System_MDNS::setup() {
@@ -102,6 +125,11 @@ void System_MDNS::setup() {
             #ifdef SYSTEM_MDNS_DEBUG
               Serial.println(F("mDNS: incoming subscribe missing X-Frugal-Device header, ignoring"));
             #endif
+          }
+        } else if (name == "resubscribe") { // A peer has (re)started and lost what we subscribed to on it
+          const AsyncWebHeader* deviceHeader = request->getHeader("X-Frugal-Device");
+          if (deviceHeader) {
+            frugal_iot.mdns->resubscribeRequested(deviceHeader->value());
           }
         } else {
           #ifdef SYSTEM_MDNS_DEBUG
@@ -191,6 +219,11 @@ void System_MDNS::onNewPeer(const String& nodeId, IPAddress ip, uint16_t port) {
   #endif
   // Send any subscriptions we hold that match this peer's topic prefix
   frugal_iot.messages->subscribeViaMdns(nodeId, ip, port);
+  // And ask it for any it holds on us. A peer is "new" when this node has just started, or the peer
+  // has - and in either case whatever it subscribed to here may have gone with a restart, while the
+  // peer, seeing nothing lost, would never send it again. The LoRa router's "resubscribe" does the
+  // same job. An older peer that does not know the name just dispatches a message nothing matches.
+  httpPost(ip, port, "resubscribe", frugal_iot.nodeid);
 }
 
 void System_MDNS::onPeerLost(const String& nodeId) {

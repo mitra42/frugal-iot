@@ -25,6 +25,7 @@
 #include <Arduino.h>
 #include <IPAddress.h>
 #include <forward_list>
+#include <mutex>
 #include "system/base.h"
 #include "system/router.h"
 
@@ -73,6 +74,10 @@ public:
   bool publishToPeer(const String& topicPath, const String& payload,
                      bool retain, uint8_t qos);
 
+  // Called by the STA-side POST handler (AsyncTCP task) when a peer asks for our subscriptions again -
+  // see "resubscribe" in mdns.cpp. Only records it; loop() sends them, on the main task.
+  void resubscribeRequested(const String& peerNodeId);
+
   // Called by the STA-side POST handler (AsyncTCP task) when a peer registers a subscription.
   // subscriberNodeId comes from the peer's X-Frugal-Device request header (set on
   // every httpPost() this library sends) rather than a reverse IP lookup in _peers —
@@ -97,6 +102,9 @@ public:
   std::forward_list<MdnsPeer>         _peers;
 
 private:
+  // Peers that asked for our subscriptions again. Filled on the AsyncTCP task, emptied in loop().
+  std::mutex resubscribeLock;
+  std::forward_list<String> resubscribePending;
   void onNewPeer(const String& nodeId, IPAddress ip, uint16_t port);
   void onPeerLost(const String& nodeId);
   static String urlEncode(const String& s);
