@@ -808,9 +808,11 @@ bool System_LoraMesher::isGateway() {
 // TODO-23 MQTT yet, but also unclear if want a gateway role retained during sleep
 LoraMesherMode System_LoraMesher::checkRole() {
   if (mesher) {
-    if (frugal_iot.mqtt->connected() && !in_network()) {
-      Serial.println("XXX Gateway but not in network");
-    }
+    #ifdef SYSTEM_LORAMESHER_DEBUG
+      if (frugal_iot.mqtt->connected() && !in_network()) {
+        Serial.println(F("LoRaMesher: MQTT connected but not yet in a LoRa network - taking gateway role anyway"));
+      }
+    #endif
     if (frugal_iot.mqtt->connected() /* && in_network()*/) { // Only marks gateway if both connected and Lora Network running
       if (!isGateway()) {
         lostMQTTat = 0;
