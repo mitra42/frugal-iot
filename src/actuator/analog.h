@@ -103,6 +103,21 @@
   #error Actuator_Analog does not know how to make a voltage on this chip
 #endif
 
+/* The number written for full scale - the supply rail.
+ *
+ * Arduino-ESP32 4.0 changed ledcWrite(): its duty now runs 0..2^bits inclusive, so full on is
+ * 1024 at 10 bits, where 3.x took 1023 as full on. Writing 1023 on 4.x gives 1023/1024 of the rail,
+ * 3mV short at 10 bits - small, but a "full scale" that is not full is the kind of error nobody
+ * looks for. So the ledc path asks the core which convention it has. The DAC (dacWrite, 0..255) and
+ * the ESP8266's analogWrite() (range set to STEPS-1 in setup()) did not change.
+ * ESP_ARDUINO_VERSION_MAJOR is undefined on ESP8266, which #if reads as 0.
+ */
+#if defined(ACTUATOR_ANALOG_IS_PWM) && defined(ESP32) && (ESP_ARDUINO_VERSION_MAJOR >= 4)
+  #define ACTUATOR_ANALOG_FULLSCALE ACTUATOR_ANALOG_STEPS
+#else
+  #define ACTUATOR_ANALOG_FULLSCALE (ACTUATOR_ANALOG_STEPS - 1)
+#endif
+
 /* NOTE deep sleep and this output are an open question.
  *
  * Actuator_Digital holds its pin through a deep sleep (see Actuator::preserveDuringSleep), but a
@@ -133,7 +148,7 @@ class Actuator_Analog : public Actuator {
       const char* color = DEFAULT_analog_volts_color, const float vref = ACTUATOR_ANALOG_VREF);
     // What this hardware can actually do - ask, do not assume. See the note above on control loops.
     uint16_t steps() const { return ACTUATOR_ANALOG_STEPS; }
-    float stepVolts() const { return vref / (ACTUATOR_ANALOG_STEPS - 1); }
+    float stepVolts() const { return vref / ACTUATOR_ANALOG_FULLSCALE; }
   protected:
     uint8_t pin;
     float vref;

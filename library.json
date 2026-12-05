@@ -20,7 +20,7 @@
         { "name": "DHTNEW", "owner": "robtillaart"},
         { "name": "HX711", "owner": "robtillaart"},
         { "name": "ESPAsyncWebServer", "owner": "ESP32Async", "platforms": ["espressif8266", "espressif32"]},
-        { "name": "OneWireNg", "owner": "pstolarz" },
+        { "name": "OneWireNg", "owner": "pstolarz", "version": "^0.14.2" },
         { "name": "hd44780", "owner": "duinowitchery" },
         { "name": "TinyGPSPlus", "owner": "mikalhart" },
         { "name": "ModbusMaster", "owner": "4-20ma" }
