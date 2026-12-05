@@ -72,7 +72,7 @@ const uint8_t* lprintf(size_t buffer_size, const char* format, ...) {
     Serial.print(F("lprintf: buffer too small - need ")); Serial.print(F(" ")); // Serial.println(buffer);
   }
   va_end(args);
-  return buffer; // This buffer should stay in scope - and must be explicitly freed up by delete() if not wanted.
+  return buffer; // This buffer should stay in scope - and must be explicitly freed with delete[] (not delete - it is new[]) when not wanted.
 }
 
 // Function to split a String into parts based on delimiter "/"

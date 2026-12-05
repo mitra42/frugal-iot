@@ -761,7 +761,7 @@ bool System_LoraMesher::buildAndSend(uint16_t destn, const String &topic, const 
   // TODO-189 Suggest Jamie overloads Send to take a char* + size as the old one did
   std::vector<uint8_t> messageVector(stringymessage, stringymessage + msglen);
   loramesher::Result send_result = mesher->Send(destn, messageVector); // Will be broadcast if no node
-  delete(stringymessage); // msg is copied in createPacketAndSend
+  delete[] stringymessage; // msg is copied into messageVector. delete[]: lprintf allocates with new[]
   if (!send_result) {
     Serial.print("LoRaMesher Failed to send:"); Serial.println(send_result.GetErrorMessage().c_str());
     return false; 

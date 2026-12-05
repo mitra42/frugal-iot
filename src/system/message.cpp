@@ -117,9 +117,12 @@ void System_Messages::subscribe(const String topicPath) {
 // Upstream: module => queue outgoing (no reflection)
 void System_Messages::sendRemote(const String topicPath, const String payload, bool retain, uint8_t qos, uint16_t flags) {
   LOCK_LISTS;
-  // Instead of pushing a new message, update the payload
+  // Instead of pushing a new message, update the payload - of a queued MESSAGE on this topic, not a
+  // queued subscription to it. Matching a subscription folded the value into it, and the value was
+  // never sent: e.g. a gateway relaying a node's reading up before a subscription to that reading
+  // (from another node, or a wired input here) had gone. Found by test_router on network-routing.
   for(System_Message& sm: outgoing) {
-    if (sm.topicPath == topicPath) {
+    if (!sm.isSubscription() && (sm.topicPath == topicPath)) {
       #ifdef SYSTEM_MESSAGE_DEBUG
         Serial.print(F("Updating queued ")); Serial.print(topicPath); Serial.print(" "); Serial.print(sm.payload); Serial.print("->"); Serial.println(payload);
       #endif
