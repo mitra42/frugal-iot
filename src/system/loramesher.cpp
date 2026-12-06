@@ -499,7 +499,11 @@ void System_LoraMesher::processReceivedPacket(loramesher::AddressType source, co
         // Our gateway's own cost to the broker - see System_Router::loop(). Only from our own gateway.
         if (source == gatewayNodeAddress) {
           const long c = payload.toInt();
-          gatewayCost = ((c >= 0) && (c < SYSTEM_ROUTE_NONE)) ? (uint8_t)c : SYSTEM_ROUTE_NONE;
+          const uint8_t cost = ((c >= 0) && (c < SYSTEM_ROUTE_NONE)) ? (uint8_t)c : SYSTEM_ROUTE_NONE;
+          if (cost != gatewayCost) {
+            Serial.print(F("LoRaMesher gateway cost ")); Serial.print(gatewayCost); Serial.print(F(" -> ")); Serial.println(cost);
+          }
+          gatewayCost = cost;
         }
       } else {
         frugal_iot.messages->queueIncoming(topicPath, payload, MsgFromLoRaMesher);

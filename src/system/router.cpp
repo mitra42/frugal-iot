@@ -255,6 +255,7 @@ void System_Router::loop() { // Main task
     queueDownstream(node, "resubscribe", String());
   }
   for (Node* const node : toTell) {
+    Serial.print(routerName); Serial.print(F(" telling node ")); Serial.print(node->address, HEX); Serial.print(F(" cost ")); Serial.println(cost);
     queueDownstream(node, "route", String(cost));
   }
   sendDownstreamQueued();
