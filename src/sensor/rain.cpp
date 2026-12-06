@@ -49,7 +49,8 @@ float Sensor_Rain::convert(const int raw) {
   }
   mm->set(accumulated * scale);
   #ifdef SENSOR_RAIN_DEBUG
-    Serial.printf(F("%s raw: %d offset %d scale %f dt %f acc %f mm/hr %f\n"),
+    // No F() in printf - ESP8266 has no printf(__FlashStringHelper*); see the note in mqtt.cpp
+    Serial.printf("%s raw: %d offset %d scale %f dt %f acc %f mm/hr %f\n",
       id, raw, offset, scale, dt_secs, accumulated, mm_per_hr);
   #endif
   return mm_per_hr;
