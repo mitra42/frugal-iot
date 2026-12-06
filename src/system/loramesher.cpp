@@ -329,6 +329,10 @@ void System_LoraMesher::PromoteToNetworkManager() {
   //}
 }
 bool System_Uplink_LoRaMesher::connected() { return link->connected(); }
+// No gateway, no route. Otherwise this link plus whatever the gateway said is behind it.
+uint8_t System_Uplink_LoRaMesher::cost() {
+  return link->connected() ? routeCost(SYSTEM_COST_LORAMESHER, link->gatewayCost) : SYSTEM_ROUTE_NONE;
+}
 bool System_Uplink_LoRaMesher::publish(const String& topicPath, const String& payload, const bool retain, const int qos) {
   return link->publish(topicPath, payload, retain, qos);
 }
@@ -387,6 +391,9 @@ void System_LoraMesher::periodically() {
   // subscriptions - it is new, or back after going away, or until now we were the gateway ourselves
   // and our subscriptions went straight to MQTT. On first joining after boot this finds none yet
   // sent, as they are still queued, so it does nothing.
+  if (gatewayNodeAddress != lastGatewayNodeAddress) {
+    gatewayCost = SYSTEM_COST_MQTT; // Until the new gateway sends its "route" - see gatewayCost in loramesher.h
+  }
   if ((role == LORAMESHER_NODE)
       && ((lastRole != LORAMESHER_NODE) || (gatewayNodeAddress != lastGatewayNodeAddress))) {
     Serial.print(F("LoRaMesher resending subscriptions to gateway ")); Serial.println(gatewayNodeAddress, HEX);
@@ -487,6 +494,12 @@ void System_LoraMesher::processReceivedPacket(loramesher::AddressType source, co
         // Only from our own gateway: resending to a different one would not help the one asking
         if (source == gatewayNodeAddress) {
           resubscribeRequested = true; // Acted on in loop(), on the main task
+        }
+      } else if (topicPath == "route") {
+        // Our gateway's own cost to the broker - see System_Router::loop(). Only from our own gateway.
+        if (source == gatewayNodeAddress) {
+          const long c = payload.toInt();
+          gatewayCost = ((c >= 0) && (c < SYSTEM_ROUTE_NONE)) ? (uint8_t)c : SYSTEM_ROUTE_NONE;
         }
       } else {
         frugal_iot.messages->queueIncoming(topicPath, payload, MsgFromLoRaMesher);

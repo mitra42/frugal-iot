@@ -276,7 +276,7 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
    - the flash cost of the ESP-NOW library on `c3_pico` (about 73% of `min_spiffs` today).
 
    Also build the spike on 4.0 to check the `ESP_NOW` library's API is the same.
-2. **Route cost and uplink choice.**
+2. **Route cost and uplink choice - done 2026-12-06** (not yet on LoRa hardware; tests in `test_router`).
    - `hops()` becomes `cost()`.
    - `System_Messages` makes the choice in `loop()`, with hysteresis, hold-down and
      `reQueueSubscriptions()` on a switch.

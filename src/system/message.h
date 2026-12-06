@@ -14,8 +14,16 @@
 #include <vector>
 #include "system/base.h"
 #include "system/io.h"
+#include "system/uplink.h" // SYSTEM_ROUTE_NONE
 #ifdef ESP32
   #include <mutex>
+#endif
+
+#ifndef SYSTEM_UPLINK_SWITCH_MS
+  #define SYSTEM_UPLINK_SWITCH_MS 30000 // chooseUplink(): how long a cheaper uplink must stay cheaper before switching to it
+#endif
+#ifndef SYSTEM_UPLINK_HOLDDOWN_MS
+  #define SYSTEM_UPLINK_HOLDDOWN_MS 5000 // chooseUplink(): after losing a route, how long before accepting a costlier one
 #endif
 
 #define MsgIsSubscription 0x01
@@ -131,12 +139,26 @@ class System_Messages : public System_Base {
     // Public so the tests in test/ can see what a module published: with no broker connected
     // nothing leaves this queue, and sendRemote() keeps only the latest payload per topic.
     std::list<System_Message> outgoing;
-    // Ways towards the broker, fewest hops first - see system/uplink.h. Public so the tests can add a fake.
+    // Ways towards the broker, in the order added - see system/uplink.h. Public so the tests can add a fake.
     std::vector<System_Uplink*> uplinks;
     void addUplink(System_Uplink* uplink);
-    System_Uplink* activeUplink(); // The first connected one, or nullptr
+    /* Choose the active uplink - rule 1 of docs/MESSAGE_ROUTING.md, and "Uplink choice" in
+     * docs/NETWORK_ROUTING_PHASE1_PLAN.md. Called from loop() with millis(); public, with "now" as a
+     * parameter, so the tests can step time instead of waiting.
+     */
+    void chooseUplink(unsigned long now);
+    System_Uplink* activeUplink() { return active; } // As chosen at the last chooseUplink(), or nullptr
+    uint8_t ownCost(); // This node's cost to the broker - what it tells nodes below it. SYSTEM_ROUTE_NONE if none
   protected:
     friend class System_Message;
+    // == Uplink choice - see chooseUplink()
+    System_Uplink* active = nullptr;
+    System_Uplink* candidate = nullptr;  // Cheaper than active, waiting out SYSTEM_UPLINK_SWITCH_MS
+    unsigned long candidateSince = 0;
+    uint8_t lastCost = SYSTEM_ROUTE_NONE; // active's cost at the last choice, to notice a route lost
+    uint8_t lostCost = SYSTEM_ROUTE_NONE; // the cost of the route lost, during a hold-down
+    unsigned long routeLostAt = 0;
+    bool holdingDown = false;
     std::list<System_Message> incoming;
     std::forward_list<System_Message> subscriptions;
     #ifdef ESP32

@@ -222,19 +222,40 @@ void System_Router::forgetNode(const uint64_t address) { // Main task
     resubscribePending.remove(node);
   }
   downstream.remove_if([node](const Downstream& m) { return m.node == node; });
+  node->costTold = 0; // If it comes back, tell it again
   Serial.print(routerName); Serial.print(F(" forgot node ")); Serial.println(address, HEX);
 }
 
 // Act on what the receive path asked for, and send what is waiting
+/* Tell nodes below our own cost to the broker, in a "route" frame, whenever it changes - and when a
+ * node first subscribes. Their uplink's cost is their link's plus this. Sent at once on a change,
+ * which is what lets a node below drop a route that has gone before we could pick it as ours - see
+ * decision 2 in docs/NETWORK_ROUTING_PHASE1_PLAN.md. Tree links only: a peer has its own uplink.
+ * Only to nodes with a subscription - every live node has at least its set/# - so a node that has
+ * gone (forgetNode) is not sent to forever.
+ */
 void System_Router::loop() { // Main task
   std::forward_list<Node*> toAsk;
+  std::forward_list<Node*> toTell;
+  const uint8_t cost = subscribesUpstream ? frugal_iot.messages->ownCost() : 0; // Before the lock - see router.h
   {
     std::lock_guard<std::mutex> guard(routerLock);
     toAsk.swap(resubscribePending);
+    if (subscribesUpstream) {
+      for (Node& node : nodes) {
+        if ((node.costTold != cost) && hasSubscriptionFrom(&node)) {
+          node.costTold = cost;
+          toTell.push_front(&node);
+        }
+      }
+    }
   }
   for (Node* const node : toAsk) {
     Serial.print(routerName); Serial.print(F(" asking node for subscriptions ")); Serial.println(node->address, HEX);
     queueDownstream(node, "resubscribe", String());
+  }
+  for (Node* const node : toTell) {
+    queueDownstream(node, "route", String(cost));
   }
   sendDownstreamQueued();
 }

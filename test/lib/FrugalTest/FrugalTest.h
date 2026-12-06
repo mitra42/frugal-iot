@@ -155,7 +155,7 @@ inline bool outgoingHas(const String& topicPath) {
 #include "system/router.h"
 #include "system/uplink.h"
 
-/* A way to the broker whose connected() the test sets. Add it with
+/* A way to the broker whose connected() and cost() the test sets. Add it with
  * frugal_iot.messages->addUplink(); it records what goes through it, and accepts everything.
  */
 class Uplink_Fake : public System_Uplink {
@@ -163,14 +163,15 @@ class Uplink_Fake : public System_Uplink {
     bool up = false;
     std::vector<String> sent;          // "topic=payload"
     std::vector<String> subscriptions;
-    Uplink_Fake(const char* name, uint8_t hopCount) : name(name), hopCount(hopCount) { }
+    uint8_t costValue;
+    Uplink_Fake(const char* name, uint8_t cost) : costValue(cost), name(name) { }
     bool connected() override { return up; }
     bool publish(const String& topicPath, const String& payload, bool, int) override {
       sent.push_back(topicPath + "=" + payload);
       return true;
     }
     bool subscribe(const String& topicPath) override { subscriptions.push_back(topicPath); return true; }
-    uint8_t hops() override { return hopCount; }
+    uint8_t cost() override { return costValue; }
     const char* uplinkName() override { return name; }
     bool hasSent(const String& topicPath, const String& payload) {
       bool found = false;
@@ -183,7 +184,6 @@ class Uplink_Fake : public System_Uplink {
     }
   protected:
     const char* name;
-    uint8_t hopCount;
 };
 
 /* A router whose link is a list: sendDown() records what would have gone down, and fails while

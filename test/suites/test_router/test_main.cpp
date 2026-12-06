@@ -12,14 +12,15 @@
  * tests share them. Each test uses topics of its own, and the addresses that matter for identity
  * are used by one test only - see the list below.
  */
+#include <algorithm>
 #include "FrugalTest.h"
 
 System_Frugal frugal_iot("test", "test", "Test", "Frugal-IoT test node");
 Link_Fake* linkFake; // not "link", which is unistd.h's
 Router_Fake* router;
 Sensor_Fake* fake;
-Uplink_Fake* nearUplink; // as MQTT: no hops
-Uplink_Fake* farUplink;  // as LoRaMesher to a gateway: one hop
+Uplink_Fake* nearUplink; // as MQTT: cost 1
+Uplink_Fake* farUplink;  // as LoRaMesher to a gateway on MQTT: cost 10 + 1
 
 // Addresses on the link, and the node ids they claim
 const uint64_t addrA = 0xA1;  // node A, a sensor node - bound in test_no_broker_lcd
@@ -194,7 +195,7 @@ void test_forget_node() {
   router->accept = false;
   injectPath(sub, "1");
   pump();
-  TEST_ASSERT_EQUAL(1, router->queued());   // Waiting for G
+  TEST_ASSERT_EQUAL(2, router->queued());   // Waiting for G: the value, and the route frame a new node is sent
   router->upstreamFrom(addrG, own, "5", false, 0); // In flight: the loopback carries G's record
   router->forgetNode(addrG);
   TEST_ASSERT_EQUAL(0, router->queued());   // What was waiting for G has gone
@@ -207,26 +208,141 @@ void test_forget_node() {
   TEST_ASSERT_EQUAL(0, router->count(addrG, sub)); // Its subscription went with it
 }
 
-// Upstream goes by the connected uplink with the fewest hops
+// Both fake uplinks down, at their usual costs, and the choice settled on none - with any hold-down
+// that causes run out, so the next test starts clean. Used at the end of every uplink test: an uplink
+// left up would drain the next test's messages out of outgoing before they are looked at.
+static void uplinksDown(unsigned long t) {
+  nearUplink->up = false;
+  farUplink->up = false;
+  nearUplink->costValue = 1;
+  farUplink->costValue = 11;
+  frugal_iot.messages->chooseUplink(t);
+  frugal_iot.messages->chooseUplink(t + SYSTEM_UPLINK_HOLDDOWN_MS);
+  TEST_ASSERT_NULL(frugal_iot.messages->activeUplink());
+}
+
+// The choice tests call chooseUplink() with times of their own and do not pump(), whose loop() would
+// make the choice again at millis()
+
+// From nothing, the cheapest connected uplink is taken at once; a tie goes to the one added first
+void test_choice_lowest_cost() {
+  const unsigned long t0 = millis();
+  TEST_ASSERT_NULL(frugal_iot.messages->activeUplink());
+  farUplink->up = true;
+  nearUplink->up = true;
+  frugal_iot.messages->chooseUplink(t0);
+  TEST_ASSERT_EQUAL_PTR(nearUplink, frugal_iot.messages->activeUplink());
+  TEST_ASSERT_EQUAL(1, frugal_iot.messages->ownCost());
+  uplinksDown(t0 + 1);
+  farUplink->costValue = 1; // A tie: far was added first
+  farUplink->up = true;
+  nearUplink->up = true;
+  frugal_iot.messages->chooseUplink(t0 + 10000);
+  TEST_ASSERT_EQUAL_PTR(farUplink, frugal_iot.messages->activeUplink());
+  uplinksDown(t0 + 10001);
+}
+
+// An uplink with no route is used when it is all there is (an LCD node with no broker), and left at
+// once - no hysteresis - when one with a route comes up
+void test_choice_route_beats_none() {
+  const unsigned long t0 = millis();
+  nearUplink->costValue = SYSTEM_ROUTE_NONE;
+  nearUplink->up = true;
+  frugal_iot.messages->chooseUplink(t0);
+  TEST_ASSERT_EQUAL_PTR(nearUplink, frugal_iot.messages->activeUplink());
+  TEST_ASSERT_EQUAL(SYSTEM_ROUTE_NONE, frugal_iot.messages->ownCost());
+  farUplink->up = true;
+  frugal_iot.messages->chooseUplink(t0 + 1);
+  TEST_ASSERT_EQUAL_PTR(farUplink, frugal_iot.messages->activeUplink());
+  uplinksDown(t0 + 2);
+}
+
+// A cheaper uplink is switched to only after it has been cheaper for SYSTEM_UPLINK_SWITCH_MS, and the
+// wait starts again if it goes away in between
+void test_choice_hysteresis() {
+  const unsigned long t0 = millis();
+  farUplink->up = true;
+  frugal_iot.messages->chooseUplink(t0);
+  TEST_ASSERT_EQUAL_PTR(farUplink, frugal_iot.messages->activeUplink());
+  nearUplink->up = true;
+  frugal_iot.messages->chooseUplink(t0 + 1);
+  TEST_ASSERT_EQUAL_PTR(farUplink, frugal_iot.messages->activeUplink());
+  nearUplink->up = false; // A flap: the wait starts again
+  frugal_iot.messages->chooseUplink(t0 + 1000);
+  nearUplink->up = true;
+  frugal_iot.messages->chooseUplink(t0 + 2000);
+  frugal_iot.messages->chooseUplink(t0 + 1 + SYSTEM_UPLINK_SWITCH_MS); // Would have switched without the flap
+  TEST_ASSERT_EQUAL_PTR(farUplink, frugal_iot.messages->activeUplink());
+  frugal_iot.messages->chooseUplink(t0 + 1999 + SYSTEM_UPLINK_SWITCH_MS);
+  TEST_ASSERT_EQUAL_PTR(farUplink, frugal_iot.messages->activeUplink());
+  frugal_iot.messages->chooseUplink(t0 + 2000 + SYSTEM_UPLINK_SWITCH_MS);
+  TEST_ASSERT_EQUAL_PTR(nearUplink, frugal_iot.messages->activeUplink());
+  uplinksDown(t0 + 2001 + SYSTEM_UPLINK_SWITCH_MS);
+}
+
+// When the active uplink loses its route, nothing costlier than the route lost is taken until
+// SYSTEM_UPLINK_HOLDDOWN_MS has passed - the costlier one may be a node below advertising a route
+// through us. Messages wait in outgoing meanwhile.
+void test_choice_holddown() {
+  const unsigned long t0 = millis();
+  nearUplink->up = true;
+  frugal_iot.messages->chooseUplink(t0);
+  TEST_ASSERT_EQUAL_PTR(nearUplink, frugal_iot.messages->activeUplink());
+  farUplink->up = true;
+  frugal_iot.messages->chooseUplink(t0 + 1);
+  nearUplink->costValue = SYSTEM_ROUTE_NONE; // Still connected, but its route has gone
+  frugal_iot.messages->chooseUplink(t0 + 2);
+  TEST_ASSERT_NULL(frugal_iot.messages->activeUplink());
+  frugal_iot.messages->chooseUplink(t0 + 1 + SYSTEM_UPLINK_HOLDDOWN_MS);
+  TEST_ASSERT_NULL(frugal_iot.messages->activeUplink());
+  frugal_iot.messages->chooseUplink(t0 + 2 + SYSTEM_UPLINK_HOLDDOWN_MS);
+  TEST_ASSERT_EQUAL_PTR(farUplink, frugal_iot.messages->activeUplink());
+  TEST_ASSERT_EQUAL(11, frugal_iot.messages->ownCost());
+  uplinksDown(t0 + 3 + SYSTEM_UPLINK_HOLDDOWN_MS);
+}
+
+// A switch sends every subscription again, on the new uplink (rule 26)
+void test_switch_requeues() {
+  const String sub = topicOf("esp32-ffffff", "uplink/requeue");
+  frugal_iot.messages->subscribe(sub);
+  farUplink->up = true;
+  pump();
+  TEST_ASSERT_EQUAL_PTR(farUplink, frugal_iot.messages->activeUplink());
+  TEST_ASSERT_TRUE(std::find(farUplink->subscriptions.begin(), farUplink->subscriptions.end(), sub) != farUplink->subscriptions.end());
+  nearUplink->up = true;
+  const unsigned long t1 = millis();
+  frugal_iot.messages->chooseUplink(t1);
+  frugal_iot.messages->chooseUplink(t1 + SYSTEM_UPLINK_SWITCH_MS);
+  TEST_ASSERT_EQUAL_PTR(nearUplink, frugal_iot.messages->activeUplink());
+  pump();
+  TEST_ASSERT_TRUE(std::find(nearUplink->subscriptions.begin(), nearUplink->subscriptions.end(), sub) != nearUplink->subscriptions.end());
+  uplinksDown(t1 + 2 * SYSTEM_UPLINK_SWITCH_MS);
+}
+
+// End to end through loop(): messages wait while nothing is connected, go by the first uplink to come
+// up, and stay on it after a cheaper one comes up until the switch
 void test_uplink_order() {
   const String t1 = frugal_iot.messages->path("uplink/first");
   const String t2 = frugal_iot.messages->path("uplink/second");
-  // None connected: it waits, and goes when one is
+  const String t3 = frugal_iot.messages->path("uplink/third");
   frugal_iot.messages->send(t1, "1", false, 0);
   pump();
   TEST_ASSERT_TRUE(outgoingHas(t1));
   farUplink->up = true;
   pump();
   TEST_ASSERT_TRUE(farUplink->hasSent(t1, "1"));
-  TEST_ASSERT_FALSE(nearUplink->hasSent(t1, "1"));
   nearUplink->up = true;
   frugal_iot.messages->send(t2, "2", false, 0);
   pump();
-  TEST_ASSERT_TRUE(nearUplink->hasSent(t2, "2"));
-  TEST_ASSERT_FALSE(farUplink->hasSent(t2, "2"));
-  // Down again, or the next suite's messages would drain out of outgoing before they are looked at
-  nearUplink->up = false;
-  farUplink->up = false;
+  TEST_ASSERT_TRUE(farUplink->hasSent(t2, "2")); // Hysteresis: not yet
+  TEST_ASSERT_FALSE(nearUplink->hasSent(t2, "2"));
+  const unsigned long t = millis(); // pump() has already started near's wait, at or before this
+  frugal_iot.messages->chooseUplink(t + SYSTEM_UPLINK_SWITCH_MS);
+  frugal_iot.messages->send(t3, "3", false, 0);
+  pump();
+  TEST_ASSERT_TRUE(nearUplink->hasSent(t3, "3"));
+  TEST_ASSERT_FALSE(farUplink->hasSent(t3, "3"));
+  uplinksDown(t + 2 * SYSTEM_UPLINK_SWITCH_MS);
 }
 
 void setup() {
@@ -238,9 +354,9 @@ void setup() {
   linkFake = new Link_Fake();
   router = linkFake->router;
   frugal_iot.system->add(linkFake);
-  // Added after the far one, to check the list is ordered by hops rather than by when added
-  farUplink = new Uplink_Fake("far", 1);
-  nearUplink = new Uplink_Fake("near", 0);
+  // Far is added first, so a tie in cost goes to it (test_choice_lowest_cost)
+  farUplink = new Uplink_Fake("far", 11);
+  nearUplink = new Uplink_Fake("near", 1);
   frugal_iot.messages->addUplink(farUplink);
   frugal_iot.messages->addUplink(nearUplink);
   frugal_iot.setup();
@@ -258,6 +374,11 @@ void setup() {
   RUN_TEST(test_downstream_queue_limit);
   RUN_TEST(test_resubscribe_on_discovery);
   RUN_TEST(test_forget_node);
+  RUN_TEST(test_choice_lowest_cost);
+  RUN_TEST(test_choice_route_beats_none);
+  RUN_TEST(test_choice_hysteresis);
+  RUN_TEST(test_choice_holddown);
+  RUN_TEST(test_switch_requeues);
   RUN_TEST(test_uplink_order);
   UNITY_END();
 }

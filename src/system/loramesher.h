@@ -52,7 +52,7 @@ class System_Uplink_LoRaMesher : public System_Uplink {
     bool connected() override;
     bool publish(const String& topicPath, const String& payload, bool retain, int qos) override;
     bool subscribe(const String& topicPath) override;
-    uint8_t hops() override { return 1; } // Phase 0: always behind MQTT. Really, LoRa hops + 1
+    uint8_t cost() override; // SYSTEM_COST_LORAMESHER + the gateway's own cost (its "route" frame)
     const char* uplinkName() override { return "LoRaMesher"; }
   protected:
     System_LoraMesher* link;
@@ -84,6 +84,12 @@ class System_LoraMesher : public System_Base {
     // == UPSTREAM
     LoraMesherMode checkRole();
     const __FlashStringHelper* checkRoleString();
+    /* Node: our gateway's own cost to the broker, from its "route" frame - see System_Router::loop().
+     * Until one arrives, assume a gateway on MQTT, which is what every gateway is today. Set on
+     * App_LoRa_Recv, read on the main task, hence atomic. Reset when the gateway changes.
+     * Public for System_Uplink_LoRaMesher::cost().
+     */
+    std::atomic<uint8_t> gatewayCost{SYSTEM_COST_MQTT};
 
   protected:
     unsigned long lostMQTTat;

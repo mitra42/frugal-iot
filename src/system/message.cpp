@@ -64,6 +64,7 @@ void System_Messages::setup() {
 
 void System_Messages::loop() {
   LOCK_LISTS;
+  chooseUplink(millis());
   sendOutgoingQueued(); // Upstream
   dispatchIncomingQueued();
 }
@@ -205,27 +206,82 @@ void System_Message::attemptMdns() {
 }
 #endif
 
-// Uplinks are kept fewest hops first, so activeUplink() asks MQTT (0) before LoRaMesher (1) - the
-// order this always had - whatever order they were added in. MQTT is added later than LoRaMesher.
+// In the order added, which only matters to break a tie in cost - see chooseUplink()
 void System_Messages::addUplink(System_Uplink* const uplink) {
-  auto it = uplinks.begin();
-  while ((it != uplinks.end()) && ((*it)->hops() <= uplink->hops())) {
-    ++it;
-  }
-  uplinks.insert(it, uplink);
+  uplinks.push_back(uplink);
 }
 
-// The first connected uplink. Stops at the first, so a later one's connected() is only asked when the
-// ones before it are down - as before, where LoRaMesher's connected() (which looks for a gateway) was
-// only called with MQTT down.
-System_Uplink* System_Messages::activeUplink() {
-  System_Uplink* active = nullptr;
-  for (auto it = uplinks.begin(); (it != uplinks.end()) && !active; ++it) {
-    if ((*it)->connected()) {
-      active = *it;
+/* Choose the active uplink. Rule 1 of docs/MESSAGE_ROUTING.md; "Uplink choice" in
+ * docs/NETWORK_ROUTING_PHASE1_PLAN.md.
+ *  - Of the connected uplinks, the lowest cost(). SYSTEM_ROUTE_NONE loses to any route, but is used
+ *    when nothing else is connected (the LCD case). A tie goes to the one added first.
+ *  - Hysteresis: the active one is kept while it is usable, unless another has been cheaper for
+ *    SYSTEM_UPLINK_SWITCH_MS. Unusable - disconnected, or without a route while another has one -
+ *    means switching at once.
+ *  - Hold-down: when the active uplink loses its route, nothing costlier than the route lost is taken
+ *    for SYSTEM_UPLINK_HOLDDOWN_MS. A node below us may still be advertising a route through us,
+ *    which would cost more; by then it has heard we have none. See decision 2 in the plan.
+ *  - On a switch, every subscription is sent again on the new one (rule 26).
+ * Called with LOCK_LISTS held (from loop()), or from a test.
+ */
+void System_Messages::chooseUplink(const unsigned long now) {
+  const bool activeConnected = active && active->connected();
+  const uint8_t activeCost = activeConnected ? active->cost() : SYSTEM_ROUTE_NONE;
+  // Notice a route lost: the active one had a route at the last choice, and now has none or is gone
+  if ((lastCost < SYSTEM_ROUTE_NONE) && (activeCost >= SYSTEM_ROUTE_NONE)) {
+    holdingDown = true;
+    lostCost = lastCost;
+    routeLostAt = now;
+  }
+  if (holdingDown && ((now - routeLostAt) >= SYSTEM_UPLINK_HOLDDOWN_MS)) {
+    holdingDown = false;
+  }
+  // The cheapest connected uplink allowed now. A cost of 256 stands for "none found", so a
+  // SYSTEM_ROUTE_NONE uplink is still found when it is all there is.
+  System_Uplink* best = nullptr;
+  unsigned int bestCost = 256;
+  for (System_Uplink* const u : uplinks) {
+    if (u->connected()) {
+      const uint8_t c = u->cost();
+      if ((c < bestCost) && !(holdingDown && (c > lostCost))) {
+        best = u;
+        bestCost = c;
+      }
     }
   }
-  return active;
+  const bool activeUsable = activeConnected && !(holdingDown && (activeCost > lostCost))
+    && ((activeCost < SYSTEM_ROUTE_NONE) || (bestCost >= SYSTEM_ROUTE_NONE));
+  System_Uplink* next = active;
+  if (!activeUsable) {
+    next = best; // At once - may be nullptr, and then messages wait in outgoing
+    candidate = nullptr;
+  } else if (best && (best != active) && (bestCost < activeCost)) {
+    if (candidate != best) {
+      candidate = best;
+      candidateSince = now;
+    }
+    if ((now - candidateSince) >= SYSTEM_UPLINK_SWITCH_MS) {
+      next = best;
+      candidate = nullptr;
+    }
+  } else {
+    candidate = nullptr;
+  }
+  if (next != active) {
+    Serial.print(F("Uplink: ")); Serial.print(active ? active->uplinkName() : "none");
+    Serial.print(F(" -> ")); Serial.print(next ? next->uplinkName() : "none");
+    if (next) { Serial.print(F(" cost ")); Serial.print(next->cost()); }
+    Serial.println();
+    active = next;
+    if (active) {
+      reQueueSubscriptions(); // Rule 26: the new one may not hold them
+    }
+  }
+  lastCost = (active && active->connected()) ? active->cost() : SYSTEM_ROUTE_NONE;
+}
+
+uint8_t System_Messages::ownCost() {
+  return (active && active->connected()) ? active->cost() : SYSTEM_ROUTE_NONE;
 }
 
 // Upstream: queued => active uplink

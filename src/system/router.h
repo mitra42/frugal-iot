@@ -47,6 +47,9 @@ class System_Message;
 struct System_RouterNode {
   const uint64_t address;  // the link's own address - a LoRa address, a MAC...
   String nodeid;
+  // The cost last told to this node in a "route" frame, so a change is sent once. 0 is never a real
+  // cost below us (every link adds at least 1), so it means "not told yet". Main task only.
+  uint8_t costTold = 0;
   System_RouterNode(uint64_t address) : address(address) { }
 };
 
@@ -73,7 +76,7 @@ class System_Router {
 
     // == From the link module, main task
     void dispatch(System_Message& msg);   // Match a message against subscriptions - queue it down
-    void loop();                          // Ask for resubscriptions, send what is queued
+    void loop();                          // Ask for resubscriptions, tell nodes our cost, send what is queued
     /* A node has gone (mDNS: its peer stopped answering). Drops its subscriptions, and anything queued
      * for it or waiting to ask it to resubscribe. Its record stays, so a message already in flight
      * with fromNode pointing at it is still safe, and a node that comes back gets its old record.

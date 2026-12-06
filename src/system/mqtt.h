@@ -39,7 +39,7 @@ class System_Uplink_MQTT : public System_Uplink {
     bool connected() override;
     bool publish(const String& topicPath, const String& payload, bool retain, int qos) override;
     bool subscribe(const String& topicPath) override;
-    uint8_t hops() override { return 0; }
+    uint8_t cost() override { return SYSTEM_COST_MQTT; } // GSM, later, will be another MQTT uplink with its own cost
     const char* uplinkName() override { return "MQTT"; }
   protected:
     System_MQTT* mqtt;
