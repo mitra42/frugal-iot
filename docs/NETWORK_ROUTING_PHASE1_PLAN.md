@@ -180,11 +180,16 @@ The advertisement, the payload of the answer and of the `route` frame (decision 
 |---|---|---|
 | magic `FIOT` | 4 | So a stray ESP-NOW frame from another application is never taken for ours |
 | version | 1 | 1 |
-| org/project hash | 4 | FNV-1a, as `System_Router_MDNS::addressOf` uses. Ignored only by a future cross-project rule |
+| kind | 1 | `P` probe, `A` answer, `R` route - added in step 3, so an answer and a relay's unprompted `route` can be told apart without relying on length |
+| org/project hash | 4 | FNV-1a, 32 bit, little-endian, of `org/project` (`System_Router_MDNS::addressOf` uses the 64-bit form). Ignored only by a future cross-project rule |
 | cost | 1 | The relay's own cost to the broker. 255 = no route (it can still deliver its own readings) |
 | hops | 1 | For display only |
 | capacity | 1 | Nodes it can still take below it. 0 = full |
 | flags | 1 | Bit 0: relaying enabled |
+
+A probe is the first three fields and the hash, 10 bytes; an answer or route all of them, 14. Message
+frames on the same link start with an ASCII qos digit, never `F`, so the magic sorts the two apart.
+Encoded and decoded by `src/system/advert.h`.
 
 The relay's ESP-NOW address is the source of the answer: its STA MAC, which the spike showed works.
 
@@ -283,7 +288,7 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
    - LoRaMesher: the gateway sends its cost down in a `route` control frame, and a node's cost is
      10 + that, or 255.
    - Tests with fake uplinks.
-3. **Route advertisement codec.** `src/system/advert.h/.cpp` encodes and decodes the probe and the
+3. **Route advertisement codec - done 2026-12-06** (tests in `test_advert`). `src/system/advert.h/.cpp` encodes and decodes the probe and the
    advertisement (the answer and `route` frames). Tests.
 4. **`System_ESPNow`**, with its uplink and router, receive path, probe and answer (jitter, window,
    best of all answers), and `route` frames on a change of cost.
