@@ -1,7 +1,7 @@
 /* The ESP-NOW probe and route advertisement codec (system/advert.h) - bytes in and out, no radio.
  *
- * Which relay to pick from several answers, and the rest of what a node does with an advertisement,
- * are System_ESPNow's and tested with it.
+ * Also advertChooseRelay(), which relay a node picks from the answers to its probe. The rest of what a
+ * node does with an advertisement needs the radio, and is checked on hardware.
  */
 #include "FrugalTest.h"
 #include "system/advert.h"
@@ -20,6 +20,7 @@ static System_Advert anAnswer() {
   a.hops = 2;
   a.capacity = 7;
   a.flags = SYSTEM_ADVERT_FLAG_RELAYING;
+  a.channel = 11;
   return a;
 }
 
@@ -28,7 +29,7 @@ void test_advert_roundtrip() {
   const System_Advert a = anAnswer();
   const std::vector<uint8_t> bytes = advertEncode(a);
   TEST_ASSERT_EQUAL(SYSTEM_ADVERT_LEN, bytes.size());
-  const uint8_t expected[SYSTEM_ADVERT_LEN] = { 'F', 'I', 'O', 'T', 1, 'A', 0x78, 0x56, 0x34, 0x12, 3, 2, 7, 1 };
+  const uint8_t expected[SYSTEM_ADVERT_LEN] = { 'F', 'I', 'O', 'T', 1, 'A', 0x78, 0x56, 0x34, 0x12, 3, 2, 7, 1, 11 };
   TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, bytes.data(), SYSTEM_ADVERT_LEN); // hash is little-endian
   System_Advert b;
   TEST_ASSERT_TRUE(advertDecode(bytes.data(), bytes.size(), b));
@@ -38,6 +39,7 @@ void test_advert_roundtrip() {
   TEST_ASSERT_EQUAL(2, b.hops);
   TEST_ASSERT_EQUAL(7, b.capacity);
   TEST_ASSERT_EQUAL(SYSTEM_ADVERT_FLAG_RELAYING, b.flags);
+  TEST_ASSERT_EQUAL(11, b.channel);
 
   System_Advert r = anAnswer(); // A route frame is the same fields under another kind
   r.kind = ADVERT_ROUTE;
@@ -58,6 +60,7 @@ void test_advert_roundtrip() {
   TEST_ASSERT_EQUAL_HEX32(0xCAFEF00D, q.projectHash);
   TEST_ASSERT_EQUAL(SYSTEM_ROUTE_NONE, q.cost);
   TEST_ASSERT_EQUAL(0, q.capacity);
+  TEST_ASSERT_EQUAL(0, q.channel);
 }
 
 // Anything not exactly right is refused, and leaves the struct as it was
@@ -109,6 +112,55 @@ void test_advert_is_not_a_frame() {
   TEST_ASSERT_FALSE(advertIs(down.data(), down.size()));
 }
 
+static System_AdvertHeard heardFrom(uint64_t address, uint8_t cost, int8_t rssi) {
+  System_AdvertHeard h;
+  h.address = address;
+  h.advert = anAnswer();
+  h.advert.projectHash = advertOwnProjectHash();
+  h.advert.cost = cost;
+  h.rssi = rssi;
+  h.channel = 6;
+  return h;
+}
+
+// Of every answer in the window, the lowest cost, then the strongest signal - not the first heard
+void test_probe_picks_best() {
+  const uint32_t own = advertOwnProjectHash();
+  std::vector<System_AdvertHeard> heard;
+  TEST_ASSERT_EQUAL(-1, advertChooseRelay(heard, own, SYSTEM_ROUTE_NONE)); // Nothing heard
+  heard.push_back(heardFrom(0xA1, 13, -40)); // First, and loudest, but via LoRa
+  heard.push_back(heardFrom(0xB2, 3, -80));
+  heard.push_back(heardFrom(0xC3, 3, -60)); // Same cost as B, stronger
+  heard.push_back(heardFrom(0xD4, 5, -30));
+  TEST_ASSERT_EQUAL(2, advertChooseRelay(heard, own, SYSTEM_ROUTE_NONE));
+  // Not usable, however cheap: another project, full, not relaying, not an answer
+  std::vector<System_AdvertHeard> bad;
+  bad.push_back(heardFrom(0xE1, 1, -20)); bad.back().advert.projectHash = advertProjectHash("dev", "lotus");
+  bad.push_back(heardFrom(0xE2, 1, -20)); bad.back().advert.capacity = 0;
+  bad.push_back(heardFrom(0xE3, 1, -20)); bad.back().advert.flags = 0;
+  bad.push_back(heardFrom(0xE4, 1, -20)); bad.back().advert.kind = ADVERT_ROUTE;
+  TEST_ASSERT_EQUAL(-1, advertChooseRelay(bad, own, SYSTEM_ROUTE_NONE));
+  bad.push_back(heardFrom(0xE5, 9, -90));
+  TEST_ASSERT_EQUAL(4, advertChooseRelay(bad, own, SYSTEM_ROUTE_NONE));
+}
+
+// A relay is only taken if it is cheaper than the route this node already has - so never one below
+// it, whose cost is always higher. With no route at all, one with no route will do (the LCD case).
+void test_relay_requires_lower_cost() {
+  const uint32_t own = advertOwnProjectHash();
+  std::vector<System_AdvertHeard> heard;
+  heard.push_back(heardFrom(0xA1, 11, -50));
+  TEST_ASSERT_EQUAL(-1, advertChooseRelay(heard, own, 11)); // Equal is not cheaper
+  TEST_ASSERT_EQUAL(-1, advertChooseRelay(heard, own, 3));
+  TEST_ASSERT_EQUAL(0, advertChooseRelay(heard, own, 12));
+  std::vector<System_AdvertHeard> none;
+  none.push_back(heardFrom(0xB2, SYSTEM_ROUTE_NONE, -50));
+  TEST_ASSERT_EQUAL(-1, advertChooseRelay(none, own, 11)); // We have a route; it has none
+  TEST_ASSERT_EQUAL(0, advertChooseRelay(none, own, SYSTEM_ROUTE_NONE)); // Neither has: still useful
+  none.push_back(heardFrom(0xC3, 5, -90));
+  TEST_ASSERT_EQUAL(1, advertChooseRelay(none, own, SYSTEM_ROUTE_NONE)); // A route beats none
+}
+
 void setup() {
   delay(2000); // Let the test runner open the serial port
   UNITY_BEGIN();
@@ -119,6 +171,8 @@ void setup() {
   RUN_TEST(test_advert_rejects_bad_frames);
   RUN_TEST(test_advert_other_project);
   RUN_TEST(test_advert_is_not_a_frame);
+  RUN_TEST(test_probe_picks_best);
+  RUN_TEST(test_relay_requires_lower_cost);
   UNITY_END();
 }
 

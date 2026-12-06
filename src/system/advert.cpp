@@ -35,6 +35,7 @@ std::vector<uint8_t> advertEncode(const System_Advert& advert) {
     out.push_back(advert.hops);
     out.push_back(advert.capacity);
     out.push_back(advert.flags);
+    out.push_back(advert.channel);
   }
   return out;
 }
@@ -54,10 +55,30 @@ bool advertDecode(const uint8_t* const data, const size_t len, System_Advert& ad
         a.hops = data[11];
         a.capacity = data[12];
         a.flags = data[13];
+        a.channel = data[14];
       }
       advert = a;
       ok = true;
     }
   }
   return ok;
+}
+
+int advertChooseRelay(const std::vector<System_AdvertHeard>& heard, const uint32_t ownHash, const uint8_t ownCost) {
+  int best = -1;
+  for (size_t i = 0; i < heard.size(); i++) {
+    const System_AdvertHeard& h = heard[i];
+    const System_Advert& a = h.advert;
+    const bool usable = (a.kind == ADVERT_ANSWER) && (a.projectHash == ownHash) && (a.capacity > 0)
+      && (a.flags & SYSTEM_ADVERT_FLAG_RELAYING)
+      && ((a.cost < ownCost) || (ownCost >= SYSTEM_ROUTE_NONE));
+    if (usable) {
+      const bool better = (best < 0) || (a.cost < heard[best].advert.cost)
+        || ((a.cost == heard[best].advert.cost) && (h.rssi > heard[best].rssi));
+      if (better) {
+        best = (int)i;
+      }
+    }
+  }
+  return best;
 }

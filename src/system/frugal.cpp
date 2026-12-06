@@ -205,6 +205,9 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
   #ifdef SYSTEM_LORAMESHER_WANT
     loramesher(new System_LoraMesher()),
   #endif
+  #ifdef SYSTEM_ESPNOW_WANT
+    espnow(new System_ESPNow()),
+  #endif
   #ifdef SYSTEM_MDNS_WANT
     mdns(new System_MDNS()),
   #endif
@@ -253,6 +256,10 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
     messages->addUplink(loramesher->uplink); // Behind MQTT's - see System_Messages::addUplink
   #endif // SYSTEM_LORAMESHER_WANT
   system->add(captive); // Must come before mdns — captive starts the server
+  #ifdef SYSTEM_ESPNOW_WANT
+    system->add(espnow);  // After wifi and captive, which start the radio it needs
+    messages->addUplink(espnow->uplink);
+  #endif // SYSTEM_ESPNOW_WANT
   #ifdef SYSTEM_SERIALCONFIG_WANT
     system->add(new System_SerialConfig());
   #endif

@@ -36,6 +36,9 @@
 #ifdef SYSTEM_LORAMESHER_WANT
   #define MsgFromLoRaMesher 0x40
 #endif
+#ifdef SYSTEM_ESPNOW_WANT
+  #define MsgFromESPNow 0x400
+#endif
 #define MsgIsLoopback 0x80        // Outgoing message, but looped back in case any wired topics listening
 #ifdef SYSTEM_MDNS_WANT
   #define MsgFromMDNS 0x100

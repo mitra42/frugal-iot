@@ -186,8 +186,9 @@ The advertisement, the payload of the answer and of the `route` frame (decision 
 | hops | 1 | For display only |
 | capacity | 1 | Nodes it can still take below it. 0 = full |
 | flags | 1 | Bit 0: relaying enabled |
+| channel | 1 | The sender's WiFi channel, 0 = unknown. Added in step 4: the channel an answer is heard on can be one off, as the next channel along often hears it too |
 
-A probe is the first three fields and the hash, 10 bytes; an answer or route all of them, 14. Message
+A probe is the first three fields and the hash, 10 bytes; an answer or route all of them, 15. Message
 frames on the same link start with an ASCII qos digit, never `F`, so the magic sorts the two apart.
 Encoded and decoded by `src/system/advert.h`.
 
@@ -290,11 +291,34 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
    - Tests with fake uplinks.
 3. **Route advertisement codec - done 2026-12-06** (tests in `test_advert`). `src/system/advert.h/.cpp` encodes and decodes the probe and the
    advertisement (the answer and `route` frames). Tests.
-4. **`System_ESPNow`**, with its uplink and router, receive path, probe and answer (jitter, window,
+4. **`System_ESPNow` - done 2026-12-06** (`src/system/espnow.h/.cpp`; on hardware: a C3 with no WiFi
+   found the Heltec gateway on channel 11 and its readings reached the broker at cost 3; `set/` down
+   not yet checked). Found on the way, and in the code:
+   - A node that took a relay while it had no route (e.g. MQTT not up yet at boot) kept it after MQTT
+     came up, and so stayed a node below it, invisible to that relay's probes. It now drops the relay
+     once `System_Messages` has moved to something cheaper (`dropRelayIfNotNeeded`), and does not
+     search in the first `SYSTEM_ESPNOW_STARTUP_MS` (20 s) after boot.
+   - A relay answers every probe except from the relay of the uplink it is actually using (Mitra,
+     2026-12-06): with routes, cost alone prevents a loop; only between nodes with no route (the LCD
+     case) is that refusal needed.
+   - Loops between nodes with no route (which may pick each other): a relay drops its relay if that
+     relay sends up through it, and every router now refuses a topic claiming its own node id
+     (`relayPermitted`), so a message cannot go round a loop more than once.
+   - Received frames are queued by the WiFi task and handled in `loop()`, so `sendTo()` can wait for
+     the send callback without risk of a lock-order stall.
+   - The relay's channel was taken from where its answer was heard, which can be one off as the next
+     channel along often hears it too. The answer (and route) now carry the sender's channel.
+   Was: **`System_ESPNow`**, with its uplink and router, receive path, probe and answer (jitter, window,
    best of all answers), and `route` frames on a change of cost.
    Add `MsgFromESPNow`. Tests through the fake link where they make sense, since the router logic is
    Phase 0's.
-5. **Relay power and limits.**
+5. **Relay power and limits - done 2026-12-06** (on hardware: a C3 on `Power_Deep` goes straight back
+   to its relay on every wake, from RTC memory, and its readings get through; the sleep veto, the
+   `espnow/relay` setting and the 30-minute liveness timeout are not yet checked on hardware).
+   Found on the way: a leaf back on its relay sent its queued messages before the radio was ready,
+   got five failures in milliseconds and dropped a good relay - so failures must also span
+   `SYSTEM_ESPNOW_FAIL_MS` (3 s), and WiFi still starting counts as busy.
+   Was: **Relay power and limits.**
    - Relaying defaults by power mode, with the setting to override.
    - A relay with nodes below refuses sleep that turns the radio off (`okToSleep`).
    - Liveness timeout and peer slots.

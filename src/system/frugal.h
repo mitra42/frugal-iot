@@ -32,6 +32,9 @@
 #ifdef ESP32
 #include "system/loramesher.h"
 #endif
+#ifdef SYSTEM_ESPNOW_WANT
+#include "system/espnow.h"
+#endif
 #ifdef SYSTEM_MDNS_WANT
 #include "system/mdns.h"
 #endif
@@ -67,6 +70,9 @@ class System_Frugal : public System_Group {
     System_Discovery* discovery; // Must be after powercontroller
     #ifdef SYSTEM_LORAMESHER_WANT // This is automatically defined on LoRa compatable boardss
       System_LoraMesher* loramesher; // Will be nullptr if no loramesher
+    #endif
+    #ifdef SYSTEM_ESPNOW_WANT
+      System_ESPNow* espnow;
     #endif
     #ifdef SYSTEM_MDNS_WANT
       System_MDNS* mdns;

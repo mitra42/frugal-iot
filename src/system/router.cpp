@@ -102,6 +102,11 @@ bool System_Router::relayPermitted(const uint64_t from, const String& topicPath,
   if (checkBinding) {
     if (!nodeid.length()) {
       Serial.print(routerName); Serial.print(F(" refusing a topic with no node in it: ")); Serial.println(topicPath);
+    } else if (nodeid == frugal_iot.nodeid) {
+      // No node below speaks for this one. Seeing it means our own message has come back round a loop
+      // of relays - possible between nodes with no route, which can pick each other - so it stops here.
+      Serial.print(routerName); Serial.print(F(" refusing our own node id from address ")); Serial.print(from, HEX);
+      Serial.print(F(" - a relay loop? ")); Serial.println(topicPath);
     } else {
       std::lock_guard<std::mutex> guard(routerLock);
       Node* self = nodeAt(from);

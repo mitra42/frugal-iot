@@ -30,6 +30,7 @@ const uint64_t addrD = 0xD4;  // test_identity_binding only
 const uint64_t addrE = 0xE5;  // test_cross_node_subscribe only
 const uint64_t addrF = 0xF6;  // test_resubscribe_on_discovery only
 const uint64_t addrG = 0x67;  // test_forget_node only
+const uint64_t addrH = 0x78;  // test_own_nodeid_refused only
 const String nodeA = "esp32-aaaaaa";
 const String nodeB = "esp32-bbbbbb";
 
@@ -208,6 +209,17 @@ void test_forget_node() {
   TEST_ASSERT_EQUAL(0, router->count(addrG, sub)); // Its subscription went with it
 }
 
+// No node below may speak for this one: seeing our own node id come up means a loop of relays
+void test_own_nodeid_refused() {
+  const String own = frugal_iot.messages->path("loop/x"); // org/project/<this node>/loop/x
+  router->upstreamFrom(addrH, own, "1", false, 0);
+  TEST_ASSERT_FALSE(outgoingHas(own));
+  TEST_ASSERT_FALSE(router->relayPermitted(addrH, own));
+  TEST_ASSERT_FALSE(router->relayPermitted(addrH, discoveryTopic(), frugal_iot.nodeid));
+  // A set/ to this node from below is still a command, not a claim
+  TEST_ASSERT_TRUE(router->relayPermitted(addrH, frugal_iot.messages->setPath("loop/x")));
+}
+
 // Both fake uplinks down, at their usual costs, and the choice settled on none - with any hold-down
 // that causes run out, so the next test starts clean. Used at the end of every uplink test: an uplink
 // left up would drain the next test's messages out of outgoing before they are looked at.
@@ -374,6 +386,7 @@ void setup() {
   RUN_TEST(test_downstream_queue_limit);
   RUN_TEST(test_resubscribe_on_discovery);
   RUN_TEST(test_forget_node);
+  RUN_TEST(test_own_nodeid_refused);
   RUN_TEST(test_choice_lowest_cost);
   RUN_TEST(test_choice_route_beats_none);
   RUN_TEST(test_choice_hysteresis);
