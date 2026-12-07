@@ -99,8 +99,8 @@ void MqttMessageReceived(String &topicPath, String &payload) { // cant be consta
 // Run every 10ms TODO-25 and TODO-23 this should be MUCH longer ideally
 System_MQTT::System_MQTT(const char* hostname, const char* username, const char* password) 
 : System_Base("mqtt", "MQTT"), 
+  hostname(hostname), // Declared first now it is public - see mqtt.h
   client(1024,128),
-  hostname(hostname),
   ms(10),
   nextLoopTime(0), 
   password(password),
