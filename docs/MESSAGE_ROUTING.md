@@ -2,8 +2,9 @@
 
 Status: **reference**, started 2026-12-06. This is how routing is meant to work. When existing or new
 code differs from it, flag the difference: either it is an exception to add here, or the code needs
-changing. Rules name the code that implements them, checked against `main` at `9ca354f1`. Where
-there's no code yet, or the code does something else, the rule points to "Differences".
+changing. Rules name the code that implements them, checked against `main` at `9ca354f1`, and after
+Phase 1 (route cost and ESP-NOW) against `network-routing` at `69801b5c`. Where there's no code yet,
+or the code does something else, the rule points to "Differences".
 
 Examples use node `esp-1234` in project `lotus` of org `dev`.
 
@@ -26,6 +27,10 @@ Examples use node `esp-1234` in project `lotus` of org `dev`.
 - **Downstream:** from the broker, through any number of nodes, to a module.
 - **Link:** the medium a message travels over: WiFi, LoRa, ESP-NOW. MQTT and mDNS on the same WiFi
   are **one link**.
+- **Route cost:** what it costs to reach the broker from a node: the sum of the cost of each link on
+  the way (MQTT 1, ESP-NOW 2, LoRa 10), or 255 for no route.
+- **Relay:** on ESP-NOW, the node another node uses as its uplink. On LoRa the same role is the
+  **gateway**.
 - **Uplink:** a node's way upstream, over one link. One is active at a time, the one with the lowest
   route cost to the broker.
 - **Router:** a node's side of a link facing nodes that use it as their uplink: **nodes below**.
@@ -43,12 +48,12 @@ The most general come first. A rule lower down overrides those it names.
 
 | No | Rule | Implemented in |
 |---|---|---|
-| 1 | Upstream messages go out on the active uplink: the connected uplink with the lowest route cost to the broker | `System_Messages::sendOutgoingQueued` → `System_Message::queuedMessage` → `System_Messages::activeUplink`. See "Differences": the order is fixed today |
+| 1 | Upstream messages go out on the active uplink: the connected uplink with the lowest route cost to the broker (rules 30-32 say how it is chosen) | `System_Messages::sendOutgoingQueued` → `System_Message::queuedMessage` → `System_Messages::activeUplink`, chosen in `System_Messages::chooseUplink` |
 | 2 | Every upstream message a node sends, its own or relayed for a node below, is also looped back downstream (rule 3) | `System_Messages::send`, and `send(..., fromNode)` for relayed ones = `sendRemote` + `queueLoopback`. Exception: `OUT::sendWired` at QoS 2 does one or the other |
 | 3 | Downstream messages go to every module on the node, including its routers and peer links | `System_Messages::queueIncoming` (MQTT, LoRaMesher, mDNS, captive portal, serial) and `queueLoopback` → `dispatchIncomingQueued` → `System_Message::dispatch` → `System_Frugal::dispatch` → each `System_Group::dispatch` |
 | 4 | A router or peer link passes a message to every node that subscribed to it, except the node it came from (split horizon) | `System_Router::dispatch` (`match_topic`, skips `msg.fromNode`); queued and coalesced in `queueDownstream` |
 | 5 | A message is never passed to a peer over the link it arrived on: the peer is assumed to have had it from that link directly. *Overrides 4* | See "Differences": mDNS passes on only this node's own messages (`System_MDNS::dispatch` checks `isLoopback()`), which is stricter |
-| 6 | Messages from a node below, on any link, are relayed upstream (rule 1), after checking that they are in this org/project and that the node id is the one that address first claimed | `System_Router::upstreamFrom` → `relayPermitted` → `System_Messages::send(..., fromNode)`. LoRaMesher only so far: see "Differences" |
+| 6 | Messages from a node below, on any link, are relayed upstream (rule 1), after checking that they are in this org/project and that the node id is the one that address first claimed | `System_Router::upstreamFrom` → `relayPermitted` → `System_Messages::send(..., fromNode)`. LoRaMesher and ESP-NOW; not mDNS: see "Differences" |
 | 7 | A setting read from the file system is applied to its own module straight away. It is sent upstream (rule 1) only if it differs from the compiled default. *Overrides 3: own module only* | `System_Base::readConfigFromFS` (flag `MsgFromFS`); the module's `set/` handler echoes only on a change (`System_Message::maybeEcho`), and at boot "changed" means "not the default" |
 | 8 | A sensor reading is sent (rules 1 and 2) only when it changes. A wired output also sends it as a `set/` to its target | `OUTfloat::set` etc. (`changed()`) → `System_Messages::send`; `OUT::sendWired` |
 | 9 | A `set/` that changes a module's value is saved to the file system, unless it came from there. Readings arriving on a wired input are not saved | `System_Message::maybeWriteToFS` (skips `MsgFromFS`), via `maybeWriteToFSandEcho` in modules' `set/` handlers |
@@ -64,9 +69,33 @@ The most general come first. A rule lower down overrides those it names.
 | 23 | A router remembers what each node below subscribed to, and subscribes upstream for it (once per topic). The topic must be in this org/project | `System_Router::subscribeFrom` (`subscribesUpstream` true), `subscribePermitted`; duplicates dropped in `System_Messages::subscribe` |
 | 24 | A node using a peer as its uplink sends that peer all its subscriptions, including those of nodes below it. In the topology, B sends A its own `set/#` and C's. A, as B's uplink, subscribes upstream for them (rule 23) | See "Differences": not yet |
 | 25 | To a peer that is not its uplink, a node sends only subscriptions to that peer's own topics (its wired inputs from that peer), and its own `set/#`. The peer does not subscribe upstream for it. *Overrides 23* | Topics of the peer: `System_MDNS::notifyPeersOfSubscription` and `System_Messages::subscribeViaMdns`; `System_Router_MDNS` has `subscribesUpstream` false. The `set/#` part: see "Differences" |
-| 26 | A node resends all its subscriptions when its active uplink changes, or may have lost them | `System_Messages::reQueueSubscriptions`, called by LoRaMesher on a gateway change. Not yet on a change of uplink |
+| 26 | A node resends all its subscriptions when its active uplink changes, or may have lost them | `System_Messages::reQueueSubscriptions`, called by `chooseUplink` on a switch, by LoRaMesher on a gateway change, and by ESP-NOW on taking a relay or when the relay asks (`resubscribe`) |
 | 27 | A router or peer that may have lost a node's subscriptions asks for them again | Router: a node it holds no subscriptions for is asked to resubscribe (`System_Router` `resubscribePending`). mDNS: a new peer gets a `resubscribe` POST, and answers with `subscribeViaMdns` |
-| 28 | A router drops a node's subscriptions when the node has gone | `System_Router::forgetNode`, called for mDNS when a peer is lost. See "Differences" for LoRa and rewiring |
+| 28 | A router drops a node's subscriptions when the node has gone | `System_Router::forgetNode`, called for mDNS when a peer is lost, and by ESP-NOW for a node below not heard from for `SYSTEM_ESPNOW_CHILD_TIMEOUT_MS` (30 min; `expireChildren`). See "Differences" for LoRa and rewiring |
+
+## Route rules
+
+How a node picks its uplink, and what it tells the nodes below it. Phase 1 of the routing plan
+(`NETWORK_ROUTING_PHASE1_PLAN.md`) has the reasons.
+
+| No | Rule | Implemented in |
+|---|---|---|
+| 30 | A node's cost through an uplink is that link's cost plus the cost of the route behind it: the relay's or gateway's own cost. If there is no route behind it, or the sum would reach 255, it is 255 | `routeCost()` in `system/uplink.h`; each uplink's `cost()` |
+| 31 | The active uplink is the connected one with the lowest cost, a tie going to the one added first. An uplink with no route (255) is used only when nothing with a route is connected: it still reaches the node it is linked to (the LCD case) | `System_Messages::chooseUplink` |
+| 32 | A cheaper uplink takes over only once it has been cheaper for `SYSTEM_UPLINK_SWITCH_MS` (30 s). Losing the active one, or its route, switches at once, but nothing costlier than the route just lost is taken for `SYSTEM_UPLINK_HOLDDOWN_MS` (5 s), long enough for nodes below to hear there is no route through here. *Overrides 31* | `System_Messages::chooseUplink` (`holdingDown`) |
+| 33 | A router tells each node below its own cost, hops and nodeid (`route` = `<cost> <hops> <nodeid>`), when it first hears from it and again whenever any of them changes. A node that loses its route says so at once | `System_Router::loop` (`routeTold`); ESP-NOW sends it as a route advert, LoRaMesher as a `route` frame |
+| 34 | A node takes a relay only if the relay's cost is lower than the node's own would be without it, or the node has no route at all. Of several, the lowest cost wins, then the strongest signal | `advertChooseRelay` (`system/advert.cpp`), given `System_ESPNow::ownCostWithoutUs` |
+| 35 | A relay answers a probe from any node of its project, unless it is not relaying, is full, is itself searching, or the probe is from the relay it is going up through. *With 34, this is what stops two nodes with no route choosing each other* | `System_ESPNow::handleAdvert` (`ADVERT_PROBE`) |
+| 36 | A node drops its relay when `SYSTEM_ESPNOW_FAILS` (5) sends in a row get no ack over at least `SYSTEM_ESPNOW_FAIL_MS` (3 s), when the relay starts sending up through it (a loop of two), or once it has a cheaper way up without it. It then searches again | `System_ESPNow::relayFailed`, `handle`, `dropRelayIfNotNeeded` |
+| 37 | Downstream frames are accepted only from the node's own relay or gateway | `System_ESPNow::handle` (`fromRelay`). LoRaMesher: see "Differences" |
+| 38 | A router refuses a topic that claims to be from its own node: such a message has been round a loop. *Adds to 6* | `System_Router::relayPermitted` |
+| 39 | A node publishes its active uplink, cost and hops (`frugal_iot/uplink`, `cost`, `hops`, retained) once it has an uplink, and again whenever they change | `System_Messages::publishRoute` |
+
+On ESP-NOW a node finds a relay by sending a probe on each channel in turn and listening for answers;
+the relay's answer carries its cost, hops, channel and room for more nodes. Only nodes that relay
+answer: by default those on `Power_Loop`, as the other power modes turn the radio off, and
+`set/espnow/relay` overrides it. A relay with nodes below it refuses any sleep that turns its radio
+off, and a node refuses to sleep in the middle of a search.
 
 ## How the rules combine
 
@@ -117,10 +146,6 @@ The most general come first. A rule lower down overrides those it names.
 
 Items to resolve: either the rule changes, or the code does.
 
-- **Route cost (rule 1).** Today it's a fixed order: MQTT 0, LoRaMesher 1. Phase 1 makes it a cost
-  that adds up along the path, and each uplink reports what's behind it. LoRaMesher's cost can't be
-  fixed either: its gateway might itself be on GSM, so the gateway has to advertise its own cost
-  over LoRa.
 - **Arrival link (rule 5).** mDNS passes on only this node's own messages, which is stricter than
   rule 5. To apply rule 5, a message needs to record the link it arrived on. Today it records only
   the protocol (`MsgFromMQTT`, `MsgFromMDNS`), so MQTT and mDNS have to be marked as the same WiFi
@@ -141,12 +166,12 @@ Items to resolve: either the rule changes, or the code does.
   The fix should apply settings to modules at once, which is local and needs no queue, and send
   only the echoes upstream as non-urgent, without queueing them all in memory. To decide later:
   better fixes may come with Phase 1.
+- **Downstream from the gateway only (rule 37).** A LoRaMesher node accepts any frame marked
+  downstream, whichever node sent it. ESP-NOW checks it came from the relay.
 - **Coalescing a shared topic.** `System_Messages::sendRemote` matches on topic alone. So a gateway
   relaying discovery for two nodes at once (`dev/lotus` = `C`, then `dev/lotus` = `D`) replaces C's
   with D's, and C's is lost.
-- **Resending on an uplink change (rule 26).** Only LoRaMesher calls `reQueueSubscriptions`.
-  Phase 1's uplink choice will call it on every change.
 - **Dropping subscriptions (rule 28).**
-  - LoRa never drops a node's subscriptions.
+  - LoRa never drops a node's subscriptions. ESP-NOW does, after 30 minutes without hearing from it.
   - Rewiring an input doesn't unsubscribe its old topic (TODO in `IN::wireFrom`).
   - There is no unsubscribe message on any link.

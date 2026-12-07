@@ -355,7 +355,18 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
    - Publish `frugal_iot/uplink` (link type and parent nodeid), `frugal_iot/cost` and
      `frugal_iot/hops`.
    - Add schema entries in `modules.yaml` in frugal-iot-client, so the dashboard can show them.
-7. **Docs:** MESSAGE_ROUTING.md (rule 1's difference resolved; add the ESP-NOW rules), CLAUDE.md's
+7. **Docs - done 2026-12-07.** As built:
+   - MESSAGE_ROUTING.md: rules 1, 6, 26 and 28 now name the Phase 1 code, and their "Differences"
+     are gone or narrowed; new "Route rules" 30-39 (cost, choice, hysteresis and hold-down, `route`
+     to nodes below, relay choice and answering, dropping a relay, downstream from the relay only,
+     the own-nodeid refusal, publishing the route). Found writing them: LoRaMesher accepts a frame
+     marked downstream from any node, not only its gateway - added to "Differences".
+   - CLAUDE.md's Routing section rewritten for route cost and ESP-NOW.
+   - `examples/espnow`: one sketch, relay envs `c3_pico` and `nodemcu-32s`, leaf env
+     `c3_pico_leaf` (Power_Deep, an SHT, no WiFi). Built against the working tree, not yet on
+     hardware. No `platform.h` yet, as that is generated at release.
+   - The wiki.
+   Was: MESSAGE_ROUTING.md (rule 1's difference resolved; add the ESP-NOW rules), CLAUDE.md's
    Routing section, the wiki, and an example sketch showing a relay and a node below it.
 
 ## Tests
