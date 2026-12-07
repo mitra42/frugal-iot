@@ -54,11 +54,26 @@ From the Arduino 3.x→4.0 and ESP-IDF 5.x→6.0 migration guides, checked again
 
 | Library | Risk | Check |
 |---|---|---|
-| **OneWireNg** (`pstolarz`) | **0.14.1 does not build on 4.0** - open issue 2026-12-02, fixed on its master, not released | Pin to the master commit for the branch, or wait for 0.14.2. **Merge blocker** for `main`, since `library.json` and `library.properties` must name a released version for Library Manager users |
+| **OneWireNg** (`pstolarz`) | ~~0.14.1 does not build on 4.0~~ - **0.14.2 builds on 4.0** (checked 2026-12-07, see "Found so far") | `library.json` (`^0.14.2`) and `library.properties` (`>=0.14.2`) already ask for it. No longer a merge blocker |
 | **AsyncTCP / ESPAsyncWebServer** (`ESP32Async`) | Captive portal, mDNS. AsyncTCP 3.6.0/3.6.1 (Nov 2026) refactored, and 3.6.0 boot-looped | Build and run the portal; take 3.6.1 or later |
-| **LoRaMesher** (upstream, or `mitra42` fork) | Its `extra_script.py` crashed on espressif32 8.0.0; it sits on **RadioLib, which released 8.0.0 with breaking API changes** (2026-11-07) | Build `ttgo`, `t3s3`, `heltec`; check which RadioLib LoRaMesher pins |
+| **LoRaMesher** (upstream, or `mitra42` fork) | Its `extra_script.py` crashed on espressif32 8.0.0; it sits on **RadioLib, which released 8.0.0 with breaking API changes** (2026-11-07). Upstream main (`5bc0741`) pins RadioLib `^7.1.2`, so 8.0.0 is not pulled in, and builds on 4.0 for a Heltec V3 (2026-12-07) | Still build `ttgo`, `t3s3`; watch for LoRaMesher moving to RadioLib 8 |
 | Adafruit SSD1306 / SSD1327 / GFX / BusIO | Low | Build the OLED boards |
 | MQTT (256dpi), ModbusMaster, hd44780, TinyGPSPlus, Button2, HX711, DHTNEW, BH1750 | Low - plain Arduino APIs | Build `examples/all` |
+
+## Found so far
+
+2026-12-07, from the network-routing branch rather than `arduino-4`: a scratchpad copy of the demo
+with `platform_esp32` pointed at `61.04.00` (Arduino 4.0.0), building against the `network-routing`
+working tree. Nothing else in the plan has been done.
+
+| Env | Result |
+|---|---|
+| `c3_pico_espnow` (C3, ESP-NOW, no LoRa) | Builds, no warnings from the library. 76.1% of `min_spiffs` by PlatformIO's line (which reads low on RISC-V), `firmware.bin` 1,508,320 bytes |
+| `heltec_gateway_espnow` (S3, LoRa + ESP-NOW) | Builds, no warnings at all. 49.0% of `default_8MB` |
+
+- OneWireNg 0.14.2 was installed and compiled; LoRaMesher came in at `5bc0741` with RadioLib 7.x.
+- Not yet compared with the same envs on `55.03.313`, so nothing yet on flash growth (step 6).
+- Not run on hardware.
 
 ## Steps
 

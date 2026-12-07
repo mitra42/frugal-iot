@@ -426,6 +426,11 @@ USB charger whenever it doesn't need logging; each test says which one that is.
 5. **Sleeping leaf.**
    - Boards: the C3 on `Power_Deep` as an ESP-NOW node below B.
    - Check: readings arrive, and `set/` messages reach it in its wake window.
+   - **Expiry of a node below, checked 2026-12-07**: a gateway built with
+     `SYSTEM_ESPNOW_CHILD_TIMEOUT_MS=180000` forgot the C3 three minutes to the second after it was
+     unplugged, with its subscriptions. A first try at the real 30 minutes showed nothing, but that
+     capture lost two stretches of serial output (10 and 15 minutes, seen as jumps in LoRaMesher's
+     clock), one of them over the moment it was due - so capture every line with its own timestamp.
    - **Passed 2026-12-07**, with the C3 directly below Heltec A (gateway on MQTT) rather than below B:
      readings arrive, and an LED `set/` from the dashboard reached it in its wake window - once the
      relay stopped applying it to itself (see step 7).
@@ -433,6 +438,10 @@ USB charger whenever it doesn't need logging; each test says which one that is.
 ## Done when
 
 - Steps 1-7 are complete. The tests pass on the C3 Pico, and everything builds on 3.3.13 and 4.0.
+  4.0 checked 2026-12-07 in a scratchpad copy of the demo on pioarduino `61.04.00` (Arduino 4.0.0):
+  `c3_pico_espnow` (76.1% of `min_spiffs`) and `heltec_gateway_espnow` (LoRa + ESP-NOW, 49.0%) both
+  build with no warnings. OneWireNg 0.14.2 builds there, and LoRaMesher pins RadioLib `^7.1.2`, so
+  RadioLib 8 does not reach it - both were listed as 4.0 risks in ARDUINO_4_PLAN.md.
 - Hardware checks 1-5 pass.
 - Mitra has decided whether 1b (AP relaying) is still needed. If it is, it gets its own plan.
 
