@@ -223,11 +223,20 @@ class PlatformIOConverter:
         return out
 
     def env_flags(self, env_name: str) -> List["Flag"]:
-        """The env's build_flags as #defines, first occurrence of each kept."""
+        """The env's build_flags as #defines, first occurrence of each kept, less any -D its
+        build_unflags removes. That is how an example turns a flag on for every board but a few,
+        e.g. SYSTEM_ESPNOW_WANT, which is ESP32 only, unflagged on the ESP8266 envs - without
+        this, the flag would land in platform.h's shared block and the Arduino IDE would build
+        ESP8266 with it. Matched as PlatformIO's ProcessUnFlags does: "-D X" removes X whatever
+        its value, "-D X=1" only X=1. Commented-out unflags are ignored, as PlatformIO does."""
+        unflags = [u for u in self.flags_of(f"env:{env_name}", 'build_unflags', env_name)
+                   if not u.commented]
         flags = []
         keys = set()
         for flag in self.flags_of(f"env:{env_name}", 'build_flags', env_name):
-            if flag.key not in keys:
+            removed = (not flag.commented) and any(
+                u.name == flag.name and (u.value is None or u.value == flag.value) for u in unflags)
+            if (not removed) and (flag.key not in keys):
                 keys.add(flag.key)
                 flags.append(flag)
         return flags

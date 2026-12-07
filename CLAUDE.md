@@ -18,7 +18,10 @@ Each example directory contains a `platform.h` file alongside the `.ino`. This f
 `-D`**: each `[env:]`'s `build_flags` with every `${common.x}` reference followed and `extends =`
 honoured, as `#define` lines - a commented-out `;-D` as `// #define`, so a user can switch it on -
 inside an `#if` on that board's `ARDUINO_*` macro. Flags every env shares are written once at the
-top. Nothing else from the `.ini` (`lib_deps`, `platform`, `board`, the prose) is copied in: the
+top. A `-D` in the env's `build_unflags` is left out, matched as PlatformIO does (`-D X` drops X
+whatever its value, `-D X=1` only that), which is how an example turns a flag on for every board
+but a few: `SYSTEM_ESPNOW_WANT` is in `build_flags_library` and `build_unflags_esp8266` takes it
+off the ESP8266 envs, as `system/espnow.h` `#error`s there. Nothing else from the `.ini` (`lib_deps`, `platform`, `board`, the prose) is copied in: the
 first version echoed the whole file as comments, which made a 400-line `platform.h` nobody could
 follow and leaked `build_flags_loramesher` onto every board.
 
