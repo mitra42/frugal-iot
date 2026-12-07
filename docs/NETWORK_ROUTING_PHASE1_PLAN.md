@@ -451,6 +451,21 @@ USB charger whenever it doesn't need logging; each test says which one that is.
    - Check: the C3's readings reach the broker and a `set/` reaches it.
    - Then take A off the WiFi. Check: B and the C3 go to "no route" with no loop, and recover when A
      is back.
+   - **First run, 2026-12-07.** B (WiFi, but built with no broker; also a LoRa node of A) took A as
+     its ESP-NOW relay at cost 3, and the C3 B at cost 5; the C3's readings reached the broker and an
+     LED `set/` reached it. A was taken off the broker by setting its MQTT hostname to an unknown host
+     over serial (not the WiFi, which would have cut this session off). Two faults:
+     - **A loop for 47 s.** A kept the LoRa gateway role for `SYSTEM_LORAMESHER_MQTTWAIT` (then 60 s)
+       after losing MQTT. B, never told A's cost over LoRa (A held its subscriptions on ESP-NOW only),
+       took it to be on MQTT and went to LoRa at cost 11; A, with no route, then took B as its ESP-NOW
+       relay. Costs counted up (13, 23, 25) until A dropped the role. Messages did not go round: B
+       refused its own coming back (rule 38). Fixed by cutting the grace to 3 s (Mitra), checked from
+       `loop()`.
+     - **No way back to the cheaper route.** Once A was back, B stayed on LoRa (11) rather than ESP-NOW
+       (3): a relay with nodes below and a route never searched. Now it searches every
+       `SYSTEM_ESPNOW_RESEARCH_MS` (10 min) while a relay could be cheaper.
+     - Also: the C3 had the test suite's settings on its LittleFS (a hysteresis wired to its LED), so it
+       sent `set/ledbuiltin/on` every wake - erase a board's flash after `pio test`.
 5. **Sleeping leaf.**
    - Boards: the C3 on `Power_Deep` as an ESP-NOW node below B.
    - Check: readings arrive, and `set/` messages reach it in its wake window.

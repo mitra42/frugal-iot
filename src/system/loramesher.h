@@ -101,7 +101,7 @@ class System_LoraMesher : public System_Base {
     void statusLines(Print* out, bool full) override;
 
   protected:
-    unsigned long lostMQTTat;
+    unsigned long lostMQTTat = 0;
     bool initialize(); // Try and create the LoraMesher instance
     void setup() override;
     void loop() override;

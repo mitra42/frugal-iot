@@ -583,8 +583,10 @@ uint8_t System_ESPNow::ownCostWithoutUs() {
 }
 
 /* Search only when there is no relay, and one could do better than what we have: anything with no
- * route, but not MQTT. A node with nodes below it and a route stays put - a search hops the channel
- * under them.
+ * route, but not MQTT. A node with nodes below it and a route searches only every
+ * SYSTEM_ESPNOW_RESEARCH_MS, as a search hops the channel under them (unless its station is connected,
+ * when it probes only its own channel). It used never to, so a relay that had fallen back to LoRa
+ * stayed there after an ESP-NOW route costing 3 came back (hardware check 4, 2026-12-07).
  */
 /* The startup wait gives MQTT the chance to come up first, so a node with WiFi does not take a relay
  * it is about to drop. Not after a deep-sleep wake on a node whose last uplink was ESP-NOW: MQTT was
@@ -596,7 +598,7 @@ bool System_ESPNow::wantSearch() {
   const bool settled = (millis() >= SYSTEM_ESPNOW_STARTUP_MS) || (System_Power::wokeFromDeepSleep() && rtcUsedESPNow);
   return !relayValid && settled
     && (c > routeCost(SYSTEM_COST_ESPNOW, SYSTEM_COST_MQTT))
-    && ((c >= SYSTEM_ROUTE_NONE) || children.empty());
+    && ((c >= SYSTEM_ROUTE_NONE) || children.empty() || ((millis() - lastSearchAt) >= SYSTEM_ESPNOW_RESEARCH_MS));
 }
 
 /* Found on hardware, 2026-12-06: a gateway booted before its MQTT was up, had no route, and took a
@@ -627,6 +629,7 @@ void System_ESPNow::searchLoop(const unsigned long now) {
       searchChannel = searchStaConnected ? homeChannel : 1;
       searchLast = searchStaConnected ? homeChannel : 13;
       searching = true;
+      lastSearchAt = now;
       Serial.print(F("ESP-NOW: searching for a relay, channels ")); Serial.print(searchChannel);
       Serial.print(F("-")); Serial.println(searchLast);
       probeOn(searchChannel, now);

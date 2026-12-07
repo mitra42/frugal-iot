@@ -2675,6 +2675,12 @@ each wake. Things worth knowing:
   any discovery packet asks again), so a forgotten node that wakes gets them back. `lastHeard` is
   set and read under `routerLock` - see the ESP-NOW expiry wrap below (`test_expire_nodes`,
   `test_resubscribe_on_any_message`).
+- **A LoRa gateway drops the role 3 s after losing MQTT** (`SYSTEM_LORAMESHER_MQTTWAIT`, was 60 s),
+  checked from `loop()` while it has the role and no MQTT. A LoRa node takes its gateway to be on MQTT
+  until told otherwise, and is only told if the gateway holds its subscriptions - not when it went up
+  another way - so a gateway keeping the role made a loop in hardware check 4 (2026-12-07).
+- **A relay with nodes below and a route still searches**, every `SYSTEM_ESPNOW_RESEARCH_MS` (10 min),
+  while a relay could be cheaper - so one that fell back to LoRa returns to a cheaper ESP-NOW route.
 - **Every node's discovery is one topic**, `org/project` with the nodeid as payload, so
   `System_Messages::sendRemote` replaces a queued one only for the same nodeid. A relay's own and its
   node's used to replace each other (`test_discovery_not_coalesced`).

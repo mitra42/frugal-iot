@@ -59,6 +59,9 @@
 #ifndef SYSTEM_ESPNOW_SEARCH_MAX_MS
   #define SYSTEM_ESPNOW_SEARCH_MAX_MS 900000  // ... up to this
 #endif
+#ifndef SYSTEM_ESPNOW_RESEARCH_MS
+  #define SYSTEM_ESPNOW_RESEARCH_MS 600000    // A relay with nodes below and a dearer route looks for a cheaper relay this often
+#endif
 #ifndef SYSTEM_ESPNOW_STARTUP_MS
   #define SYSTEM_ESPNOW_STARTUP_MS 20000      // No search this soon after boot - MQTT may be about to come up
 #endif
@@ -177,6 +180,7 @@ class System_ESPNow : public System_Base {
     uint8_t homeChannel = 0;              // To go back to if nothing is found
     unsigned long windowStart = 0;
     unsigned long nextSearchAt = 0;       // 0 = now
+    unsigned long lastSearchAt = 0;       // millis() the last search began - see wantSearch
     unsigned long searchBackoff = SYSTEM_ESPNOW_SEARCH_MS;
     std::vector<System_AdvertHeard> heard;
     uint8_t ownCostWithoutUs();           // This node's cost if not through ESP-NOW

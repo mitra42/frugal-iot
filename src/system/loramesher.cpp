@@ -398,8 +398,14 @@ void System_LoraMesher::setup() {
 // Have to be a bit careful with this, MQTT goes on and off frequently, but router tables
 // are updated slowly (minute?) so do not want to flap them. Also sleep can switch WiFi off. 
 // Best strategy probably to turn on quickly, but be slow to turn off only if MQTT doesn't come back
+// "Slow" is now 3 s, not a minute. LoRa nodes take a gateway to be on MQTT, so while one keeps the role
+// without MQTT they send to it at a cost it no longer has (rule 30). In hardware check 4 (2026-12-07) a
+// LoRa node went to a gateway that had lost MQTT, the gateway took that node as its ESP-NOW relay, and
+// the two made a loop until the role went 60 s later. MQTT glitches seen are about 1 s. The tables were
+// quicker than feared: nodes lost the gateway the second it dropped the role, and had it back 13 s
+// after it took it again; their messages wait in outgoing meanwhile.
 #ifndef SYSTEM_LORAMESHER_MQTTWAIT
-  #define SYSTEM_LORAMESHER_MQTTWAIT 60000 // Allow it to be down for up to a minute before dropping gateway
+  #define SYSTEM_LORAMESHER_MQTTWAIT 3000 // Ride out a glitch of MQTT, no more - see above
 #endif
 
 void System_LoraMesher::periodically() {
@@ -555,6 +561,11 @@ void System_LoraMesher::loop() {
     Serial.println(F("LoRaMesher gateway asked for subscriptions, resending"));
     frugal_iot.messages->reQueueSubscriptions();
   }
+  // A gateway that has lost MQTT drops the role SYSTEM_LORAMESHER_MQTTWAIT later - checked here, not
+  // only in periodically(), as a cycle (10 s or more) is far longer than that
+  if (isGateway() && !frugal_iot.mqtt->connected()) {
+    checkRole();
+  }
   router->expireNodes(SYSTEM_LORAMESHER_NODE_TIMEOUT_MS);
   router->loop();
 }
@@ -706,8 +717,8 @@ LoraMesherMode System_LoraMesher::checkRole() {
       }
     #endif
     if (frugal_iot.mqtt->connected() /* && in_network()*/) { // Only marks gateway if both connected and Lora Network running
+      lostMQTTat = 0; // Also after a glitch shorter than SYSTEM_LORAMESHER_MQTTWAIT, or the next one would drop the role at once
       if (!isGateway()) {
-        lostMQTTat = 0;
         #ifdef SYSTEM_LORAMESHER_DEBUG
           Serial.println(F("Adding gateway role"));
         #endif
