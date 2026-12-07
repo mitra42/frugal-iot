@@ -316,8 +316,11 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
    Add `MsgFromESPNow`. Tests through the fake link where they make sense, since the router logic is
    Phase 0's.
 5. **Relay power and limits - done 2026-12-06** (on hardware: a C3 on `Power_Deep` goes straight back
-   to its relay on every wake, from RTC memory, and its readings get through; the sleep veto, the
-   `espnow/relay` setting and the 30-minute liveness timeout are not yet checked on hardware).
+   to its relay on every wake, from RTC memory, and its readings get through). Checked on hardware
+   2026-12-07, after the fixes below: the sleep veto (a `Power_Deep` relay, LoRa left out of the build
+   so it could not hold it awake, logged "sleep refused by espnow" while the C3 was below it, and
+   slept every cycle once the C3 was gone); `espnow/relay` both ways; and expiry of a node below
+   (with the timeout cut to 3 minutes - see hardware check 5).
    Found on the way: a leaf back on its relay sent its queued messages before the radio was ready,
    got five failures in milliseconds and dropped a good relay - so failures must also span
    `SYSTEM_ESPNOW_FAIL_MS` (3 s), and WiFi still starting counts as busy.
@@ -335,6 +338,10 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
    acks a frame in the radio, so it saw no failures. A relay now tells a node it will not take, and
    every node below when relaying goes off, with a route advert whose relaying flag is clear; the
    node drops it and searches (MESSAGE_ROUTING.md rule 36a).
+   The same test showed a leaf with no WiFi losing a good relay a second after taking it: its
+   periodic WiFi scan hops every channel and leaves the radio where it ended, so every send failed
+   (84 in 3 s) until it dropped the relay and searched again. `loop()` now puts the radio back on the
+   relay's channel whenever the station is not connected and nothing is scanning or searching.
    Was: **Relay power and limits.**
    - Relaying defaults by power mode, with the setting to override.
    - A relay with nodes below refuses sleep that turns the radio off (`okToSleep`).

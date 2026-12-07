@@ -340,6 +340,16 @@ void System_ESPNow::loop() {
     for (const Rx& r : todo) {
       handle(r);
     }
+    /* Back on the relay's channel after anything moved us off it. A WiFi scan hops every channel and
+     * leaves the radio where it ended, and a node with no WiFi of its own - the usual leaf - rescans
+     * every so often, so after one every send to the relay failed until enough had failed to drop it
+     * and search again (found 2026-12-07: 84 failures in the 3 s after a scan). Not while the station
+     * is connected (its AP sets the channel, and the relay was found on it), nor while scanning or
+     * searching, which move the channel themselves. */
+    if (relayValid && relayChannel && !searching && !radioBusy() && !frugal_iot.wifi->connected()
+        && (currentChannel() != relayChannel)) {
+      esp_wifi_set_channel(relayChannel, WIFI_SECOND_CHAN_NONE);
+    }
     /* millis() afresh, not now: handle() above has just set lastHeard to a millis() later than now,
      * and now - lastHeard would wrap to ~49 days, so a node was forgotten each time it was heard from
      * - with its subscriptions, so nothing could reach it (found on hardware, 2026-12-07). */

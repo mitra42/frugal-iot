@@ -2642,6 +2642,9 @@ each wake. Things worth knowing:
 - **Dropping the relay**: `SYSTEM_ESPNOW_FAILS` (5) sends in a row with no ack, spread over at least
   `SYSTEM_ESPNOW_FAIL_MS` (3 s) and not counting a radio that is still scanning or connecting
   (`radioBusy()`); the relay sending up through us (a loop of two); or a cheaper uplink without it.
+- **A WiFi scan moves the channel**, and a node with no WiFi of its own rescans now and then, so
+  `loop()` puts the radio back on `relayChannel` when the station is not connected and nothing is
+  scanning or searching. Without it a leaf lost its relay after every scan (found 2026-12-07).
 - **A refused node is told**: ESP-NOW acks every frame in the radio, so a relay that will not take
   a node (not relaying, full, or relaying just switched off) sends it a route advert with the
   relaying flag clear (`refuse()`), and the node drops it. Without that, `espnow/relay 0` left every
