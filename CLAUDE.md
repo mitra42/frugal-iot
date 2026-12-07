@@ -2663,6 +2663,22 @@ each wake. Things worth knowing:
   cut the prefix's length off any topic, and every nodeid in a project is the same length, so a relay
   took a `set/` meant for a node below as its own (fixed 2026-12-07, `test_set_for_other_node_not_applied`).
 
+- **A relay speaks for several node ids**, so `relayPermitted()` lets one address claim more than one
+  (`System_RouterNode::nodeid`, then `relayed`), while each id still belongs to one address until
+  `forgetNode()` releases it. It was one id per address, from when a LoRa node was always a leaf, and
+  a gateway then refused everything a LoRa node relayed for its ESP-NOW nodes (hardware check 3,
+  2026-12-07, `test_relay_released_on_forget`). So a node that moves relay is refused until the old
+  one is forgotten.
+- **LoRa forgets silent nodes too**: `System_Router::expireNodes(SYSTEM_LORAMESHER_NODE_TIMEOUT_MS)`
+  (2 hours, long for nodes that sleep an hour or more), from `System_LoraMesher::loop()`. A node the
+  router holds no subscriptions for is asked for them by its first message (once until it sends one;
+  any discovery packet asks again), so a forgotten node that wakes gets them back. `lastHeard` is
+  set and read under `routerLock` - see the ESP-NOW expiry wrap below (`test_expire_nodes`,
+  `test_resubscribe_on_any_message`).
+- **Every node's discovery is one topic**, `org/project` with the nodeid as payload, so
+  `System_Messages::sendRemote` replaces a queued one only for the same nodeid. A relay's own and its
+  node's used to replace each other (`test_discovery_not_coalesced`).
+
 See `examples/espnow` for a relay and a node below it.
 
 **`System_Router`** is everything about serving nodes below that is not about the radio: a node table

@@ -124,8 +124,12 @@ void System_Messages::sendRemote(const String topicPath, const String payload, b
   // queued subscription to it. Matching a subscription folded the value into it, and the value was
   // never sent: e.g. a gateway relaying a node's reading up before a subscription to that reading
   // (from another node, or a wired input here) had gone. Found by test_router on network-routing.
+  // The discovery topic, org/project, is shared by every node, with the nodeid as the payload, so
+  // there only the same node's is replaced. Otherwise a relay's own discovery and a node's below it
+  // replaced each other, and only one got sent (seen on hardware check 3).
+  const bool sharedTopic = (topicPath == (frugal_iot.org + "/" + frugal_iot.project));
   for(System_Message& sm: outgoing) {
-    if (!sm.isSubscription() && (sm.topicPath == topicPath)) {
+    if (!sm.isSubscription() && (sm.topicPath == topicPath) && (!sharedTopic || (sm.payload == payload))) {
       #ifdef SYSTEM_MESSAGE_DEBUG
         Serial.print(F("Updating queued ")); Serial.print(topicPath); Serial.print(" "); Serial.print(sm.payload); Serial.print("->"); Serial.println(payload);
       #endif

@@ -67,6 +67,15 @@
   #define SYSTEM_LORAMESHER_TXQUEUE_MAX 2
 #endif
 
+/* A node below not heard from for this long is forgotten, with its subscriptions and its node ids
+ * (System_Router::expireNodes), so a node that moves to another LoRa relay is not refused for ever.
+ * Long, for nodes that sleep an hour or more: one that comes back is asked for its subscriptions,
+ * but a set/ sent while it was forgotten is not kept for it. Rule 28.
+ */
+#ifndef SYSTEM_LORAMESHER_NODE_TIMEOUT_MS
+  #define SYSTEM_LORAMESHER_NODE_TIMEOUT_MS 7200000 // 2 hours
+#endif
+
 #ifndef SYSTEM_LORAMESHER_MAXMESSAGESIZE
   #define SYSTEM_LORAMESHER_MAXMESSAGESIZE 128
 #endif
@@ -546,6 +555,7 @@ void System_LoraMesher::loop() {
     Serial.println(F("LoRaMesher gateway asked for subscriptions, resending"));
     frugal_iot.messages->reQueueSubscriptions();
   }
+  router->expireNodes(SYSTEM_LORAMESHER_NODE_TIMEOUT_MS);
   router->loop();
 }
 

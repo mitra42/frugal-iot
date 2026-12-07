@@ -374,7 +374,10 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
      the own-nodeid refusal, publishing the route). Found writing them: LoRaMesher accepts a frame
      marked downstream from any node, not only its gateway. Fixed (Mitra, 2026-12-07): any downstream
      frame not from `gatewayNodeAddress` is now dropped, with a message, as `resubscribe` and `route`
-     already were. Builds; not yet checked on LoRa hardware.
+     already were. Checked on hardware the same day (two Heltec V3.2s, `heltec_gateway` and
+     `heltec_node`): an LED `set/` from the dashboard reached the node over LoRa and was taken as from
+     its gateway, and the gateway did not apply it to itself - so the frame's source is the
+     gateway's address, as the check assumes.
    - Found on hardware afterwards (2026-12-07), the first `set/` from the dashboard to the ESP-NOW leaf:
      it reached the leaf, but the relay applied it to itself too - saved `ledbuiltin.on` and echoed it
      as its own. `System_Message::parse()` cut this node's prefix off every topic without checking it
@@ -429,6 +432,19 @@ USB charger whenever it doesn't need logging; each test says which one that is.
    - Check: the C3's readings reach the broker through B and A, and a `set/` from the dashboard
      reaches the C3. B's cost is 11, the C3's 13.
    - USB: B and C3 logged; A on a charger.
+   - **First run, 2026-12-07**: the C3 took B as its relay (cost 13, 3 hops), and B sent its readings
+     on over LoRa, about one message per 13.5 s slot (rule 10). A `set/` from the dashboard reached
+     the C3 through A and B in its next wake. But none of the C3's readings reached the broker: A
+     bound B's LoRa address to B's own nodeid and refused everything B relayed. A LoRa node had
+     always been assumed to be a leaf. Fixed by letting one address claim several node ids, released
+     by `forgetNode()`. Also found: B's queue replaced its own discovery message with the C3's and back
+     again, as both are on `org/project`. Fixed in `sendRemote`.
+   - **Passed 2026-12-07** with both fixes: A logged "address D3B8 also relays for esp32-3c7ab8",
+     and the C3's battery reading reached the broker through B and A. B's queue now keeps its own
+     discovery and the C3's apart. It passed again after A was restarted (to add the LoRa expiry,
+     `System_Router::expireNodes`, 2 hours): B's and the C3's subscriptions came back to A
+     within a minute. A's MQTT connection dropped once for a second at 16:40, telling B "no route"
+     and then route 1 again; cause not found, as with the "Missing or Wrong packet" seen earlier.
 4. **ESP-NOW chain.**
    - Boards: Heltec A on WiFi and MQTT, relaying on ESP-NOW; Heltec B with no WiFi, an ESP-NOW node
      of A and relaying; C3 with no WiFi, an ESP-NOW node of B.

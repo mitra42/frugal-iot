@@ -53,7 +53,7 @@ The most general come first. A rule lower down overrides those it names.
 | 3 | Downstream messages go to every module on the node, including its routers and peer links | `System_Messages::queueIncoming` (MQTT, LoRaMesher, mDNS, captive portal, serial) and `queueLoopback` → `dispatchIncomingQueued` → `System_Message::dispatch` → `System_Frugal::dispatch` → each `System_Group::dispatch` |
 | 4 | A router or peer link passes a message to every node that subscribed to it, except the node it came from (split horizon) | `System_Router::dispatch` (`match_topic`, skips `msg.fromNode`); queued and coalesced in `queueDownstream` |
 | 5 | A message is never passed to a peer over the link it arrived on: the peer is assumed to have had it from that link directly. *Overrides 4* | See "Differences": mDNS passes on only this node's own messages (`System_MDNS::dispatch` checks `isLoopback()`), which is stricter |
-| 6 | Messages from a node below, on any link, are relayed upstream (rule 1), after checking that they are in this org/project and that the node id is the one that address first claimed | `System_Router::upstreamFrom` → `relayPermitted` → `System_Messages::send(..., fromNode)`. LoRaMesher and ESP-NOW; not mDNS: see "Differences" |
+| 6 | Messages from a node below, on any link, are relayed upstream (rule 1), after checking that they are in this org/project and that no other address has claimed the node id. One address may claim several - a relay speaks for the nodes below it - and forgetting the address releases them | `System_Router::upstreamFrom` → `relayPermitted` → `System_Messages::send(..., fromNode)`. LoRaMesher and ESP-NOW; not mDNS: see "Differences" |
 | 7 | A setting read from the file system is applied to its own module straight away. It is sent upstream (rule 1) only if it differs from the compiled default. *Overrides 3: own module only* | `System_Base::readConfigFromFS` (flag `MsgFromFS`); the module's `set/` handler echoes only on a change (`System_Message::maybeEcho`), and at boot "changed" means "not the default" |
 | 8 | A sensor reading is sent (rules 1 and 2) only when it changes. A wired output also sends it as a `set/` to its target | `OUTfloat::set` etc. (`changed()`) → `System_Messages::send`; `OUT::sendWired` |
 | 9 | A `set/` that changes a module's value is saved to the file system, unless it came from there. Readings arriving on a wired input are not saved | `System_Message::maybeWriteToFS` (skips `MsgFromFS`), via `maybeWriteToFSandEcho` in modules' `set/` handlers |
@@ -70,8 +70,8 @@ The most general come first. A rule lower down overrides those it names.
 | 24 | A node using a peer as its uplink sends that peer all its subscriptions, including those of nodes below it. In the topology, B sends A its own `set/#` and C's. A, as B's uplink, subscribes upstream for them (rule 23) | See "Differences": not yet |
 | 25 | To a peer that is not its uplink, a node sends only subscriptions to that peer's own topics (its wired inputs from that peer), and its own `set/#`. The peer does not subscribe upstream for it. *Overrides 23* | Topics of the peer: `System_MDNS::notifyPeersOfSubscription` and `System_Messages::subscribeViaMdns`; `System_Router_MDNS` has `subscribesUpstream` false. The `set/#` part: see "Differences" |
 | 26 | A node resends all its subscriptions when its active uplink changes, or may have lost them | `System_Messages::reQueueSubscriptions`, called by `chooseUplink` on a switch, by LoRaMesher on a gateway change, and by ESP-NOW on taking a relay or when the relay asks (`resubscribe`) |
-| 27 | A router or peer that may have lost a node's subscriptions asks for them again | Router: a node it holds no subscriptions for is asked to resubscribe (`System_Router` `resubscribePending`). mDNS: a new peer gets a `resubscribe` POST, and answers with `subscribeViaMdns` |
-| 28 | A router drops a node's subscriptions when the node has gone | `System_Router::forgetNode`, called for mDNS when a peer is lost, and by ESP-NOW for a node below not heard from for `SYSTEM_ESPNOW_CHILD_TIMEOUT_MS` (30 min; `expireChildren`). See "Differences" for LoRa and rewiring |
+| 27 | A router or peer that may have lost a node's subscriptions asks for them again | Router: a node it holds no subscriptions for is asked to resubscribe by its first message, or any discovery packet (`System_Router::upstreamFrom`, `resubscribePending`). mDNS: a new peer gets a `resubscribe` POST, and answers with `subscribeViaMdns` |
+| 28 | A router drops a node's subscriptions when the node has gone | `System_Router::forgetNode`, called for mDNS when a peer is lost, by ESP-NOW for a node below not heard from for `SYSTEM_ESPNOW_CHILD_TIMEOUT_MS` (30 min; `expireChildren`), and by LoRaMesher after `SYSTEM_LORAMESHER_NODE_TIMEOUT_MS` (2 hours; `System_Router::expireNodes`). See "Differences" for rewiring |
 
 ## Route rules
 
@@ -134,7 +134,8 @@ off, and a node refuses to sleep in the middle of a search.
     only thing that goes back up is a module's echo of a changed value, on a different topic.
   - **Split horizon and arrival link:** a message never goes back to the node it came from (rule 4),
     nor to a peer over the link it arrived on (rule 5).
-  - **Identity binding:** a node id belongs to the first address that claimed it (rule 6).
+  - **Identity binding:** a node id belongs to the first address that claimed it, until that
+    address is forgotten (rule 6). An address may hold several: a relay's own, and its nodes'.
 - **Duplicates are accepted.** A tree makes them rare, and almost all messages are states, where a
   repeat is harmless. See "Duplicates" in NETWORK_ROUTING_PLAN.md.
 - **Retain and QoS:**
@@ -167,10 +168,11 @@ Items to resolve: either the rule changes, or the code does.
   The fix should apply settings to modules at once, which is local and needs no queue, and send
   only the echoes upstream as non-urgent, without queueing them all in memory. To decide later:
   better fixes may come with Phase 1.
-- **Coalescing a shared topic.** `System_Messages::sendRemote` matches on topic alone. So a gateway
-  relaying discovery for two nodes at once (`dev/lotus` = `C`, then `dev/lotus` = `D`) replaces C's
-  with D's, and C's is lost.
 - **Dropping subscriptions (rule 28).**
-  - LoRa never drops a node's subscriptions. ESP-NOW does, after 30 minutes without hearing from it.
+  - ESP-NOW drops a node after 30 minutes without hearing from it, LoRa after 2 hours (longer, for
+    nodes that sleep an hour or more). Dropping releases its identity binding too (rule 6), so a
+    node that moves to another relay is refused until then (accepted, Mitra 2026-12-07). A node
+    that comes back is asked for its subscriptions with its first message (rule 27), but a `set/`
+    sent while it was dropped is not kept for it.
   - Rewiring an input doesn't unsubscribe its old topic (TODO in `IN::wireFrom`).
   - There is no unsubscribe message on any link.

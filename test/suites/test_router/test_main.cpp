@@ -32,6 +32,10 @@ const uint64_t addrF = 0xF6;  // test_resubscribe_on_discovery only
 const uint64_t addrG = 0x67;  // test_forget_node only
 const uint64_t addrH = 0x78;  // test_own_nodeid_refused only
 const uint64_t addrI = 0x89;  // test_route_told_to_nodes only
+const uint64_t addrJ = 0x9A;  // test_relay_released_on_forget only - a relay
+const uint64_t addrK = 0xAB;  // test_relay_released_on_forget only - the relay a node below moves to
+const uint64_t addrL = 0xBC;  // test_resubscribe_on_any_message only
+const uint64_t addrM = 0xCD;  // test_expire_nodes only - runs last, as it forgets every node
 const String nodeA = "esp32-aaaaaa";
 const String nodeB = "esp32-bbbbbb";
 
@@ -111,16 +115,91 @@ void test_identity_binding() {
   router->upstreamFrom(addrD, topicOf(nodeA, "sht/forged"), "99", true, 1);
   pump();
   TEST_ASSERT_FALSE(outgoingHas(topicOf(nodeA, "sht/forged")));
-  // A cannot speak for B either
-  TEST_ASSERT_FALSE(router->relayPermitted(addrA, topicOf(nodeB, "sht/temperature")));
   // Commanding another node is open, and binds nothing - D can still become itself afterwards
   TEST_ASSERT_TRUE(router->relayPermitted(addrD, topicOf(nodeB, "set/led/on")));
   TEST_ASSERT_TRUE(router->relayPermitted(addrD, discoveryTopic(), "esp32-dddddd"));
-  // ... and is then held to it
   TEST_ASSERT_TRUE(router->relayPermitted(addrD, topicOf("esp32-dddddd", "sht/temperature")));
-  TEST_ASSERT_FALSE(router->relayPermitted(addrD, topicOf("esp32-d0d0d0", "sht/temperature")));
+  // D may also speak for a node nobody has claimed - one below it, if D is a relay - and that node
+  // is then D's: A cannot claim it, nor D claim A
+  TEST_ASSERT_TRUE(router->relayPermitted(addrD, topicOf("esp32-d0d0d0", "sht/temperature")));
+  TEST_ASSERT_TRUE(router->relayPermitted(addrD, discoveryTopic(), "esp32-d0d0d0"));
+  TEST_ASSERT_FALSE(router->relayPermitted(addrA, topicOf("esp32-d0d0d0", "sht/temperature")));
+  TEST_ASSERT_FALSE(router->relayPermitted(addrD, topicOf(nodeA, "sht/temperature")));
   // No node in the topic at all
   TEST_ASSERT_FALSE(router->relayPermitted(addrD, discoveryTopic(), ""));
+}
+
+// A relay speaks for the nodes below it as well as itself (hardware check 3: a C3 on ESP-NOW below
+// a LoRa node, whose gateway refused everything it relayed). When the relay is forgotten, the node
+// below can come up through another address; the relay claims its own id again when it returns.
+void test_relay_released_on_forget() {
+  const String relay = "esp32-jjjjjj";
+  const String below = "esp32-j0j0j0";
+  router->upstreamFrom(addrJ, topicOf(relay, "sht/temperature"), "20", false, 0);
+  router->upstreamFrom(addrJ, topicOf(below, "sht/temperature"), "21", false, 0);
+  router->upstreamFrom(addrJ, discoveryTopic(), below, false, 0);
+  pump();
+  TEST_ASSERT_TRUE(outgoingHas(topicOf(relay, "sht/temperature")));
+  TEST_ASSERT_TRUE(outgoingHas(topicOf(below, "sht/temperature")));
+  TEST_ASSERT_FALSE(router->relayPermitted(addrK, topicOf(below, "sht/temperature"))); // J's
+  router->subscribeFrom(addrJ, topicOf(relay, "set/#"));
+  router->subscribeFrom(addrJ, topicOf(below, "set/#"));
+  StringPrint out;
+  router->statusLines(&out, "linkfake");
+  TEST_ASSERT_CONTAINS("linkfake/below esp32-jjjjjj 9A\n", out.text);
+  TEST_ASSERT_CONTAINS("linkfake/below esp32-j0j0j0 9A\n", out.text);
+  router->forgetNode(addrJ);
+  TEST_ASSERT_TRUE(router->relayPermitted(addrK, topicOf(below, "sht/temperature")));  // moved to K
+  TEST_ASSERT_FALSE(router->relayPermitted(addrJ, topicOf(below, "sht/temperature"))); // now K's
+  TEST_ASSERT_TRUE(router->relayPermitted(addrJ, topicOf(relay, "sht/temperature")));  // J is back
+}
+
+// Every node's discovery is on the one topic, org/project, with its nodeid as the payload. A relay
+// sending its own and a node's below it must send both - the queue used to replace one with the other.
+void test_discovery_not_coalesced() {
+  frugal_iot.messages->sendRemote(discoveryTopic(), "esp32-111111", false, 0, 0x00);
+  frugal_iot.messages->sendRemote(discoveryTopic(), "esp32-222222", false, 0, 0x00);
+  frugal_iot.messages->sendRemote(discoveryTopic(), "esp32-111111", false, 0, 0x00); // a repeat
+  int n111 = 0;
+  int n222 = 0;
+  for (System_Message& m : frugal_iot.messages->outgoing) {
+    if (!m.isSubscription() && (m.topicPath == discoveryTopic())) {
+      if (m.payload == "esp32-111111") { n111++; }
+      if (m.payload == "esp32-222222") { n222++; }
+    }
+  }
+  TEST_ASSERT_EQUAL(1, n111);
+  TEST_ASSERT_EQUAL(1, n222);
+  // Other topics still keep only the newest value
+  const String t = topicOf("esp32-111111", "sht/temperature");
+  frugal_iot.messages->sendRemote(t, "1", false, 0, 0x00);
+  frugal_iot.messages->sendRemote(t, "2", false, 0, 0x00);
+  int nt = 0;
+  for (System_Message& m : frugal_iot.messages->outgoing) {
+    if (!m.isSubscription() && (m.topicPath == t)) { nt++; TEST_ASSERT_EQUAL_STRING("2", m.payload.c_str()); }
+  }
+  TEST_ASSERT_EQUAL(1, nt);
+}
+
+// A node the router holds no subscriptions for - forgotten while it slept, say - is asked for them by
+// its first message, not only by a discovery packet. Once, as more may come before its answer; a
+// discovery packet asks again, in case the first ask was lost.
+void test_resubscribe_on_any_message() {
+  const String nodeL = "esp32-llllll";
+  router->upstreamFrom(addrL, topicOf(nodeL, "sht/temperature"), "20", false, 0);
+  router->upstreamFrom(addrL, topicOf(nodeL, "sht/humidity"), "50", false, 0);
+  pump();
+  TEST_ASSERT_EQUAL(1, router->count(addrL, "resubscribe"));
+  router->upstreamFrom(addrL, topicOf(nodeL, "sht/temperature"), "21", false, 0);
+  pump();
+  TEST_ASSERT_EQUAL(1, router->count(addrL, "resubscribe")); // Not asked again
+  router->upstreamFrom(addrL, discoveryTopic(), nodeL, false, 0);
+  pump();
+  TEST_ASSERT_EQUAL(2, router->count(addrL, "resubscribe")); // A discovery packet asks again
+  router->subscribeFrom(addrL, topicOf(nodeL, "set/#"));
+  router->upstreamFrom(addrL, discoveryTopic(), nodeL, false, 0);
+  pump();
+  TEST_ASSERT_EQUAL(2, router->count(addrL, "resubscribe")); // Has them now
 }
 
 // Subscribing to another node's topic says nothing about who the subscriber is. It used to bind
@@ -432,6 +511,31 @@ void test_route_told_to_nodes() {
   uplinksDown(millis());
 }
 
+// A node not heard from for the timeout is forgotten: its subscriptions, and its node ids, which
+// another address may then claim. One heard from since is kept. LoRaMesher calls this, as it has no
+// other way to tell a node has gone. Last: it forgets every node the other tests made.
+void test_expire_nodes() {
+  const String nodeM = "esp32-mmmmmm";
+  const String sub = topicOf(nodeM, "set/#");
+  router->subscribeFrom(addrM, sub);
+  router->upstreamFrom(addrM, topicOf(nodeM, "sht/temperature"), "20", false, 0);
+  router->expireNodes(60000);
+  TEST_ASSERT_FALSE(router->relayPermitted(addrA, topicOf(nodeM, "sht/temperature"))); // Still M's
+  delay(50);
+  router->upstreamFrom(addrM, topicOf(nodeM, "sht/temperature"), "21", false, 0); // M heard again
+  delay(50);
+  router->expireNodes(80); // Every other node is older than this; M is not
+  TEST_ASSERT_FALSE(router->relayPermitted(addrA, topicOf(nodeM, "sht/temperature")));
+  TEST_ASSERT_TRUE(router->relayPermitted(addrM, topicOf(nodeA, "sht/temperature"))); // A forgotten - M (a relay) may claim it
+  delay(100);
+  router->expireNodes(80);
+  TEST_ASSERT_TRUE(router->relayPermitted(addrA, topicOf(nodeM, "sht/temperature"))); // M forgotten
+  router->accept = true;
+  injectPath(topicOf(nodeM, "set/led/on"), "1");
+  pump();
+  TEST_ASSERT_EQUAL(0, router->count(addrM, topicOf(nodeM, "set/led/on"))); // Its subscription went too
+}
+
 void setup() {
   delay(2000); // Let the test runner open the serial port
   UNITY_BEGIN();
@@ -455,6 +559,9 @@ void setup() {
   RUN_TEST(test_local_reading_goes_down);
   RUN_TEST(test_split_horizon);
   RUN_TEST(test_identity_binding);
+  RUN_TEST(test_relay_released_on_forget);
+  RUN_TEST(test_discovery_not_coalesced);
+  RUN_TEST(test_resubscribe_on_any_message);
   RUN_TEST(test_cross_node_subscribe);
   RUN_TEST(test_outside_project);
   RUN_TEST(test_downstream_coalesces);
@@ -471,6 +578,7 @@ void setup() {
   RUN_TEST(test_uplink_order);
   RUN_TEST(test_route_published);
   RUN_TEST(test_route_told_to_nodes);
+  RUN_TEST(test_expire_nodes); // Last - forgets every node
   UNITY_END();
 }
 

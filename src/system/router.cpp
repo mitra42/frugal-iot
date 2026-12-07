@@ -108,29 +108,35 @@ bool System_Router::relayPermitted(const uint64_t from, const String& topicPath,
       Serial.print(routerName); Serial.print(F(" refusing our own node id from address ")); Serial.print(from, HEX);
       Serial.print(F(" - a relay loop? ")); Serial.println(topicPath);
     } else {
+      // One address may speak for several node ids - a relay sends up for the nodes below it as well
+      // as itself - but each node id for only one address. Until hardware check 3 (a C3 on ESP-NOW
+      // below a LoRa node) this was one id per address, as a LoRa node was assumed to be a leaf: the
+      // relay's own first message bound its address, and everything it relayed was refused.
       std::lock_guard<std::mutex> guard(routerLock);
       Node* self = nodeAt(from);
+      self->lastHeard = millis(); // Here as well as upstreamFrom, so a node id is never bound with an old lastHeard for expireNodes to find
       Node* claimant = nullptr; // Another address that already speaks for this node id
       for (Node& node : nodes) {
-        if ((&node != self) && (node.nodeid == nodeid)) {
+        if ((&node != self) && node.speaksFor(nodeid)) {
           claimant = &node;
         }
       }
-      if (self->nodeid.length()) {
-        permitted = (self->nodeid == nodeid);
-        if (!permitted) {
-          Serial.print(routerName); Serial.print(F(" refusing: address ")); Serial.print(from, HEX);
-          Serial.print(F(" is ")); Serial.print(self->nodeid);
-          Serial.print(F(" but claimed ")); Serial.println(nodeid);
-        }
+      if (self->speaksFor(nodeid)) {
+        permitted = true;
       } else if (claimant) {
         Serial.print(routerName); Serial.print(F(" refusing: ")); Serial.print(nodeid);
         Serial.print(F(" already belongs to address ")); Serial.println(claimant->address, HEX);
       } else {
-        self->nodeid = nodeid; // First sight: this address is that node
-        permitted = true;
-        Serial.print(routerName); Serial.print(F(": address ")); Serial.print(from, HEX);
-        Serial.print(F(" is ")); Serial.println(nodeid);
+        permitted = true; // First sight: this address speaks for that node
+        if (self->nodeid.length()) {
+          self->relayed.push_back(nodeid);
+          Serial.print(routerName); Serial.print(F(": address ")); Serial.print(from, HEX);
+          Serial.print(F(" also relays for ")); Serial.println(nodeid);
+        } else {
+          self->nodeid = nodeid;
+          Serial.print(routerName); Serial.print(F(": address ")); Serial.print(from, HEX);
+          Serial.print(F(" is ")); Serial.println(nodeid);
+        }
       }
     }
   }
@@ -165,6 +171,8 @@ void System_Router::subscribeFrom(const uint64_t from, const String& topicPath) 
     {
       std::lock_guard<std::mutex> guard(routerLock); // Released before messages->subscribe - see router.h
       Node* node = nodeAt(from);
+      node->lastHeard = millis();
+      node->resubscribeAsked = false;
       bool known = false;
       for (const Subscription& sub : subscriptions) {
         if ((sub.node == node) && (sub.topicPath == topicPath)) {
@@ -191,10 +199,16 @@ void System_Router::upstreamFrom(const uint64_t from, const String& topicPath, c
     {
       std::lock_guard<std::mutex> guard(routerLock); // Released before messages->send - see router.h
       node = nodeAt(from);
-      // A discovery packet from a node we hold no subscriptions for - so we have lost them, most
-      // likely by restarting too briefly for the node to notice. Ask it for them, from loop().
-      if ((topicPath == frugal_iot.org + "/" + frugal_iot.project) && !hasSubscriptionFrom(node)) {
-        resubscribePending.push_front(node);
+      node->lastHeard = millis();
+      // A message from a node we hold no subscriptions for - so we have lost them, by restarting too
+      // briefly for the node to notice, or by forgetting a node that slept (expireNodes). Ask it for
+      // them, from loop(): once until it sends one, or again on each discovery packet.
+      const bool discovery = (topicPath == frugal_iot.org + "/" + frugal_iot.project);
+      if (!hasSubscriptionFrom(node) && (discovery || !node->resubscribeAsked)) {
+        node->resubscribeAsked = true;
+        if (std::find(resubscribePending.begin(), resubscribePending.end(), node) == resubscribePending.end()) {
+          resubscribePending.push_front(node);
+        }
       }
     }
     // Up through whatever uplink we have. The loopback carries the node, so dispatch() does not send
@@ -228,6 +242,16 @@ void System_Router::forgetNode(const uint64_t address) { // Main task
   }
   downstream.remove_if([node](const Downstream& m) { return m.node == node; });
   node->routeTold = String(); // If it comes back, tell it again
+  // Release its node ids. The nodes below a relay that has gone will come up through another
+  // address, and would be refused while this one still held them. A node that comes back claims
+  // its own again with its first message. Main task, as relayPermitted reads them on any task -
+  // so under the lock.
+  {
+    std::lock_guard<std::mutex> guard(routerLock);
+    node->nodeid = String();
+    node->relayed.clear();
+    node->resubscribeAsked = false;
+  }
   Serial.print(routerName); Serial.print(F(" forgot node ")); Serial.println(address, HEX);
 }
 
@@ -272,6 +296,25 @@ void System_Router::loop() { // Main task
   sendDownstreamQueued();
 }
 
+void System_Router::expireNodes(const unsigned long timeoutMs) { // Main task
+  std::forward_list<uint64_t> silent;
+  {
+    std::lock_guard<std::mutex> guard(routerLock);
+    // Read under the lock, as lastHeard is set under it on the receive task: so no lastHeard can be
+    // later than now, and now - lastHeard cannot wrap round (it did once, in ESP-NOW's expiry)
+    const unsigned long now = millis();
+    for (Node& node : nodes) {
+      const bool live = hasSubscriptionFrom(&node) || node.nodeid.length();
+      if (live && ((now - node.lastHeard) >= timeoutMs)) {
+        silent.push_front(node.address);
+      }
+    }
+  }
+  for (const uint64_t address : silent) {
+    forgetNode(address); // Takes the lock itself
+  }
+}
+
 void System_Router::statusLines(Print* const out, const char* const moduleId) { // Main task
   std::lock_guard<std::mutex> guard(routerLock);
   for (Node& node : nodes) {
@@ -281,6 +324,10 @@ void System_Router::statusLines(Print* const out, const char* const moduleId) { 
       out->print(' ');
       out->print(node.address, HEX);
       out->print('\n'); // As System_Base::statusLine, not println's \r\n
+      for (const String& id : node.relayed) { // The nodes below it, if it is a relay
+        out->print(moduleId); out->print(F("/below ")); out->print(id); out->print(' ');
+        out->print(node.address, HEX); out->print('\n');
+      }
     }
   }
 }
@@ -290,7 +337,7 @@ size_t System_Router::nodesBelow() { // Main task
   size_t n = 0;
   for (Node& node : nodes) {
     if (hasSubscriptionFrom(&node)) {
-      n++;
+      n += 1 + node.relayed.size();
     }
   }
   return n;
