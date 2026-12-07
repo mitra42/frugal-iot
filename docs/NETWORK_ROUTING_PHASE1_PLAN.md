@@ -330,6 +330,11 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
      that wait when ESP-NOW was the last uplink used (`rtcUsedESPNow`), and sleep waits for a search
      in progress. Checked by holding the gateway off for 100 s: the leaf dropped it, searched on its
      next wake, and took it again once it was back.
+   And testing `espnow/relay` (2026-12-07): setting it to 0 stopped new nodes and probe answers, but
+   a node already below went on being relayed, and a node refused would never have known - ESP-NOW
+   acks a frame in the radio, so it saw no failures. A relay now tells a node it will not take, and
+   every node below when relaying goes off, with a route advert whose relaying flag is clear; the
+   node drops it and searches (MESSAGE_ROUTING.md rule 36a).
    Was: **Relay power and limits.**
    - Relaying defaults by power mode, with the setting to override.
    - A relay with nodes below refuses sleep that turns the radio off (`okToSleep`).

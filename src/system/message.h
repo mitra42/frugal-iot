@@ -75,7 +75,8 @@ class System_Message { // Only used for outgoing queued messages
     bool isFromFS();
     bool isLoopback(); // Sent by this node (its own, or relayed up from a node below), looped back
     void maybeWriteToFS(bool appendValue = false);
-    void maybeEcho();
+    void maybeEcho(bool isValue = false); // isValue: an IO's own value - echo <module>/<io>, not .../value
+    String valueLeaf(); // leaf() without a trailing /value - see message.cpp
     void maybeWriteToFSandEcho(bool appendValue = false);
     // Only relevant/accurate on outgoing. Public so the tests in test/ can check them.
     const bool retain;

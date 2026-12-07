@@ -125,6 +125,7 @@ class System_ESPNow : public System_Base {
      * (decision 3). Read each time, as configure_power() comes after this is constructed. */
     int8_t relaySetting = -1;             // -1 not set, 0 off, 1 on
     bool relaying();
+    bool wasRelaying = false;             // relaying() at the last loop() - to notice it going off
 
     /* == The nodes below, as heard from. Main task. Separate from the router's own records, which are
      * kept for life (router.h): this is who is live, for capacity, sleep, and peer slots. */
@@ -158,6 +159,8 @@ class System_ESPNow : public System_Base {
     void dropPeerUnlessKnown(uint64_t address); // After answering a stranger's probe
     bool heardFromChild(uint64_t address);  // Note it's live; false if new and there is no room for it
     void expireChildren(unsigned long now);
+    void refuse(uint64_t address);        // Tell a node we are not its relay
+    void dropChildren();                  // Relaying switched off: tell and forget every node below
 
     // == Received, waiting for loop()
     struct Rx { uint64_t from; int8_t rssi; uint8_t channel; std::vector<uint8_t> data; };

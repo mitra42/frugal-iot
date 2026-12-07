@@ -269,6 +269,8 @@ bool System_ESPNow::heardFromChild(const uint64_t address) {
   } else if (!relaying() || (children.size() >= SYSTEM_ESPNOW_CHILDREN_MAX)) {
     Serial.print(F("ESP-NOW: not taking node ")); Serial.print(address, HEX);
     Serial.println(relaying() ? F(" - full") : F(" - not relaying"));
+    refuse(address); // Or it would go on sending to us: its frames are acked by the radio all the same
+    dropPeerUnlessKnown(address);
     ok = false;
   } else {
     Child n;
@@ -294,6 +296,33 @@ void System_ESPNow::expireChildren(const unsigned long now) {
   }
 }
 
+/* Tell a node we are not its relay: a route advert with the relaying flag clear, which makes it drop
+ * us and search again (handleAdvert, ADVERT_ROUTE). Sent to a node whose frame we refused - it is
+ * awake then, even a sleeping leaf - and to every node below when relaying is switched off. Without
+ * it a refused node would never know: ESP-NOW acks a frame in the radio, whatever we then do with it,
+ * so the node counts no failures and keeps its relay (found 2026-12-07, testing espnow/relay). */
+void System_ESPNow::refuse(const uint64_t address) {
+  System_Advert a = ownAdvert(ADVERT_ROUTE);
+  a.flags = 0; // Not relaying - for this node, whatever the reason
+  a.cost = SYSTEM_ROUTE_NONE;
+  a.capacity = 0;
+  const std::vector<uint8_t> bytes = advertEncode(a);
+  const bool ok = sendTo(address, bytes.data(), bytes.size());
+  Serial.print(F("ESP-NOW: told ")); Serial.print(address, HEX);
+  Serial.println(ok ? F(" we are not its relay") : F(" we are not its relay - no ack, it will be told when next heard"));
+}
+
+// Relaying has been switched off: let every node below know, and forget them (rule 28)
+void System_ESPNow::dropChildren() {
+  std::vector<Child> was;
+  was.swap(children); // Empty first, so dropPeerUnlessKnown removes their peer slots
+  for (const Child& c : was) {
+    refuse(c.address);
+    router->forgetNode(c.address);
+    dropPeerUnlessKnown(c.address);
+  }
+}
+
 void System_ESPNow::loop() {
   static unsigned long lastStartTry = 0;
   const unsigned long now = millis();
@@ -315,6 +344,11 @@ void System_ESPNow::loop() {
      * and now - lastHeard would wrap to ~49 days, so a node was forgotten each time it was heard from
      * - with its subscriptions, so nothing could reach it (found on hardware, 2026-12-07). */
     expireChildren(millis());
+    const bool nowRelaying = relaying();
+    if (wasRelaying && !nowRelaying) {
+      dropChildren(); // espnow/relay set to 0, or a power mode that does not relay
+    }
+    wasRelaying = nowRelaying;
     dropRelayIfNotNeeded();
     searchLoop(now);
     answersLoop(now);
@@ -498,7 +532,13 @@ void System_ESPNow::handleAdvert(const Rx& r, const System_Advert& a) {
         }
         break;
       case ADVERT_ROUTE:
-        if (relayValid && (r.from == relay)) {
+        if (relayValid && (r.from == relay) && !(a.flags & SYSTEM_ADVERT_FLAG_RELAYING)) {
+          // Our relay is not taking us - switched off, or refused a frame of ours. See refuse().
+          Serial.print(F("ESP-NOW: relay ")); Serial.print(relay, HEX); Serial.println(F(" is not relaying for us, dropping it"));
+          relayValid = false;
+          relayCost = SYSTEM_ROUTE_NONE;
+          nextSearchAt = millis(); // Search now - it will not answer, so another relay, or none
+        } else if (relayValid && (r.from == relay)) {
           if (a.cost != relayCost) {
             Serial.print(F("ESP-NOW: relay cost ")); Serial.print(relayCost); Serial.print(F(" -> ")); Serial.println(a.cost);
           }

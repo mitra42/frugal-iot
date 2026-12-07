@@ -2642,6 +2642,10 @@ each wake. Things worth knowing:
 - **Dropping the relay**: `SYSTEM_ESPNOW_FAILS` (5) sends in a row with no ack, spread over at least
   `SYSTEM_ESPNOW_FAIL_MS` (3 s) and not counting a radio that is still scanning or connecting
   (`radioBusy()`); the relay sending up through us (a loop of two); or a cheaper uplink without it.
+- **A refused node is told**: ESP-NOW acks every frame in the radio, so a relay that will not take
+  a node (not relaying, full, or relaying just switched off) sends it a route advert with the
+  relaying flag clear (`refuse()`), and the node drops it. Without that, `espnow/relay 0` left every
+  node already below still relayed, and a refused node would never have noticed (found 2026-12-07).
 - **Loops between nodes with no route**: a relay does not answer a probe from the relay it is using,
   and `relayPermitted()` refuses a topic claiming this node's own id.
 - **Received frames are queued** by the WiFi task and handled in `loop()`, so `sendTo()` can wait for

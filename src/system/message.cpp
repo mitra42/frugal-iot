@@ -410,12 +410,24 @@ void System_Message::dispatch() {
   frugal_iot.dispatch(*this); // Send to all modules
 }
 
+/* An IO's own value arrives as set/<module>/<io> from the UX, but as set/<module>/<io>/value when
+ * readConfigFromFS() replays the file it was saved in (<module>.<io>.value) - and IN::dispatch()
+ * takes both. This is the IO's leaf either way. Until 2026-12-07 the replayed form was echoed as
+ * <module>/<io>/value, a topic nothing knows, on every boot - every deep-sleep wake on a sleeping
+ * node - for any saved value that was not the default (and the same message from MQTT would have
+ * been saved as <io>.value.value). */
+String System_Message::valueLeaf() {
+  String l = leaf();
+  if (l.endsWith("/value")) {
+    l.remove(l.length() - 6);
+  }
+  return l;
+}
+
 void System_Message::maybeWriteToFS(bool appendValue) { // appendValue defaults to false
   if (!(flags_ & MsgFromFS)) {
-    String twig = leaf(); // e.g. temperature or temperature/max
-    if (appendValue) {
-      twig += "/value";
-    }
+    // e.g. temperature/max for a parameter; temperature/value for the IO's own value
+    const String twig = appendValue ? (valueLeaf() + "/value") : leaf();
     const String path = frugal_iot.fs_LittleFS->configPath(module(), twig);
     #if defined(SYSTEM_LITTLEFS_DEBUG) || defined(SYSTEM_MESSAGE_DEBUG)
       Serial.print(F("Writing config flags=")); Serial.print(flags_, HEX); Serial.print(F(" ")); Serial.print(path); Serial.print(F("=")); Serial.print(payload);
@@ -423,8 +435,8 @@ void System_Message::maybeWriteToFS(bool appendValue) { // appendValue defaults 
     frugal_iot.fs_LittleFS->spurt(path, payload);
   }
 }
-void System_Message::maybeEcho() {
-  const String path = frugal_iot.messages->path(module() + "/" + leaf());
+void System_Message::maybeEcho(bool isValue) { // isValue defaults to false
+  const String path = frugal_iot.messages->path(module() + "/" + (isValue ? valueLeaf() : leaf()));
   #if defined(SYSTEM_MESSAGE_DEBUG)
     Serial.print(F("Echoing flags=")); Serial.print(flags_, HEX); Serial.print(F(" ")); Serial.print(path); Serial.print(F("=")); Serial.println(payload);
   #endif
@@ -432,7 +444,7 @@ void System_Message::maybeEcho() {
 }
 void System_Message::maybeWriteToFSandEcho(bool appendValue) { // appendValue defaults to false
   maybeWriteToFS(appendValue);
-  maybeEcho();
+  maybeEcho(appendValue); // appendValue means this is the IO's own value
 }
 
 // Downstream queued => dispatch
