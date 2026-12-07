@@ -31,6 +31,7 @@ const uint64_t addrE = 0xE5;  // test_cross_node_subscribe only
 const uint64_t addrF = 0xF6;  // test_resubscribe_on_discovery only
 const uint64_t addrG = 0x67;  // test_forget_node only
 const uint64_t addrH = 0x78;  // test_own_nodeid_refused only
+const uint64_t addrI = 0x89;  // test_route_told_to_nodes only
 const String nodeA = "esp32-aaaaaa";
 const String nodeB = "esp32-bbbbbb";
 
@@ -228,6 +229,10 @@ static void uplinksDown(unsigned long t) {
   farUplink->up = false;
   nearUplink->costValue = 1;
   farUplink->costValue = 11;
+  nearUplink->hopsValue = 1;
+  farUplink->hopsValue = 1;
+  nearUplink->parentValue = String();
+  farUplink->parentValue = String();
   frugal_iot.messages->chooseUplink(t);
   frugal_iot.messages->chooseUplink(t + SYSTEM_UPLINK_HOLDDOWN_MS);
   TEST_ASSERT_NULL(frugal_iot.messages->activeUplink());
@@ -357,6 +362,58 @@ void test_uplink_order() {
   uplinksDown(t + 2 * SYSTEM_UPLINK_SWITCH_MS);
 }
 
+// frugal_iot/uplink, cost and hops are published, retained, once there is an uplink - and again
+// whenever one of them changes, but not otherwise. /status says the same in its header.
+void test_route_published() {
+  const String uplinkTopic = frugal_iot.messages->path("frugal_iot/uplink");
+  const String costTopic = frugal_iot.messages->path("frugal_iot/cost");
+  const String hopsTopic = frugal_iot.messages->path("frugal_iot/hops");
+  pump();
+  TEST_ASSERT_FALSE(outgoingHas(uplinkTopic)); // No uplink: nothing to say, and no-one to say it to
+  farUplink->hopsValue = 3;
+  farUplink->parentValue = "esp32-abcdef";
+  farUplink->up = true;
+  pump();
+  TEST_ASSERT_TRUE(farUplink->hasSent(uplinkTopic, "far esp32-abcdef"));
+  TEST_ASSERT_TRUE(farUplink->hasSent(costTopic, "11"));
+  TEST_ASSERT_TRUE(farUplink->hasSent(hopsTopic, "3"));
+  TEST_ASSERT_EQUAL_STRING("far esp32-abcdef", frugal_iot.messages->ownUplink().c_str());
+  TEST_ASSERT_CONTAINS("\nuplink far esp32-abcdef cost 11 hops 3\r\n", statusText()); // Header lines are println
+  farUplink->sent.clear();
+  pump();
+  TEST_ASSERT_FALSE(farUplink->hasSent(hopsTopic, "3")); // Unchanged: not sent again
+  farUplink->hopsValue = 4;
+  pump();
+  TEST_ASSERT_TRUE(farUplink->hasSent(hopsTopic, "4"));
+  uplinksDown(millis());
+  TEST_ASSERT_EQUAL_STRING("none", frugal_iot.messages->ownUplink().c_str());
+  TEST_ASSERT_EQUAL(0, frugal_iot.messages->ownHops());
+}
+
+// A node below is told "<cost> <hops> <our nodeid>", and told again when the hops change though the
+// cost does not. The router lists it for /status, by the nodeid it claimed.
+void test_route_told_to_nodes() {
+  const String nodeI = "esp32-iiiiii";
+  router->upstreamFrom(addrI, discoveryTopic(), nodeI, false, 0); // Claims its node id
+  router->subscribeFrom(addrI, topicOf(nodeI, "set/#"));
+  farUplink->hopsValue = 2;
+  farUplink->up = true;
+  pump();
+  TEST_ASSERT_EQUAL_STRING((String("11 2 ") + frugal_iot.nodeid).c_str(), router->lastPayload(addrI, "route").c_str());
+  TEST_ASSERT_EQUAL(1, router->count(addrI, "route"));
+  pump();
+  TEST_ASSERT_EQUAL(1, router->count(addrI, "route")); // Nothing changed
+  farUplink->hopsValue = 3;
+  pump();
+  TEST_ASSERT_EQUAL(2, router->count(addrI, "route"));
+  TEST_ASSERT_EQUAL_STRING((String("11 3 ") + frugal_iot.nodeid).c_str(), router->lastPayload(addrI, "route").c_str());
+  StringPrint out;
+  router->statusLines(&out, "linkfake");
+  TEST_ASSERT_CONTAINS("linkfake/below esp32-iiiiii 89\n", out.text);
+  TEST_ASSERT_EQUAL(router->nodesBelow(), (size_t)std::count(out.text.begin(), out.text.end(), '\n'));
+  uplinksDown(millis());
+}
+
 void setup() {
   delay(2000); // Let the test runner open the serial port
   UNITY_BEGIN();
@@ -393,6 +450,8 @@ void setup() {
   RUN_TEST(test_choice_holddown);
   RUN_TEST(test_switch_requeues);
   RUN_TEST(test_uplink_order);
+  RUN_TEST(test_route_published);
+  RUN_TEST(test_route_told_to_nodes);
   UNITY_END();
 }
 

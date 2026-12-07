@@ -22,7 +22,11 @@ static const uint64_t broadcastAddress = 0xFFFFFFFFFFFFULL;
 RTC_DATA_ATTR static bool rtcRelayValid = false;
 RTC_DATA_ATTR static uint64_t rtcRelay = 0;
 RTC_DATA_ATTR static uint8_t rtcRelayCost = SYSTEM_ROUTE_NONE;
+RTC_DATA_ATTR static uint8_t rtcRelayHops = 0;
 RTC_DATA_ATTR static uint8_t rtcRelayChannel = 0;
+// ESP-NOW was the uplink last in use - kept when the relay is lost, cleared only when another uplink
+// is used. A deep-sleep wake with it set skips SYSTEM_ESPNOW_STARTUP_MS - see wantSearch()
+RTC_DATA_ATTR static bool rtcUsedESPNow = false;
 
 // A MAC as a link address, most significant byte first - so it prints in hex as the MAC does
 static uint64_t addressOf(const uint8_t* mac) {
@@ -127,6 +131,12 @@ bool System_Uplink_ESPNow::connected() {
 uint8_t System_Uplink_ESPNow::cost() {
   return link->relayValid ? routeCost(SYSTEM_COST_ESPNOW, link->relayCost) : SYSTEM_ROUTE_NONE;
 }
+uint8_t System_Uplink_ESPNow::hops() {
+  return (link->relayHops < 254) ? (link->relayHops + 1) : 255;
+}
+String System_Uplink_ESPNow::parent() {
+  return link->relayValid ? System_ESPNow::nodeidOf(link->relay) : String();
+}
 bool System_Uplink_ESPNow::publish(const String& topicPath, const String& payload, const bool retain, const int qos) { // Main task
   bool ok = false;
   // While WiFi scans, sends fail through no fault of the relay: wait, and do not count it against it
@@ -175,6 +185,7 @@ bool System_ESPNow::start() {
       if (started && rtcRelayValid && System_Power::wokeFromDeepSleep() && !frugal_iot.wifi->connected()) {
         relay = rtcRelay;
         relayCost = rtcRelayCost;
+        relayHops = rtcRelayHops;
         relayChannel = rtcRelayChannel;
         esp_wifi_set_channel(relayChannel, WIFI_SECOND_CHAN_NONE);
         relayValid = ensurePeer(relay);
@@ -213,9 +224,10 @@ bool System_ESPNow::relaying() {
   return (relaySetting >= 0) ? (relaySetting == 1) : (frugal_iot.powercontroller->mode == Power_Loop);
 }
 
-// A relay with nodes below stays able to hear them - as a LoRa gateway does (decision 3)
+/* A relay with nodes below stays able to hear them - as a LoRa gateway does (decision 3). And a
+ * search, once begun, is finished: it is under 3 s, and one cut off by sleep every cycle finds nothing. */
 bool System_ESPNow::okToSleep(const unsigned long /*ms*/, const uint16_t how) {
-  return children.empty() || !(how & (PauseWiFiBit | LightSleepBit | DeepSleepBit));
+  return !searching && (children.empty() || !(how & (PauseWiFiBit | LightSleepBit | DeepSleepBit)));
 }
 
 void System_ESPNow::statusLines(Print* out, const bool full) {
@@ -225,9 +237,17 @@ void System_ESPNow::statusLines(Print* out, const bool full) {
   }
   if (full) {
     statusLine(out, "relaying", String(relaying() ? 1 : 0));
-    statusLine(out, "uplink", relayValid ? (String(relay, HEX) + " cost " + String(uplink->cost())) : String("none"));
+    statusLine(out, "uplink", relayValid
+      ? (nodeidOf(relay) + " " + String(relay, HEX) + " cost " + String(uplink->cost()) + " hops " + String(uplink->hops()) + " channel " + String(relayChannel))
+      : String("none"));
     statusLine(out, "children", String(children.size()));
   }
+  router->statusLines(out, id); // The nodes below, whenever there are any
+}
+
+String System_ESPNow::nodeidOf(const uint64_t address) {
+  return String(F("esp32-")) + Sprintf("%02x%02x%02x",
+    (unsigned)(address & 0xFF), (unsigned)((address >> 8) & 0xFF), (unsigned)((address >> 16) & 0xFF));
 }
 
 System_ESPNow::Child* System_ESPNow::childAt(const uint64_t address) {
@@ -291,7 +311,10 @@ void System_ESPNow::loop() {
     for (const Rx& r : todo) {
       handle(r);
     }
-    expireChildren(now);
+    /* millis() afresh, not now: handle() above has just set lastHeard to a millis() later than now,
+     * and now - lastHeard would wrap to ~49 days, so a node was forgotten each time it was heard from
+     * - with its subscriptions, so nothing could reach it (found on hardware, 2026-12-07). */
+    expireChildren(millis());
     dropRelayIfNotNeeded();
     searchLoop(now);
     answersLoop(now);
@@ -299,7 +322,12 @@ void System_ESPNow::loop() {
     rtcRelayValid = relayValid;
     rtcRelay = relay;
     rtcRelayCost = relayCost;
+    rtcRelayHops = relayHops;
     rtcRelayChannel = relayChannel;
+    System_Uplink* const active = frugal_iot.messages->activeUplink();
+    if (active) {
+      rtcUsedESPNow = (active == uplink);
+    }
   }
   router->loop(); // Sends nothing until started: sendTo refuses
 }
@@ -379,7 +407,7 @@ System_Advert System_ESPNow::ownAdvert(const System_Advert_Kind kind) {
   a.kind = kind;
   a.projectHash = advertOwnProjectHash();
   a.cost = frugal_iot.messages->ownCost();
-  a.hops = 0; // TODO step 6: hops
+  a.hops = frugal_iot.messages->ownHops();
   const size_t n = children.size();
   a.capacity = (n >= SYSTEM_ESPNOW_CHILDREN_MAX) ? 0 : (SYSTEM_ESPNOW_CHILDREN_MAX - n);
   a.flags = relaying() ? SYSTEM_ADVERT_FLAG_RELAYING : 0;
@@ -470,9 +498,12 @@ void System_ESPNow::handleAdvert(const Rx& r, const System_Advert& a) {
         }
         break;
       case ADVERT_ROUTE:
-        if (relayValid && (r.from == relay) && (a.cost != relayCost)) {
-          Serial.print(F("ESP-NOW: relay cost ")); Serial.print(relayCost); Serial.print(F(" -> ")); Serial.println(a.cost);
+        if (relayValid && (r.from == relay)) {
+          if (a.cost != relayCost) {
+            Serial.print(F("ESP-NOW: relay cost ")); Serial.print(relayCost); Serial.print(F(" -> ")); Serial.println(a.cost);
+          }
           relayCost = a.cost;
+          relayHops = a.hops;
         }
         break;
     }
@@ -505,9 +536,15 @@ uint8_t System_ESPNow::ownCostWithoutUs() {
  * route, but not MQTT. A node with nodes below it and a route stays put - a search hops the channel
  * under them.
  */
+/* The startup wait gives MQTT the chance to come up first, so a node with WiFi does not take a relay
+ * it is about to drop. Not after a deep-sleep wake on a node whose last uplink was ESP-NOW: MQTT was
+ * not its way up, and a Power_Deep leaf is only awake for wake_ms - 20 s on the test leaf, the same
+ * as the wait - so a leaf that lost its relay could never search again (found on hardware 2026-12-07,
+ * after the relay rebooted). */
 bool System_ESPNow::wantSearch() {
   const uint8_t c = ownCostWithoutUs();
-  return !relayValid && (millis() >= SYSTEM_ESPNOW_STARTUP_MS)
+  const bool settled = (millis() >= SYSTEM_ESPNOW_STARTUP_MS) || (System_Power::wokeFromDeepSleep() && rtcUsedESPNow);
+  return !relayValid && settled
     && (c > routeCost(SYSTEM_COST_ESPNOW, SYSTEM_COST_MQTT))
     && ((c >= SYSTEM_ROUTE_NONE) || children.empty());
 }
@@ -574,6 +611,7 @@ void System_ESPNow::finishSearch(const unsigned long now) {
     const System_AdvertHeard& h = heard[best];
     relay = h.address;
     relayCost = h.advert.cost;
+    relayHops = h.advert.hops;
     relayChannel = h.advert.channel ? h.advert.channel : h.channel; // Its own word, over where it was heard
     if (!searchStaConnected && relayChannel) {
       esp_wifi_set_channel(relayChannel, WIFI_SECOND_CHAN_NONE);

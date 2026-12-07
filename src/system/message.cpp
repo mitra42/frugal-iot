@@ -65,6 +65,7 @@ void System_Messages::setup() {
 void System_Messages::loop() {
   LOCK_LISTS;
   chooseUplink(millis());
+  publishRoute();
   sendOutgoingQueued(); // Upstream
   dispatchIncomingQueued();
 }
@@ -282,6 +283,40 @@ void System_Messages::chooseUplink(const unsigned long now) {
 
 uint8_t System_Messages::ownCost() {
   return (active && active->connected()) ? active->cost() : SYSTEM_ROUTE_NONE;
+}
+
+uint8_t System_Messages::ownHops() {
+  return (active && active->connected()) ? active->hops() : 0;
+}
+
+String System_Messages::ownUplink() {
+  String s;
+  if (active && active->connected()) {
+    s = active->uplinkName();
+    const String p = active->parent();
+    if (p.length()) {
+      s += ' ';
+      s += p;
+    }
+  } else {
+    s = F("none");
+  }
+  return s;
+}
+
+void System_Messages::publishRoute() {
+  if (active && active->connected()) {
+    const String uplink = ownUplink();
+    const String cost = String(ownCost());
+    const String hops = String(ownHops());
+    const String now = uplink + '|' + cost + '|' + hops;
+    if (now != routePublished) {
+      routePublished = now;
+      send(path("frugal_iot/uplink"), uplink, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+      send(path("frugal_iot/cost"), cost, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+      send(path("frugal_iot/hops"), hops, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    }
+  }
 }
 
 // Upstream: queued => active uplink

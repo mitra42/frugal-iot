@@ -155,7 +155,7 @@ inline bool outgoingHas(const String& topicPath) {
 #include "system/router.h"
 #include "system/uplink.h"
 
-/* A way to the broker whose connected() and cost() the test sets. Add it with
+/* A way to the broker whose connected(), cost(), hops() and parent() the test sets. Add it with
  * frugal_iot.messages->addUplink(); it records what goes through it, and accepts everything.
  */
 class Uplink_Fake : public System_Uplink {
@@ -164,6 +164,8 @@ class Uplink_Fake : public System_Uplink {
     std::vector<String> sent;          // "topic=payload"
     std::vector<String> subscriptions;
     uint8_t costValue;
+    uint8_t hopsValue = 1;
+    String parentValue;
     Uplink_Fake(const char* name, uint8_t cost) : costValue(cost), name(name) { }
     bool connected() override { return up; }
     bool publish(const String& topicPath, const String& payload, bool, int) override {
@@ -173,6 +175,8 @@ class Uplink_Fake : public System_Uplink {
     bool subscribe(const String& topicPath) override { subscriptions.push_back(topicPath); return true; }
     uint8_t cost() override { return costValue; }
     const char* uplinkName() override { return name; }
+    uint8_t hops() override { return hopsValue; }
+    String parent() override { return parentValue; }
     bool hasSent(const String& topicPath, const String& payload) {
       bool found = false;
       for (const String& s : sent) {

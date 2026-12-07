@@ -40,7 +40,8 @@ struct Texts {
         *TimeNotSet,
         *OneWireProbe,
         *OneWireUnbound,
-        *Back // Control_Menu's implicit last row when nothing is wired to its back input
+        *Back, // Control_Menu's implicit last row when nothing is wired to its back input
+        *Uplink // Captive portal: the way this node reaches the broker - MQTT, ESP-NOW, LoRaMesher
         ;
 };
 

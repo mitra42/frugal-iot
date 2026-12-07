@@ -333,6 +333,14 @@ bool System_Uplink_LoRaMesher::connected() { return link->connected(); }
 uint8_t System_Uplink_LoRaMesher::cost() {
   return link->connected() ? routeCost(SYSTEM_COST_LORAMESHER, link->gatewayCost) : SYSTEM_ROUTE_NONE;
 }
+uint8_t System_Uplink_LoRaMesher::hops() {
+  const uint8_t h = link->gatewayHops;
+  return (h < 254) ? (h + 1) : 255;
+}
+String System_Uplink_LoRaMesher::parent() {
+  std::lock_guard<std::mutex> guard(link->gatewayLock);
+  return link->gatewayNodeid;
+}
 bool System_Uplink_LoRaMesher::publish(const String& topicPath, const String& payload, const bool retain, const int qos) {
   return link->publish(topicPath, payload, retain, qos);
 }
@@ -393,6 +401,9 @@ void System_LoraMesher::periodically() {
   // sent, as they are still queued, so it does nothing.
   if (gatewayNodeAddress != lastGatewayNodeAddress) {
     gatewayCost = SYSTEM_COST_MQTT; // Until the new gateway sends its "route" - see gatewayCost in loramesher.h
+    gatewayHops = 1;
+    std::lock_guard<std::mutex> guard(gatewayLock);
+    gatewayNodeid = String();
   }
   if ((role == LORAMESHER_NODE)
       && ((lastRole != LORAMESHER_NODE) || (gatewayNodeAddress != lastGatewayNodeAddress))) {
@@ -496,7 +507,8 @@ void System_LoraMesher::processReceivedPacket(loramesher::AddressType source, co
           resubscribeRequested = true; // Acted on in loop(), on the main task
         }
       } else if (topicPath == "route") {
-        // Our gateway's own cost to the broker - see System_Router::loop(). Only from our own gateway.
+        // Our gateway's own cost to the broker, then its hops and nodeid - "<cost> <hops> <nodeid>",
+        // see System_Router::loop(). Older firmware sends only the cost. Only from our own gateway.
         if (source == gatewayNodeAddress) {
           const long c = payload.toInt();
           const uint8_t cost = ((c >= 0) && (c < SYSTEM_ROUTE_NONE)) ? (uint8_t)c : SYSTEM_ROUTE_NONE;
@@ -504,6 +516,16 @@ void System_LoraMesher::processReceivedPacket(loramesher::AddressType source, co
             Serial.print(F("LoRaMesher gateway cost ")); Serial.print(gatewayCost); Serial.print(F(" -> ")); Serial.println(cost);
           }
           gatewayCost = cost;
+          const int sp1 = payload.indexOf(' ');
+          if (sp1 > 0) {
+            const int sp2 = payload.indexOf(' ', sp1 + 1);
+            const long h = payload.substring(sp1 + 1, (sp2 > 0) ? sp2 : payload.length()).toInt();
+            gatewayHops = ((h >= 0) && (h < 255)) ? (uint8_t)h : 255;
+            if (sp2 > 0) {
+              std::lock_guard<std::mutex> guard(gatewayLock);
+              gatewayNodeid = payload.substring(sp2 + 1);
+            }
+          }
         }
       } else {
         frugal_iot.messages->queueIncoming(topicPath, payload, MsgFromLoRaMesher);
@@ -706,6 +728,22 @@ const __FlashStringHelper* System_LoraMesher::checkRoleString() {
 }
 
 // ========= DOWNSTREAM =================
+
+// The nodes below, when this is a gateway with any; with full, the gateway this node goes up through
+void System_LoraMesher::statusLines(Print* out, const bool full) {
+  System_Base::statusLines(out, full);
+  if (full) {
+    String gw = String(gatewayNodeAddress, HEX);
+    {
+      std::lock_guard<std::mutex> guard(gatewayLock);
+      if (gatewayNodeid.length()) {
+        gw = gatewayNodeid + " " + gw;
+      }
+    }
+    statusLine(out, "gateway", gw + " cost " + String(gatewayCost) + " hops " + String(gatewayHops));
+  }
+  router->statusLines(out, id);
+}
 
 // Messages matching a subscription a node below holds go down to it - see System_Router::dispatch
 void System_LoraMesher::dispatch(System_Message &msg) {

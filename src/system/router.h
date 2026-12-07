@@ -47,9 +47,9 @@ class System_Message;
 struct System_RouterNode {
   const uint64_t address;  // the link's own address - a LoRa address, a MAC...
   String nodeid;
-  // The cost last told to this node in a "route" frame, so a change is sent once. 0 is never a real
-  // cost below us (every link adds at least 1), so it means "not told yet". Main task only.
-  uint8_t costTold = 0;
+  // What was last told to this node in a "route" frame (see System_Router::loop), so a change is
+  // sent once. Empty means "not told yet". Main task only.
+  String routeTold;
   System_RouterNode(uint64_t address) : address(address) { }
 };
 
@@ -82,6 +82,10 @@ class System_Router {
      * with fromNode pointing at it is still safe, and a node that comes back gets its old record.
      * Main task (it touches the downstream queue). */
     void forgetNode(uint64_t address);
+    /* One line per live node below - one holding a subscription, as every node does while it is there
+     * (its set/#) - for /status, as the link module's: "<moduleId>/below <nodeid> <address>". Main task. */
+    void statusLines(Print* out, const char* moduleId);
+    size_t nodesBelow(); // How many lines statusLines() would print
 
   protected:
     // Send one message down to a node. False if it could not go now - it stays queued and is retried.

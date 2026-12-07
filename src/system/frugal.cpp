@@ -166,6 +166,13 @@ void System_Frugal::statusLines(Print* out, bool full) {
     // Distinguishes "no clock" from "clock says 1970", which look the same in a bare timestamp
     out->println(F("time not set"));
   }
+  // How this node reaches the broker - the first question about a node on ESP-NOW or LoRa
+  out->print(F("uplink ")); out->print(messages->ownUplink());
+  if (messages->activeUplink()) {
+    out->print(F(" cost ")); out->print(messages->ownCost());
+    out->print(F(" hops ")); out->print(messages->ownHops());
+  }
+  out->println();
   out->println();
   System_Group::statusLines(out, full);
 }

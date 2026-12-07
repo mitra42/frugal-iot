@@ -227,13 +227,16 @@ void System_Router::forgetNode(const uint64_t address) { // Main task
     resubscribePending.remove(node);
   }
   downstream.remove_if([node](const Downstream& m) { return m.node == node; });
-  node->costTold = 0; // If it comes back, tell it again
+  node->routeTold = String(); // If it comes back, tell it again
   Serial.print(routerName); Serial.print(F(" forgot node ")); Serial.println(address, HEX);
 }
 
 // Act on what the receive path asked for, and send what is waiting
 /* Tell nodes below our own cost to the broker, in a "route" frame, whenever it changes - and when a
- * node first subscribes. Their uplink's cost is their link's plus this. Sent at once on a change,
+ * node first subscribes. Their uplink's cost is their link's plus this. The payload is
+ * "<cost> <hops> <nodeid>": hops and our nodeid are for display (frugal_iot/hops, frugal_iot/uplink),
+ * and also sent on a change. A node on older firmware reads it with toInt(), which stops at the first
+ * space, so it still gets the cost. Sent at once on a change,
  * which is what lets a node below drop a route that has gone before we could pick it as ours - see
  * decision 2 in docs/NETWORK_ROUTING_PHASE1_PLAN.md. Tree links only: a peer has its own uplink.
  * Only to nodes with a subscription - every live node has at least its set/# - so a node that has
@@ -242,14 +245,17 @@ void System_Router::forgetNode(const uint64_t address) { // Main task
 void System_Router::loop() { // Main task
   std::forward_list<Node*> toAsk;
   std::forward_list<Node*> toTell;
-  const uint8_t cost = subscribesUpstream ? frugal_iot.messages->ownCost() : 0; // Before the lock - see router.h
+  String route; // Before the lock - see router.h
+  if (subscribesUpstream) {
+    route = String(frugal_iot.messages->ownCost()) + ' ' + String(frugal_iot.messages->ownHops()) + ' ' + frugal_iot.nodeid;
+  }
   {
     std::lock_guard<std::mutex> guard(routerLock);
     toAsk.swap(resubscribePending);
     if (subscribesUpstream) {
       for (Node& node : nodes) {
-        if ((node.costTold != cost) && hasSubscriptionFrom(&node)) {
-          node.costTold = cost;
+        if ((node.routeTold != route) && hasSubscriptionFrom(&node)) {
+          node.routeTold = route;
           toTell.push_front(&node);
         }
       }
@@ -260,10 +266,34 @@ void System_Router::loop() { // Main task
     queueDownstream(node, "resubscribe", String());
   }
   for (Node* const node : toTell) {
-    Serial.print(routerName); Serial.print(F(" telling node ")); Serial.print(node->address, HEX); Serial.print(F(" cost ")); Serial.println(cost);
-    queueDownstream(node, "route", String(cost));
+    Serial.print(routerName); Serial.print(F(" telling node ")); Serial.print(node->address, HEX); Serial.print(F(" route ")); Serial.println(route);
+    queueDownstream(node, "route", route);
   }
   sendDownstreamQueued();
+}
+
+void System_Router::statusLines(Print* const out, const char* const moduleId) { // Main task
+  std::lock_guard<std::mutex> guard(routerLock);
+  for (Node& node : nodes) {
+    if (hasSubscriptionFrom(&node)) {
+      out->print(moduleId); out->print(F("/below "));
+      out->print(node.nodeid.length() ? node.nodeid : String(F("?")));
+      out->print(' ');
+      out->print(node.address, HEX);
+      out->print('\n'); // As System_Base::statusLine, not println's \r\n
+    }
+  }
+}
+
+size_t System_Router::nodesBelow() { // Main task
+  std::lock_guard<std::mutex> guard(routerLock);
+  size_t n = 0;
+  for (Node& node : nodes) {
+    if (hasSubscriptionFrom(&node)) {
+      n++;
+    }
+  }
+  return n;
 }
 
 // Downstream: matched => queued. A newer value for a topic still waiting replaces it, as

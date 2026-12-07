@@ -804,6 +804,7 @@ esp32-a41f3c dev/lotus
 SHT Sensor - Temperature and humidity
 awake 412s
 time 12/09/26 14:07:33 GMT
+uplink MQTT frugaliot.naturalinnovation.org cost 1 hops 1
 
 sht/temperature 21.5
 sht/temperature/min 0.0 *
@@ -838,6 +839,13 @@ carries whatever `dispatch()` handles and keeps in a member:
 | `power` | `wake`, `cycle`, `mode` | |
 | `captive` | `language_code` | |
 | `wifi` | nothing — credentials live in `/wifi/<ssid>`, not in a member | `ssid`, `bars`, `status` |
+| `espnow` | `relay` if set; `below <nodeid> <address>` per live node below | `relaying`, `uplink` (relay, cost, hops, channel), `children` |
+| `loramesher` | `below <nodeid> <address>` per live node below | `gateway` (nodeid, address, cost, hops) |
+
+The header's `uplink` line is `System_Messages::ownUplink()` - the active uplink and what is at its
+other end (relay or gateway nodeid, or the broker) - with its cost and hops; the same three go up as
+`frugal_iot/uplink`, `frugal_iot/cost` and `frugal_iot/hops` whenever they change, and the portal
+shows them under the WiFi and MQTT lines. See step 6 of `docs/NETWORK_ROUTING_PHASE1_PLAN.md`.
 
 `System_MQTT::statusLines` is the shape to copy. The full form is meant to be edited: when a
 feature is misbehaving, adding a `statusLine(out, "whatever", ...)` under `if (full)` is a

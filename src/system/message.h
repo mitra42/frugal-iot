@@ -152,7 +152,16 @@ class System_Messages : public System_Base {
     void chooseUplink(unsigned long now);
     System_Uplink* activeUplink() { return active; } // As chosen at the last chooseUplink(), or nullptr
     uint8_t ownCost(); // This node's cost to the broker - what it tells nodes below it. SYSTEM_ROUTE_NONE if none
+    uint8_t ownHops(); // Links from this node to the broker through the active uplink - 0 if none
+    // The active uplink and what is at its other end, e.g. "ESP-NOW esp32-e04075" - or "none"
+    String ownUplink();
+    /* Publish frugal_iot/uplink, frugal_iot/cost and frugal_iot/hops, retained, when any of them
+     * changes - from loop(), after chooseUplink(). Only once there is an uplink to send them on: before
+     * that there is no-one to tell, and the first real value replaces a queued one anyway.
+     * Public, with no lock of its own, so the tests can call it. */
+    void publishRoute();
   protected:
+    String routePublished; // uplink, cost and hops as last published by publishRoute(), joined
     friend class System_Message;
     // == Uplink choice - see chooseUplink()
     System_Uplink* active = nullptr;

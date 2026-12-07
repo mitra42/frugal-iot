@@ -48,6 +48,13 @@ class System_Uplink {
     // at any time, e.g. when what is behind it changes; System_Messages asks each loop().
     virtual uint8_t cost() = 0;
     virtual const char* uplinkName() = 0;  // For /status and debug
+    /* For display only - frugal_iot/hops and frugal_iot/uplink, /status, the portal. Nothing chooses
+     * by them: cost() does that. hops: links from this node to the broker through this uplink - 1 for
+     * MQTT, the relay's or gateway's own hops plus 1 for the others. parent: what is at the other end
+     * of this link - the relay's or gateway's nodeid, or for MQTT the broker's host name. Empty if not
+     * known yet (a LoRa gateway on older firmware does not say). */
+    virtual uint8_t hops() { return 1; }
+    virtual String parent() { return String(); }
 };
 
 #endif // SYSTEM_UPLINK_H

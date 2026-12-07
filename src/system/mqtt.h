@@ -41,6 +41,7 @@ class System_Uplink_MQTT : public System_Uplink {
     bool subscribe(const String& topicPath) override;
     uint8_t cost() override { return SYSTEM_COST_MQTT; } // GSM, later, will be another MQTT uplink with its own cost
     const char* uplinkName() override { return "MQTT"; }
+    String parent() override; // The broker's host name
   protected:
     System_MQTT* mqtt;
 };
@@ -64,6 +65,7 @@ class System_MQTT : public System_Base {
     void forgetCredential();         // the next connect falls back to the compiled-in pair, and enrols
     void captiveStatus(Print* out);  // one line for the portal: connected, or why not
     bool enrolled() { return storedUsername.length() && storedPassword.length(); }
+    String hostname; // Public for System_Uplink_MQTT::parent()
 
   protected:
     /* Outcome of the last enrolment and connection attempts, so captiveStatus() can say why there
@@ -78,7 +80,6 @@ class System_MQTT : public System_Base {
     int connectReturnCode = 0;    // and the broker's CONNACK return code // TODO - some of the other methods should probably be protected
     MQTTClient client; //was using (512,128) as discover message was bouncing back, but no longer subscribing to "device" topic.
     WiFiClient net;
-    String hostname; 
     // The credential this node was issued by the server, read from LittleFS at setup and written
     // there by enrol(). Empty until it has enrolled, in which case the compiled-in username and
     // password below are used instead - which is how a sketch using the older

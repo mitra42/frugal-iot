@@ -95,6 +95,8 @@ class System_Uplink_ESPNow : public System_Uplink {
     bool subscribe(const String& topicPath) override;
     uint8_t cost() override; // SYSTEM_COST_ESPNOW + the relay's own cost, from its answer or "route"
     const char* uplinkName() override { return "ESP-NOW"; }
+    uint8_t hops() override;  // The relay's own hops + 1
+    String parent() override; // The relay's nodeid, worked out from its MAC - see nodeidOf()
   protected:
     System_ESPNow* link;
 };
@@ -114,6 +116,7 @@ class System_ESPNow : public System_Base {
     bool relayValid = false;
     uint64_t relay = 0;                   // Its STA MAC
     uint8_t relayCost = SYSTEM_ROUTE_NONE; // Its own cost to the broker
+    uint8_t relayHops = 0;                // Its own hops to the broker - for display
     uint8_t relayChannel = 0;
     uint8_t fails = 0;                    // Sends to it in a row with no ack
     unsigned long firstFailAt = 0;        // When that run began
@@ -140,6 +143,9 @@ class System_ESPNow : public System_Base {
     bool radioBusy(); // WiFi is scanning, connecting or paused: sends would fail, so do not count them
     void relayFailed(); // A send to the relay got no ack
     System_Advert ownAdvert(System_Advert_Kind kind); // What this node tells others about itself
+    /* The nodeid of the ESP32 with this STA MAC: "esp32-" and its last three bytes, last first - as
+     * System_Frugal makes its own from the efuse MAC, which is the STA MAC. */
+    static String nodeidOf(uint64_t address);
 
     // From the receive callback (WiFi task) - public only so the callback can reach it
     void received(const esp_now_recv_info_t* info, const uint8_t* data, int len);

@@ -142,12 +142,15 @@ Checked in Arduino-ESP32 3.3.13 (ESP-IDF 5.5):
   uplink, or 255 for no route.
   - **MQTT:** its link cost, 1 over WiFi.
   - **LoRaMesher:** 10 + the gateway's own cost. A gateway on WiFi has 1, so a LoRa node has 11. The
-    gateway sends its cost down in a control frame (`route`, payload = cost), when a node joins and
-    whenever the cost changes. 255 while there is no gateway.
+    gateway sends its cost down in a control frame (`route`, payload `<cost> <hops> <nodeid>` - the
+    last two for display, added in step 6; older firmware's `toInt()` still reads the cost), when a
+    node joins and whenever any of them changes. 255 while there is no gateway.
   - **ESP-NOW:** 2 + the relay's advertised cost.
 - A node's **own cost** is its active uplink's `cost()`. That's what it advertises to nodes below it,
   on every link.
-- **Hops** are counted alongside, for the dashboard (step 6), but never used to choose.
+- **Hops** are counted alongside, for the dashboard (step 6), but never used to choose. A node's hops
+  are the links between it and the broker: 1 on MQTT, the relay's or gateway's own hops + 1 otherwise.
+  An ESP-NOW node gets its relay's from the answer and `route` adverts, a LoRa node from `route`.
 
 ### Finding a relay: probe and answer
 
@@ -318,12 +321,35 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
    Found on the way: a leaf back on its relay sent its queued messages before the radio was ready,
    got five failures in milliseconds and dropped a good relay - so failures must also span
    `SYSTEM_ESPNOW_FAIL_MS` (3 s), and WiFi still starting counts as busy.
+   Found later, in step 6 (2026-12-07), both fixed:
+   - A relay forgot each node below as soon as it heard from it: `loop()` took `now` before handling
+     received frames, which then set `lastHeard` later than `now`, and `now - lastHeard` wrapped. Its
+     subscriptions went too, so nothing sent down - `route`, `set/` - could reach a node below.
+   - A `Power_Deep` leaf that lost its relay never found another: its search waited out
+     `SYSTEM_ESPNOW_STARTUP_MS` (20 s), which is when its 20 s wake ended. Now a deep-sleep wake skips
+     that wait when ESP-NOW was the last uplink used (`rtcUsedESPNow`), and sleep waits for a search
+     in progress. Checked by holding the gateway off for 100 s: the leaf dropped it, searched on its
+     next wake, and took it again once it was back.
    Was: **Relay power and limits.**
    - Relaying defaults by power mode, with the setting to override.
    - A relay with nodes below refuses sleep that turns the radio off (`okToSleep`).
    - Liveness timeout and peer slots.
    - The prompt send to a sleeping node below when it is heard from.
-6. **Visibility.**
+6. **Visibility - done 2026-12-07** (on hardware: the gateway publishes `frugal_iot/uplink` "MQTT
+   frugaliot.naturalinnovation.org", `cost` 1 and `hops` 1 at boot; a node below is not yet checked,
+   nor the dashboard). As built:
+   - `System_Uplink` gained `hops()` and `parent()`, display only. The parent is the relay's nodeid
+     (ESP-NOW, worked out from its MAC, as `System_Frugal` makes its own), the gateway's (LoRa, from
+     the `route` payload, now `<cost> <hops> <nodeid>`) or the broker's host name (MQTT).
+   - `System_Messages::publishRoute()` publishes the three topics retained, on any change, once there
+     is an uplink. `/status` has an `uplink ... cost N hops N` header line, and the portal an "Uplink"
+     line (refreshed with the WiFi and MQTT lines). The ESP-NOW and LoRaMesher modules list
+     `<id>/below <nodeid> <address>` for every live node below; their full forms add the relay or
+     gateway. A router re-sends `route` when the hops change as well as the cost.
+   - The schema is in frugal-iot-server (`config.d/schema/`), not frugal-iot-client: three leaves in
+     the `frugal_iot` module. The client's card does not show `frugal_iot` leaves other than its
+     identity ones, so the dashboard needs a line in `cards.js`'s `renderDeviceSection()`.
+   Was:
    - `/status` and the captive page show the active uplink, its cost, hops and parent, and a relay's
      nodes below.
    - Publish `frugal_iot/uplink` (link type and parent nodeid), `frugal_iot/cost` and
@@ -343,6 +369,8 @@ On one board, in `test/`, alongside `test_router`:
 | `test_choice_hysteresis` | A cheaper uplink takes over only after `SYSTEM_UPLINK_SWITCH_MS`; a disconnect switches at once |
 | `test_choice_holddown` | After losing its route, a costlier uplink is taken only after `SYSTEM_UPLINK_HOLDDOWN_MS` |
 | `test_switch_requeues` | Subscriptions go to the new uplink after a switch (rule 26) |
+| `test_route_published` | `frugal_iot/uplink`, `cost`, `hops` go up once there is an uplink, and again only on a change; `/status` header |
+| `test_route_told_to_nodes` | A node below is told `<cost> <hops> <nodeid>`, again when only the hops change; the router lists it as `below` |
 | `test_advert_roundtrip` | Advertisement encodes and decodes; wrong magic, version or length rejected |
 | `test_advert_other_project` | Another project's hash is ignored, in a probe and in an answer |
 | `test_probe_picks_best` | Of several answers in the window, the lowest cost wins, then the strongest signal; not the first |

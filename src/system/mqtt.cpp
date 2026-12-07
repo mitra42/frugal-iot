@@ -115,6 +115,7 @@ bool System_Uplink_MQTT::publish(const String& topicPath, const String& payload,
   return mqtt->send(topicPath, payload, retain, qos);
 }
 bool System_Uplink_MQTT::subscribe(const String& topicPath) { return mqtt->subscribe(topicPath); }
+String System_Uplink_MQTT::parent() { return mqtt->hostname; }
 
 void System_MQTT::setup() {
   readConfigFromFS(); // Reads config (hostname, and username/password if enrolled) into our dispatch

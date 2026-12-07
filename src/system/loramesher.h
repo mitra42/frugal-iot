@@ -20,6 +20,7 @@
 #ifdef SYSTEM_LORAMESHER_WANT  // defined in platformio.ini
 
 #include <atomic>
+#include <mutex>
 #include "loramesher.hpp" // defines namespace loramesher
 #include "system/base.h"
 #include "system/io.h"
@@ -54,6 +55,8 @@ class System_Uplink_LoRaMesher : public System_Uplink {
     bool subscribe(const String& topicPath) override;
     uint8_t cost() override; // SYSTEM_COST_LORAMESHER + the gateway's own cost (its "route" frame)
     const char* uplinkName() override { return "LoRaMesher"; }
+    uint8_t hops() override;  // The gateway's own hops + 1, from its "route" frame
+    String parent() override; // The gateway's nodeid, from its "route" frame - empty until one comes
   protected:
     System_LoraMesher* link;
 };
@@ -90,6 +93,12 @@ class System_LoraMesher : public System_Base {
      * Public for System_Uplink_LoRaMesher::cost().
      */
     std::atomic<uint8_t> gatewayCost{SYSTEM_COST_MQTT};
+    // The rest of the "route" frame, for display: the gateway's hops and nodeid. Reset with gatewayCost.
+    // hops is atomic, as gatewayCost; the String is guarded by gatewayLock. Public for the uplink.
+    std::atomic<uint8_t> gatewayHops{1};
+    std::mutex gatewayLock;
+    String gatewayNodeid;
+    void statusLines(Print* out, bool full) override;
 
   protected:
     unsigned long lostMQTTat;
