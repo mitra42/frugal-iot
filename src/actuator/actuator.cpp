@@ -22,14 +22,20 @@ void Actuator::setup() {
 
 void Actuator::act() { } // Can be do nothing or overridden
 
+// Every input sees every message, as in Control::dispatch: a wired input's value comes from another
+// module, often on another node, so testing msg.module() == id first meant it never arrived.
+// IN::dispatch tests the module itself for set/, and the wiredPath for a wired value. Found in hardware
+// check 1 (2026-12-07): until that day's System_Message::parse() fix, a topic on another node with a
+// nodeid of the same length parsed as this node's, so wiring to the same module elsewhere (LED to LED)
+// worked by accident, and wiring to any other module never did.
 void Actuator::dispatch(System_Message &msg) {
     bool changed = false;
-    if (msg.module() == id) {
-        for (auto &input : inputs) {
-            if (input->dispatch(msg)) {
-                changed = true;
-            }
+    for (auto &input : inputs) {
+        if (input->dispatch(msg)) {
+            changed = true;
         }
+    }
+    if (msg.module() == id) {
         System_Base::dispatch(msg);
     }
     if (changed) {

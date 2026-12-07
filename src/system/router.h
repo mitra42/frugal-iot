@@ -26,9 +26,11 @@
 #ifdef ESP32 // std::mutex, and every link with a router is ESP32 only
 
 #include <Arduino.h>
+#include <algorithm>
 #include <forward_list>
 #include <list>
 #include <mutex>
+#include <vector>
 
 class System_Message;
 
@@ -41,12 +43,25 @@ class System_Message;
 /* One node below, as a router knows it. Created the first time an address is heard from; nodeid is
  * empty until the node claims one (see relayPermitted). Records are never erased while the router
  * exists, so a pointer held by a subscription or a queued message cannot dangle.
+ * An address may speak for more than one node: a relay below sends up for the nodes below it as well
+ * as for itself, and nothing in a frame says which is which. nodeid is the first one claimed -
+ * normally the node's own - and relayed the rest. forgetNode() releases all of them.
  * Top level rather than nested in System_Router so that system/message.h can declare it - a
  * System_Message remembers which node it came up from (fromNode), for split horizon.
  */
 struct System_RouterNode {
   const uint64_t address;  // the link's own address - a LoRa address, a MAC...
   String nodeid;
+  std::vector<String> relayed; // Other node ids this address has claimed - nodes below it, if a relay
+  unsigned long lastHeard = 0;  // millis() of its last subscription or message up, for expireNodes()
+  bool resubscribeAsked = false; // Asked for its subscriptions since it last sent one - see upstreamFrom
+  // Does this address speak for that node id?
+  bool speaksFor(const String& id) const {
+    return (nodeid == id) || (std::find(relayed.begin(), relayed.end(), id) != relayed.end());
+  }
+  // What was last told to this node in a "route" frame (see System_Router::loop), so a change is
+  // sent once. Empty means "not told yet". Main task only.
+  String routeTold;
   System_RouterNode(uint64_t address) : address(address) { }
 };
 
@@ -65,20 +80,31 @@ class System_Router {
     // A node sends a message up: check it, and pass it on
     void upstreamFrom(uint64_t from, const String& topicPath, const String& payload, bool retain, int qos);
     /* May this address have this topic relayed for it? Checks the organization/project prefix, and
-     * binds the node id to the address that first claimed it. Reports and returns false when it may
-     * not. Public so the tests can ask directly.
+     * binds the node id to the address that first claimed it. One address may claim several node ids
+     * (a relay speaks for the nodes below it), but a node id belongs to one address until that address
+     * is forgotten. Reports and returns false when it may not. Public so the tests can ask directly.
      */
     bool relayPermitted(uint64_t from, const String& topicPath, const String& payload = String());
     bool subscribePermitted(const String& topicPath); // Within org/project? Reports if not
 
     // == From the link module, main task
     void dispatch(System_Message& msg);   // Match a message against subscriptions - queue it down
-    void loop();                          // Ask for resubscriptions, send what is queued
+    void loop();                          // Ask for resubscriptions, tell nodes our cost, send what is queued
     /* A node has gone (mDNS: its peer stopped answering). Drops its subscriptions, and anything queued
-     * for it or waiting to ask it to resubscribe. Its record stays, so a message already in flight
+     * for it or waiting to ask it to resubscribe, and releases the node ids it claimed, so another
+     * address can claim them - a node below a relay that has gone will turn up through another. Its record stays, so a message already in flight
      * with fromNode pointing at it is still safe, and a node that comes back gets its old record.
      * Main task (it touches the downstream queue). */
     void forgetNode(uint64_t address);
+    /* Forget every node not heard from (no subscription, no message up) for timeoutMs - see
+     * forgetNode. For a link with no other way to tell that a node has gone: LoRaMesher. A node that
+     * comes back is asked for its subscriptions with its first message. Main task. */
+    void expireNodes(unsigned long timeoutMs);
+    /* One line per live node below - one holding a subscription, as every node does while it is there
+     * (its set/#) - for /status, as the link module's: "<moduleId>/below <nodeid> <address>". A relay
+     * gets a line for each node id it speaks for, all with its address. Main task. */
+    void statusLines(Print* out, const char* moduleId);
+    size_t nodesBelow(); // How many lines statusLines() would print
 
   protected:
     // Send one message down to a node. False if it could not go now - it stays queued and is retried.
@@ -99,9 +125,12 @@ class System_Router {
      * triggers, for the two ways that can go:
      * - The node notices: e.g. on LoRa it goes from not being a node to being one, or its gateway
      *   changes. It resends its subscriptions. That is the link's (uplink side's) business.
-     * - The node does not notice, because the router was back before its route timed out. The router
-     *   notices instead: a discovery packet arrives from a node it holds no subscriptions for (every
-     *   node subscribes to at least its own set/#), and it sends that node "resubscribe".
+     * - The node does not notice, because the router was back before its route timed out, or because
+     *   the router forgot it (expireNodes) while it slept. The router notices instead: a message
+     *   arrives from a node it holds no subscriptions for (every node subscribes to at least its own
+     *   set/#), and it sends that node "resubscribe". Once until the node sends a subscription, as
+     *   the node may send several more before the answer comes back; but a discovery packet always
+     *   asks again, in case the first ask was lost.
      * The receive path only records who to ask, here; loop() asks, on the main task.
      */
     std::forward_list<Node*> resubscribePending;

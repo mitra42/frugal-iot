@@ -123,6 +123,7 @@ class System_Base {
     virtual System_Base* wireFrom(OUT* out);           // this->defaultInput() <- out
     virtual System_Base* wireTo(System_Base* other);   // this->defaultOutput() -> other->defaultInput()
     virtual System_Base* wireTo(IN* in);               // this->defaultOutput() -> in
+    void readConfigFromFS(); // Public for test_hysteresis, which replays a saved value as a boot does
   protected:
     /* One line "<id>/<leaf> <value>[ *]" for a module-level setting that is not an IO - the
      * things a system module handles in dispatch() and keeps in a member, such as mqtt/hostname.
@@ -131,7 +132,6 @@ class System_Base {
     void statusLine(Print* out, const char* leaf, const String& value);
     String leaf2path(const char* leaf);  // eg. sht/temperature or sht/temperature/max -> dev/lotus/esp123/sht/temperature ...
     String leaf2path(const String& leaf); 
-    void readConfigFromFS();
 }; // Class System_Base
 
 /* A module that IS a piece of hardware - a Sensor or an Actuator - and so may have a pin that

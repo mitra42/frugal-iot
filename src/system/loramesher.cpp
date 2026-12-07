@@ -67,6 +67,15 @@
   #define SYSTEM_LORAMESHER_TXQUEUE_MAX 2
 #endif
 
+/* A node below not heard from for this long is forgotten, with its subscriptions and its node ids
+ * (System_Router::expireNodes), so a node that moves to another LoRa relay is not refused for ever.
+ * Long, for nodes that sleep an hour or more: one that comes back is asked for its subscriptions,
+ * but a set/ sent while it was forgotten is not kept for it. Rule 28.
+ */
+#ifndef SYSTEM_LORAMESHER_NODE_TIMEOUT_MS
+  #define SYSTEM_LORAMESHER_NODE_TIMEOUT_MS 7200000 // 2 hours
+#endif
+
 #ifndef SYSTEM_LORAMESHER_MAXMESSAGESIZE
   #define SYSTEM_LORAMESHER_MAXMESSAGESIZE 128
 #endif
@@ -329,6 +338,18 @@ void System_LoraMesher::PromoteToNetworkManager() {
   //}
 }
 bool System_Uplink_LoRaMesher::connected() { return link->connected(); }
+// No gateway, no route. Otherwise this link plus whatever the gateway said is behind it.
+uint8_t System_Uplink_LoRaMesher::cost() {
+  return link->connected() ? routeCost(SYSTEM_COST_LORAMESHER, link->gatewayCost) : SYSTEM_ROUTE_NONE;
+}
+uint8_t System_Uplink_LoRaMesher::hops() {
+  const uint8_t h = link->gatewayHops;
+  return (h < 254) ? (h + 1) : 255;
+}
+String System_Uplink_LoRaMesher::parent() {
+  std::lock_guard<std::mutex> guard(link->gatewayLock);
+  return link->gatewayNodeid;
+}
 bool System_Uplink_LoRaMesher::publish(const String& topicPath, const String& payload, const bool retain, const int qos) {
   return link->publish(topicPath, payload, retain, qos);
 }
@@ -377,8 +398,14 @@ void System_LoraMesher::setup() {
 // Have to be a bit careful with this, MQTT goes on and off frequently, but router tables
 // are updated slowly (minute?) so do not want to flap them. Also sleep can switch WiFi off. 
 // Best strategy probably to turn on quickly, but be slow to turn off only if MQTT doesn't come back
+// "Slow" is now 3 s, not a minute. LoRa nodes take a gateway to be on MQTT, so while one keeps the role
+// without MQTT they send to it at a cost it no longer has (rule 30). In hardware check 4 (2026-12-07) a
+// LoRa node went to a gateway that had lost MQTT, the gateway took that node as its ESP-NOW relay, and
+// the two made a loop until the role went 60 s later. MQTT glitches seen are about 1 s. The tables were
+// quicker than feared: nodes lost the gateway the second it dropped the role, and had it back 13 s
+// after it took it again; their messages wait in outgoing meanwhile.
 #ifndef SYSTEM_LORAMESHER_MQTTWAIT
-  #define SYSTEM_LORAMESHER_MQTTWAIT 60000 // Allow it to be down for up to a minute before dropping gateway
+  #define SYSTEM_LORAMESHER_MQTTWAIT 3000 // Ride out a glitch of MQTT, no more - see above
 #endif
 
 void System_LoraMesher::periodically() {
@@ -387,6 +414,12 @@ void System_LoraMesher::periodically() {
   // subscriptions - it is new, or back after going away, or until now we were the gateway ourselves
   // and our subscriptions went straight to MQTT. On first joining after boot this finds none yet
   // sent, as they are still queued, so it does nothing.
+  if (gatewayNodeAddress != lastGatewayNodeAddress) {
+    gatewayCost = SYSTEM_COST_MQTT; // Until the new gateway sends its "route" - see gatewayCost in loramesher.h
+    gatewayHops = 1;
+    std::lock_guard<std::mutex> guard(gatewayLock);
+    gatewayNodeid = String();
+  }
   if ((role == LORAMESHER_NODE)
       && ((lastRole != LORAMESHER_NODE) || (gatewayNodeAddress != lastGatewayNodeAddress))) {
     Serial.print(F("LoRaMesher resending subscriptions to gateway ")); Serial.println(gatewayNodeAddress, HEX);
@@ -482,13 +515,36 @@ void System_LoraMesher::processReceivedPacket(loramesher::AddressType source, co
     if (topicPath == "subscribe") { // Always upstream
       router->subscribeFrom(source, payload);
     } else if (downstream) {
-      Serial.printf("LoRaMesher downstream received: %s=%s\n", topicPath.c_str(), payload.c_str());
-      if (topicPath == "resubscribe") {
-        // Only from our own gateway: resending to a different one would not help the one asking
-        if (source == gatewayNodeAddress) {
-          resubscribeRequested = true; // Acted on in loop(), on the main task
+      // Only from our own gateway (MESSAGE_ROUTING.md rule 37). Any other node could otherwise send
+      // us a set/ marked downstream, or a "route" that changes our cost. Also drops what an old
+      // gateway still has queued for us after we have moved to another, and anything that comes
+      // before we know our gateway - it resends once we subscribe to it.
+      if (source != gatewayNodeAddress) {
+        Serial.printf("LoRaMesher ignoring downstream from %04X, not our gateway %04X: %s\n",
+          source, gatewayNodeAddress, topicPath.c_str());
+      } else if (topicPath == "resubscribe") {
+        resubscribeRequested = true; // Acted on in loop(), on the main task
+      } else if (topicPath == "route") {
+        // Our gateway's own cost to the broker, then its hops and nodeid - "<cost> <hops> <nodeid>",
+        // see System_Router::loop(). Older firmware sends only the cost.
+        const long c = payload.toInt();
+        const uint8_t cost = ((c >= 0) && (c < SYSTEM_ROUTE_NONE)) ? (uint8_t)c : SYSTEM_ROUTE_NONE;
+        if (cost != gatewayCost) {
+          Serial.print(F("LoRaMesher gateway cost ")); Serial.print(gatewayCost); Serial.print(F(" -> ")); Serial.println(cost);
+        }
+        gatewayCost = cost;
+        const int sp1 = payload.indexOf(' ');
+        if (sp1 > 0) {
+          const int sp2 = payload.indexOf(' ', sp1 + 1);
+          const long h = payload.substring(sp1 + 1, (sp2 > 0) ? sp2 : payload.length()).toInt();
+          gatewayHops = ((h >= 0) && (h < 255)) ? (uint8_t)h : 255;
+          if (sp2 > 0) {
+            std::lock_guard<std::mutex> guard(gatewayLock);
+            gatewayNodeid = payload.substring(sp2 + 1);
+          }
         }
       } else {
+        Serial.printf("LoRaMesher downstream received: %s=%s\n", topicPath.c_str(), payload.c_str());
         frugal_iot.messages->queueIncoming(topicPath, payload, MsgFromLoRaMesher);
       }
     } else { // upstream (not subscribe)
@@ -505,6 +561,12 @@ void System_LoraMesher::loop() {
     Serial.println(F("LoRaMesher gateway asked for subscriptions, resending"));
     frugal_iot.messages->reQueueSubscriptions();
   }
+  // A gateway that has lost MQTT drops the role SYSTEM_LORAMESHER_MQTTWAIT later - checked here, not
+  // only in periodically(), as a cycle (10 s or more) is far longer than that
+  if (isGateway() && !frugal_iot.mqtt->connected()) {
+    checkRole();
+  }
+  router->expireNodes(SYSTEM_LORAMESHER_NODE_TIMEOUT_MS);
   router->loop();
 }
 
@@ -655,8 +717,8 @@ LoraMesherMode System_LoraMesher::checkRole() {
       }
     #endif
     if (frugal_iot.mqtt->connected() /* && in_network()*/) { // Only marks gateway if both connected and Lora Network running
+      lostMQTTat = 0; // Also after a glitch shorter than SYSTEM_LORAMESHER_MQTTWAIT, or the next one would drop the role at once
       if (!isGateway()) {
-        lostMQTTat = 0;
         #ifdef SYSTEM_LORAMESHER_DEBUG
           Serial.println(F("Adding gateway role"));
         #endif
@@ -689,6 +751,22 @@ const __FlashStringHelper* System_LoraMesher::checkRoleString() {
 }
 
 // ========= DOWNSTREAM =================
+
+// The nodes below, when this is a gateway with any; with full, the gateway this node goes up through
+void System_LoraMesher::statusLines(Print* out, const bool full) {
+  System_Base::statusLines(out, full);
+  if (full) {
+    String gw = String(gatewayNodeAddress, HEX);
+    {
+      std::lock_guard<std::mutex> guard(gatewayLock);
+      if (gatewayNodeid.length()) {
+        gw = gatewayNodeid + " " + gw;
+      }
+    }
+    statusLine(out, "gateway", gw + " cost " + String(gatewayCost) + " hops " + String(gatewayHops));
+  }
+  router->statusLines(out, id);
+}
 
 // Messages matching a subscription a node below holds go down to it - see System_Router::dispatch
 void System_LoraMesher::dispatch(System_Message &msg) {

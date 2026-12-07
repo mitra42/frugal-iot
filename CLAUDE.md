@@ -18,7 +18,10 @@ Each example directory contains a `platform.h` file alongside the `.ino`. This f
 `-D`**: each `[env:]`'s `build_flags` with every `${common.x}` reference followed and `extends =`
 honoured, as `#define` lines - a commented-out `;-D` as `// #define`, so a user can switch it on -
 inside an `#if` on that board's `ARDUINO_*` macro. Flags every env shares are written once at the
-top. Nothing else from the `.ini` (`lib_deps`, `platform`, `board`, the prose) is copied in: the
+top. A `-D` in the env's `build_unflags` is left out, matched as PlatformIO does (`-D X` drops X
+whatever its value, `-D X=1` only that), which is how an example turns a flag on for every board
+but a few: `SYSTEM_ESPNOW_WANT` is in `build_flags_library` and `build_unflags_esp8266` takes it
+off the ESP8266 envs, as `system/espnow.h` `#error`s there. Nothing else from the `.ini` (`lib_deps`, `platform`, `board`, the prose) is copied in: the
 first version echoed the whole file as comments, which made a 400-line `platform.h` nobody could
 follow and leaked `build_flags_loramesher` onto every board.
 
@@ -386,6 +389,7 @@ Frugal-IoT/
 │   ├── bmpaht/            # BMP280 pressure + AHT20 temperature/humidity
 │   ├── datalogger/        # LittleFS data logging
 │   ├── ensaht/            # ENS160 air quality + AHT21
+│   ├── espnow/            # ESP-NOW relay, and a deep-sleeping node below it with no WiFi
 │   ├── gps/               # GPS location via NMEA serial module + OLED
 │   ├── gsheets/           # Google Sheets integration
 │   ├── ultrasonic/        # Ultrasonic distance - any of the three drivers, by build flag
@@ -804,6 +808,7 @@ esp32-a41f3c dev/lotus
 SHT Sensor - Temperature and humidity
 awake 412s
 time 12/09/26 14:07:33 GMT
+uplink MQTT frugaliot.naturalinnovation.org cost 1 hops 1
 
 sht/temperature 21.5
 sht/temperature/min 0.0 *
@@ -838,6 +843,13 @@ carries whatever `dispatch()` handles and keeps in a member:
 | `power` | `wake`, `cycle`, `mode` | |
 | `captive` | `language_code` | |
 | `wifi` | nothing — credentials live in `/wifi/<ssid>`, not in a member | `ssid`, `bars`, `status` |
+| `espnow` | `relay` if set; `below <nodeid> <address>` per live node below | `relaying`, `uplink` (relay, cost, hops, channel), `children` |
+| `loramesher` | `below <nodeid> <address>` per live node below | `gateway` (nodeid, address, cost, hops) |
+
+The header's `uplink` line is `System_Messages::ownUplink()` - the active uplink and what is at its
+other end (relay or gateway nodeid, or the broker) - with its cost and hops; the same three go up as
+`frugal_iot/uplink`, `frugal_iot/cost` and `frugal_iot/hops` whenever they change, and the portal
+shows them under the WiFi and MQTT lines. See step 6 of `docs/NETWORK_ROUTING_PHASE1_PLAN.md`.
 
 `System_MQTT::statusLines` is the shape to copy. The full form is meant to be edited: when a
 feature is misbehaving, adding a `statusLine(out, "whatever", ...)` under `if (full)` is a
@@ -969,7 +981,11 @@ controls whether the UX offers rewiring it at all.
    `Control_Hysteresis::act()` reads `inputs[0..3]->floatValue()`/`boolValue()` and calls
    `((OUTbool*)outputs[0])->set(...)`).
 4. `id`/`sensorId` matching happens inside `dispatch()` itself (`msg.module() == sensorId`), so it's
-   safe to call `dispatch()` on every `IN`/`OUT` for every message — most just no-op.
+   safe to call `dispatch()` on every `IN`/`OUT` for every message — most just no-op. It also has to
+   be done that way: a wired `IN` matches on `wiredPath`, a topic of another module or node, so a
+   container that tests `msg.module() == id` before calling its inputs never delivers a wired value.
+   `Actuator::dispatch()` did exactly that until 2026-12-07 (hardware check 1); `Control` and the
+   Sensors with an `IN` dispatch inputs outside the test.
 
 **Wiring one component to another** — either at construction/setup time in code, or later at runtime
 via MQTT (`.../wired` topic), or from the captive portal / LittleFS config:
@@ -2583,21 +2599,100 @@ See `examples/loramesher/` for a gateway + node pair.
 
 ## Routing: uplinks and routers
 
-Plans and decisions: `docs/NETWORK_ROUTING_PLAN.md` and `docs/NETWORK_ROUTING_PHASE0_PLAN.md`.
-Messages go **up** a tree towards the broker and subscribed messages come **down** it. Each link
+Plans and decisions: `docs/NETWORK_ROUTING_PLAN.md`, `docs/NETWORK_ROUTING_PHASE0_PLAN.md` and
+`docs/NETWORK_ROUTING_PHASE1_PLAN.md`. The rules the code must follow, numbered, are in
+`docs/MESSAGE_ROUTING.md`. Messages go **up** a tree towards the broker and subscribed messages come **down** it. Each link
 plays one or both of two roles, as plain classes it HAS - not as base classes, as there is no
 multiple inheritance here:
 
 | Link module (in `frugal_iot.system`) | Has an uplink (`system/uplink.h`) | Has a router (`system/router.h`) |
 |---|---|---|
-| `System_MQTT` | `System_Uplink_MQTT`, 0 hops | - |
-| `System_LoraMesher` | `System_Uplink_LoRaMesher`, 1 hop | `System_Router_LoRaMesher` - for the nodes below a gateway |
+| `System_MQTT` | `System_Uplink_MQTT`, cost 1 | - |
+| `System_LoraMesher` | `System_Uplink_LoRaMesher`, cost 10 + the gateway's | `System_Router_LoRaMesher` - for the nodes below a gateway |
+| `System_ESPNow` (`SYSTEM_ESPNOW_WANT`, ESP32) | `System_Uplink_ESPNow`, cost 2 + the relay's | `System_Router_ESPNow` - for the nodes below a relay |
 | `System_MDNS` | - (could be one later) | `System_Router_MDNS` - for peers on the LAN |
 
-**Uplinks.** `System_Messages::uplinks` is kept sorted by `hops()`; `activeUplink()` is the first
-whose `connected()` is true, and `queuedMessage()`/`queuedSubscribe()` send through it. A link adds
-its uplink with `messages->addUplink()` (done in `System_Frugal`). That keeps the old order - MQTT,
-then LoRa only with MQTT down - and is where GSM will go.
+**Uplinks and route cost.** Each uplink's `cost()` is its link's cost (`SYSTEM_COST_MQTT` 1,
+`SYSTEM_COST_ESPNOW` 2, `SYSTEM_COST_LORAMESHER` 10) plus the cost of the route behind it, which the
+relay or gateway tells it - or `SYSTEM_ROUTE_NONE` (255) for no route; `routeCost()` in
+`system/uplink.h` adds them, saturating. `System_Messages::chooseUplink()`, every `loop()`, makes
+the connected uplink with the lowest cost the active one (a tie goes to the one added first, with
+`addUplink()` in `System_Frugal`), with hysteresis (`SYSTEM_UPLINK_SWITCH_MS`, 30 s) and a hold-down
+after losing a route (`SYSTEM_UPLINK_HOLDDOWN_MS`, 5 s), and resends every subscription on a switch.
+An uplink with no route is still used when it is all there is: it reaches the node it is linked to,
+which is how two nodes with no broker anywhere still wire to each other (the "LCD case"). The choice
+takes `now` as a parameter so `test_router` need not wait. `queuedMessage()`/`queuedSubscribe()` send
+through `activeUplink()`.
+
+`hops()` and `parent()` are display only - nothing chooses by them. `System_Messages::publishRoute()`
+publishes `frugal_iot/uplink` (`ownUplink()`: link name and parent), `cost` and `hops` on any change;
+`/status` and the portal show the same.
+
+**A router tells its nodes below its route** - `"<cost> <hops> <nodeid>"`, from `System_Router::loop()`
+when `subscribesUpstream` is true - whenever that changes, and to a node first heard from
+(`routeTold`). LoRaMesher sends it as a `route` frame; ESP-NOW as a route advert
+(`system/advert.h`). A node below on older firmware reads only the cost, through `toInt()`.
+
+**ESP-NOW** (`system/espnow.h`; "How it works" in the Phase 1 plan). A node with no relay, and nothing
+better than ESP-NOW could give it, broadcasts a probe on each channel in turn; relays answer with
+their cost, hops, channel and capacity, after a random wait; it takes the best whose cost is lower
+than its own would be (`advertChooseRelay()`), moves to its channel if its station is not connected,
+and keeps the relay's MAC and cost in RTC memory, so a `Power_Deep` leaf goes straight back to it on
+each wake. Things worth knowing:
+
+- **Relaying is on by default only under `Power_Loop`**, since the other modes turn the radio off and
+  a relay would miss its nodes' frames; `set/espnow/relay` overrides it. A relay with live nodes below
+  refuses sleep that stops the radio, and every node refuses sleep in the middle of a search.
+- **No search in the first `SYSTEM_ESPNOW_STARTUP_MS` (20 s) after boot**, so MQTT can come up first -
+  except on a deep-sleep wake when ESP-NOW was the last uplink used (`rtcUsedESPNow`), or a 20 s-awake
+  leaf that lost its relay could never search again.
+- **Dropping the relay**: `SYSTEM_ESPNOW_FAILS` (5) sends in a row with no ack, spread over at least
+  `SYSTEM_ESPNOW_FAIL_MS` (3 s) and not counting a radio that is still scanning or connecting
+  (`radioBusy()`); the relay sending up through us (a loop of two); or a cheaper uplink without it.
+- **A WiFi scan moves the channel**, and a node with no WiFi of its own rescans now and then, so
+  `loop()` puts the radio back on `relayChannel` when the station is not connected and nothing is
+  scanning or searching. Without it a leaf lost its relay after every scan (found 2026-12-07).
+- **A refused node is told**: ESP-NOW acks every frame in the radio, so a relay that will not take
+  a node (not relaying, full, or relaying just switched off) sends it a route advert with the
+  relaying flag clear (`refuse()`), and the node drops it. Without that, `espnow/relay 0` left every
+  node already below still relayed, and a refused node would never have noticed (found 2026-12-07).
+- **Loops between nodes with no route**: a relay does not answer a probe from the relay it is using,
+  and `relayPermitted()` refuses a topic claiming this node's own id.
+- **Received frames are queued** by the WiFi task and handled in `loop()`, so `sendTo()` can wait for
+  the send callback without a lock-order stall.
+- **Nodes below** are forgotten after `SYSTEM_ESPNOW_CHILD_TIMEOUT_MS` (30 min) of silence, with their
+  subscriptions. `expireChildren()` must be given `millis()` taken *after* the frames were handled:
+  given an earlier `now`, `now - lastHeard` wrapped and every node was forgotten as soon as it was heard
+  (found 2026-12-07).
+- `/status` lists `espnow/below <nodeid> <address>` per live node; `?full` adds the relay.
+- **A relay sees its nodes' messages pass through**, so `System_Message::parse()` fills in `module()`,
+  `leaf()`, `topicTwig()` and `isSet()` only for topics starting with this node's prefix. It used to
+  cut the prefix's length off any topic, and every nodeid in a project is the same length, so a relay
+  took a `set/` meant for a node below as its own (fixed 2026-12-07, `test_set_for_other_node_not_applied`).
+
+- **A relay speaks for several node ids**, so `relayPermitted()` lets one address claim more than one
+  (`System_RouterNode::nodeid`, then `relayed`), while each id still belongs to one address until
+  `forgetNode()` releases it. It was one id per address, from when a LoRa node was always a leaf, and
+  a gateway then refused everything a LoRa node relayed for its ESP-NOW nodes (hardware check 3,
+  2026-12-07, `test_relay_released_on_forget`). So a node that moves relay is refused until the old
+  one is forgotten.
+- **LoRa forgets silent nodes too**: `System_Router::expireNodes(SYSTEM_LORAMESHER_NODE_TIMEOUT_MS)`
+  (2 hours, long for nodes that sleep an hour or more), from `System_LoraMesher::loop()`. A node the
+  router holds no subscriptions for is asked for them by its first message (once until it sends one;
+  any discovery packet asks again), so a forgotten node that wakes gets them back. `lastHeard` is
+  set and read under `routerLock` - see the ESP-NOW expiry wrap below (`test_expire_nodes`,
+  `test_resubscribe_on_any_message`).
+- **A LoRa gateway drops the role 3 s after losing MQTT** (`SYSTEM_LORAMESHER_MQTTWAIT`, was 60 s),
+  checked from `loop()` while it has the role and no MQTT. A LoRa node takes its gateway to be on MQTT
+  until told otherwise, and is only told if the gateway holds its subscriptions - not when it went up
+  another way - so a gateway keeping the role made a loop in hardware check 4 (2026-12-07).
+- **A relay with nodes below and a route still searches**, every `SYSTEM_ESPNOW_RESEARCH_MS` (10 min),
+  while a relay could be cheaper - so one that fell back to LoRa returns to a cheaper ESP-NOW route.
+- **Every node's discovery is one topic**, `org/project` with the nodeid as payload, so
+  `System_Messages::sendRemote` replaces a queued one only for the same nodeid. A relay's own and its
+  node's used to replace each other (`test_discovery_not_coalesced`).
+
+See `examples/espnow` for a relay and a node below it.
 
 **`System_Router`** is everything about serving nodes below that is not about the radio: a node table
 (`System_RouterNode`, records never erased, so a pointer to one never dangles), subscriptions with
@@ -2638,7 +2733,8 @@ reach the broker, added with `addUplink()`; a `System_Router` subclass if nodes 
 through it, with `sendDown()` and the receive path calling `subscribeFrom()`/`upstreamFrom()`.
 
 **Tests:** `test/suites/test_router` drives a router through `Link_Fake`/`Router_Fake` and the uplink
-choice through `Uplink_Fake` (all in `test/lib/FrugalTest`), with no radio. It found a bug in
+choice through `Uplink_Fake` (all in `test/lib/FrugalTest`), with no radio; `test_advert` the probe and
+answer codec and the relay choice. It found a bug in
 `sendRemote()`, which folded a new value into a queued *subscription* on the same topic and lost it.
 
 ## Filesystem (LittleFS)

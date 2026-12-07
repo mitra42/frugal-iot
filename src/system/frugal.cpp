@@ -166,6 +166,13 @@ void System_Frugal::statusLines(Print* out, bool full) {
     // Distinguishes "no clock" from "clock says 1970", which look the same in a bare timestamp
     out->println(F("time not set"));
   }
+  // How this node reaches the broker - the first question about a node on ESP-NOW or LoRa
+  out->print(F("uplink ")); out->print(messages->ownUplink());
+  if (messages->activeUplink()) {
+    out->print(F(" cost ")); out->print(messages->ownCost());
+    out->print(F(" hops ")); out->print(messages->ownHops());
+  }
+  out->println();
   out->println();
   System_Group::statusLines(out, full);
 }
@@ -204,6 +211,9 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
   #endif
   #ifdef SYSTEM_LORAMESHER_WANT
     loramesher(new System_LoraMesher()),
+  #endif
+  #ifdef SYSTEM_ESPNOW_WANT
+    espnow(new System_ESPNow()),
   #endif
   #ifdef SYSTEM_MDNS_WANT
     mdns(new System_MDNS()),
@@ -253,6 +263,10 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
     messages->addUplink(loramesher->uplink); // Behind MQTT's - see System_Messages::addUplink
   #endif // SYSTEM_LORAMESHER_WANT
   system->add(captive); // Must come before mdns — captive starts the server
+  #ifdef SYSTEM_ESPNOW_WANT
+    system->add(espnow);  // After wifi and captive, which start the radio it needs
+    messages->addUplink(espnow->uplink);
+  #endif // SYSTEM_ESPNOW_WANT
   #ifdef SYSTEM_SERIALCONFIG_WANT
     system->add(new System_SerialConfig());
   #endif

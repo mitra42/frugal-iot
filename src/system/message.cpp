@@ -64,6 +64,8 @@ void System_Messages::setup() {
 
 void System_Messages::loop() {
   LOCK_LISTS;
+  chooseUplink(millis());
+  publishRoute();
   sendOutgoingQueued(); // Upstream
   dispatchIncomingQueued();
 }
@@ -122,8 +124,12 @@ void System_Messages::sendRemote(const String topicPath, const String payload, b
   // queued subscription to it. Matching a subscription folded the value into it, and the value was
   // never sent: e.g. a gateway relaying a node's reading up before a subscription to that reading
   // (from another node, or a wired input here) had gone. Found by test_router on network-routing.
+  // The discovery topic, org/project, is shared by every node, with the nodeid as the payload, so
+  // there only the same node's is replaced. Otherwise a relay's own discovery and a node's below it
+  // replaced each other, and only one got sent (seen on hardware check 3).
+  const bool sharedTopic = (topicPath == (frugal_iot.org + "/" + frugal_iot.project));
   for(System_Message& sm: outgoing) {
-    if (!sm.isSubscription() && (sm.topicPath == topicPath)) {
+    if (!sm.isSubscription() && (sm.topicPath == topicPath) && (!sharedTopic || (sm.payload == payload))) {
       #ifdef SYSTEM_MESSAGE_DEBUG
         Serial.print(F("Updating queued ")); Serial.print(topicPath); Serial.print(" "); Serial.print(sm.payload); Serial.print("->"); Serial.println(payload);
       #endif
@@ -205,27 +211,116 @@ void System_Message::attemptMdns() {
 }
 #endif
 
-// Uplinks are kept fewest hops first, so activeUplink() asks MQTT (0) before LoRaMesher (1) - the
-// order this always had - whatever order they were added in. MQTT is added later than LoRaMesher.
+// In the order added, which only matters to break a tie in cost - see chooseUplink()
 void System_Messages::addUplink(System_Uplink* const uplink) {
-  auto it = uplinks.begin();
-  while ((it != uplinks.end()) && ((*it)->hops() <= uplink->hops())) {
-    ++it;
-  }
-  uplinks.insert(it, uplink);
+  uplinks.push_back(uplink);
 }
 
-// The first connected uplink. Stops at the first, so a later one's connected() is only asked when the
-// ones before it are down - as before, where LoRaMesher's connected() (which looks for a gateway) was
-// only called with MQTT down.
-System_Uplink* System_Messages::activeUplink() {
-  System_Uplink* active = nullptr;
-  for (auto it = uplinks.begin(); (it != uplinks.end()) && !active; ++it) {
-    if ((*it)->connected()) {
-      active = *it;
+/* Choose the active uplink. Rule 1 of docs/MESSAGE_ROUTING.md; "Uplink choice" in
+ * docs/NETWORK_ROUTING_PHASE1_PLAN.md.
+ *  - Of the connected uplinks, the lowest cost(). SYSTEM_ROUTE_NONE loses to any route, but is used
+ *    when nothing else is connected (the LCD case). A tie goes to the one added first.
+ *  - Hysteresis: the active one is kept while it is usable, unless another has been cheaper for
+ *    SYSTEM_UPLINK_SWITCH_MS. Unusable - disconnected, or without a route while another has one -
+ *    means switching at once.
+ *  - Hold-down: when the active uplink loses its route, nothing costlier than the route lost is taken
+ *    for SYSTEM_UPLINK_HOLDDOWN_MS. A node below us may still be advertising a route through us,
+ *    which would cost more; by then it has heard we have none. See decision 2 in the plan.
+ *  - On a switch, every subscription is sent again on the new one (rule 26).
+ * Called with LOCK_LISTS held (from loop()), or from a test.
+ */
+void System_Messages::chooseUplink(const unsigned long now) {
+  const bool activeConnected = active && active->connected();
+  const uint8_t activeCost = activeConnected ? active->cost() : SYSTEM_ROUTE_NONE;
+  // Notice a route lost: the active one had a route at the last choice, and now has none or is gone
+  if ((lastCost < SYSTEM_ROUTE_NONE) && (activeCost >= SYSTEM_ROUTE_NONE)) {
+    holdingDown = true;
+    lostCost = lastCost;
+    routeLostAt = now;
+  }
+  if (holdingDown && ((now - routeLostAt) >= SYSTEM_UPLINK_HOLDDOWN_MS)) {
+    holdingDown = false;
+  }
+  // The cheapest connected uplink allowed now. A cost of 256 stands for "none found", so a
+  // SYSTEM_ROUTE_NONE uplink is still found when it is all there is.
+  System_Uplink* best = nullptr;
+  unsigned int bestCost = 256;
+  for (System_Uplink* const u : uplinks) {
+    if (u->connected()) {
+      const uint8_t c = u->cost();
+      if ((c < bestCost) && !(holdingDown && (c > lostCost))) {
+        best = u;
+        bestCost = c;
+      }
     }
   }
-  return active;
+  const bool activeUsable = activeConnected && !(holdingDown && (activeCost > lostCost))
+    && ((activeCost < SYSTEM_ROUTE_NONE) || (bestCost >= SYSTEM_ROUTE_NONE));
+  System_Uplink* next = active;
+  if (!activeUsable) {
+    next = best; // At once - may be nullptr, and then messages wait in outgoing
+    candidate = nullptr;
+  } else if (best && (best != active) && (bestCost < activeCost)) {
+    if (candidate != best) {
+      candidate = best;
+      candidateSince = now;
+    }
+    if ((now - candidateSince) >= SYSTEM_UPLINK_SWITCH_MS) {
+      next = best;
+      candidate = nullptr;
+    }
+  } else {
+    candidate = nullptr;
+  }
+  if (next != active) {
+    Serial.print(F("Uplink: ")); Serial.print(active ? active->uplinkName() : "none");
+    Serial.print(F(" -> ")); Serial.print(next ? next->uplinkName() : "none");
+    if (next) { Serial.print(F(" cost ")); Serial.print(next->cost()); }
+    Serial.println();
+    active = next;
+    if (active) {
+      reQueueSubscriptions(); // Rule 26: the new one may not hold them
+    }
+  }
+  lastCost = (active && active->connected()) ? active->cost() : SYSTEM_ROUTE_NONE;
+}
+
+uint8_t System_Messages::ownCost() {
+  return (active && active->connected()) ? active->cost() : SYSTEM_ROUTE_NONE;
+}
+
+uint8_t System_Messages::ownHops() {
+  return (active && active->connected()) ? active->hops() : 0;
+}
+
+String System_Messages::ownUplink() {
+  String s;
+  if (active && active->connected()) {
+    s = active->uplinkName();
+    const String p = active->parent();
+    if (p.length()) {
+      s += ' ';
+      s += p;
+    }
+  } else {
+    s = F("none");
+  }
+  return s;
+}
+
+void System_Messages::publishRoute() {
+  if (active && active->connected()) {
+    const String uplink = ownUplink();
+    const String cost = String(ownCost());
+    const String hops = String(ownHops());
+    const String now = uplink + '|' + cost + '|' + hops;
+    if (now != routePublished) {
+      routePublished = now;
+      send(path("frugal_iot/uplink"), uplink, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+      send(path("frugal_iot/cost"), cost, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+      send(path("frugal_iot/hops"), hops, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    }
+  }
 }
 
 // Upstream: queued => active uplink
@@ -277,18 +372,28 @@ bool System_Messages::reSubscribeAll() {
 
 // ============ DOWNSTREAM ====== Broker -> MQTT -> (LoRaMesher) -> Modules
 
+/* twig, module, leaf and the set flag describe a message to THIS node, and are left empty for any
+ * other: everything that reads them compares module() with its own id, and a wired input matches
+ * the whole topicPath instead. Until 2026-12-07 the prefix was cut off without checking it matched,
+ * and every nodeid in a project is the same length ("esp32-" and six hex digits) - so a relay or
+ * gateway passing dev/lotus/<node below>/set/ledbuiltin/on down took it as its own set/ledbuiltin/on,
+ * and saved and echoed it. Found by the first set/ sent to an ESP-NOW node, step 7 of
+ * docs/NETWORK_ROUTING_PHASE1_PLAN.md; LoRa gateways and mDNS peers had it too. */
 void System_Message::parse() {
-  if (topicPath.startsWith(frugal_iot.messages->topicPrefix)) {
-    flags_ |= MsgIsThisNode; // includes trailing slash
+  twig_ = String();
+  module_ = String();
+  leaf_ = String();
+  if (topicPath.startsWith(frugal_iot.messages->topicPrefix)) { // topicPrefix includes the trailing slash
+    flags_ |= MsgIsThisNode;
+    twig_ = topicPath.substring(frugal_iot.messages->topicPrefix.length());  // set/sht/temperature or sht/temperature or set/sht/temperature/max or sht/temperature/max
+    if (twig_.startsWith("set/")) {
+      flags_ |= MsgIsSet;
+      twig_.remove(0, 4); // sht/temperature or sht/temperature/max
+    }
+    const int slashPos = twig_.indexOf('/'); // Find the position of the slash
+    module_ = (slashPos == -1) ? String() : twig_.substring(0, slashPos);
+    leaf_ = twig_.substring(slashPos + 1);
   }
-  twig_ = topicPath.substring(frugal_iot.messages->topicPrefix.length());  // set/sht/temperature or sht/temperature or set/sht/temperature/max or sht/temperature/max
-  if (twig_.startsWith("set/")) {
-    flags_ |= MsgIsSet;
-    twig_.remove(0, 4); // sht/temperature or sht/temperature/max
-  }
-  int8_t slashPos = twig_.indexOf('/'); // Find the position of the slash
-  module_ = (slashPos == -1) ? String() : twig_.substring(0, slashPos);
-  leaf_ = twig_.substring(slashPos + 1);
 }
 // TODO-210 maybe should be inline
 String System_Message::topicTwig() { return twig_; } // sht/temperature or sht/temperature/max
@@ -309,12 +414,24 @@ void System_Message::dispatch() {
   frugal_iot.dispatch(*this); // Send to all modules
 }
 
+/* An IO's own value arrives as set/<module>/<io> from the UX, but as set/<module>/<io>/value when
+ * readConfigFromFS() replays the file it was saved in (<module>.<io>.value) - and IN::dispatch()
+ * takes both. This is the IO's leaf either way. Until 2026-12-07 the replayed form was echoed as
+ * <module>/<io>/value, a topic nothing knows, on every boot - every deep-sleep wake on a sleeping
+ * node - for any saved value that was not the default (and the same message from MQTT would have
+ * been saved as <io>.value.value). */
+String System_Message::valueLeaf() {
+  String l = leaf();
+  if (l.endsWith("/value")) {
+    l.remove(l.length() - 6);
+  }
+  return l;
+}
+
 void System_Message::maybeWriteToFS(bool appendValue) { // appendValue defaults to false
   if (!(flags_ & MsgFromFS)) {
-    String twig = leaf(); // e.g. temperature or temperature/max
-    if (appendValue) {
-      twig += "/value";
-    }
+    // e.g. temperature/max for a parameter; temperature/value for the IO's own value
+    const String twig = appendValue ? (valueLeaf() + "/value") : leaf();
     const String path = frugal_iot.fs_LittleFS->configPath(module(), twig);
     #if defined(SYSTEM_LITTLEFS_DEBUG) || defined(SYSTEM_MESSAGE_DEBUG)
       Serial.print(F("Writing config flags=")); Serial.print(flags_, HEX); Serial.print(F(" ")); Serial.print(path); Serial.print(F("=")); Serial.print(payload);
@@ -322,8 +439,8 @@ void System_Message::maybeWriteToFS(bool appendValue) { // appendValue defaults 
     frugal_iot.fs_LittleFS->spurt(path, payload);
   }
 }
-void System_Message::maybeEcho() {
-  const String path = frugal_iot.messages->path(module() + "/" + leaf());
+void System_Message::maybeEcho(bool isValue) { // isValue defaults to false
+  const String path = frugal_iot.messages->path(module() + "/" + (isValue ? valueLeaf() : leaf()));
   #if defined(SYSTEM_MESSAGE_DEBUG)
     Serial.print(F("Echoing flags=")); Serial.print(flags_, HEX); Serial.print(F(" ")); Serial.print(path); Serial.print(F("=")); Serial.println(payload);
   #endif
@@ -331,7 +448,7 @@ void System_Message::maybeEcho() {
 }
 void System_Message::maybeWriteToFSandEcho(bool appendValue) { // appendValue defaults to false
   maybeWriteToFS(appendValue);
-  maybeEcho();
+  maybeEcho(appendValue); // appendValue means this is the IO's own value
 }
 
 // Downstream queued => dispatch

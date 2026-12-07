@@ -1,8 +1,13 @@
 /* Frugal-IoT - System_Uplink: a way towards the broker
  *
- * See docs/NETWORK_ROUTING_PHASE0_PLAN.md. System_Messages holds a list of these and sends every
- * outgoing message and subscription through the active one - the connected uplink with the fewest
- * hops to the broker.
+ * See docs/MESSAGE_ROUTING.md (rule 1) and docs/NETWORK_ROUTING_PHASE1_PLAN.md. System_Messages holds
+ * a list of these and sends every outgoing message and subscription through the active one - the
+ * connected uplink with the lowest route cost, chosen in System_Messages::chooseUplink().
+ *
+ * Route cost: each link has a cost, and a route's cost is the sum along the path to the broker, so a
+ * cheap link with a costly one behind it loses to a direct one. SYSTEM_ROUTE_NONE means no route at
+ * all: such an uplink can still deliver to the node it reaches (the LCD case), so it is used, but
+ * only when nothing with a route is connected.
  *
  * Not a System_Base: a link module (System_MQTT, System_LoraMesher...) is what sits in the system
  * group, and it HAS an uplink - a small subclass of this, defined beside the module, that calls it.
@@ -12,6 +17,26 @@
 
 #include <Arduino.h>
 
+#define SYSTEM_ROUTE_NONE 255 // cost(): no route to the broker
+
+// Cost of each link - see "Route cost" in docs/NETWORK_ROUTING_PHASE1_PLAN.md
+#ifndef SYSTEM_COST_MQTT
+  #define SYSTEM_COST_MQTT 1        // MQTT over WiFi
+#endif
+#ifndef SYSTEM_COST_ESPNOW
+  #define SYSTEM_COST_ESPNOW 2
+#endif
+#ifndef SYSTEM_COST_LORAMESHER
+  #define SYSTEM_COST_LORAMESHER 10
+#endif
+
+// A link's cost added to the cost of the route behind it - SYSTEM_ROUTE_NONE if there is none, or the
+// sum would reach it
+inline uint8_t routeCost(const uint8_t linkCost, const uint8_t behind) {
+  const unsigned int sum = (unsigned int)linkCost + behind;
+  return ((behind >= SYSTEM_ROUTE_NONE) || (sum >= SYSTEM_ROUTE_NONE)) ? SYSTEM_ROUTE_NONE : (uint8_t)sum;
+}
+
 class System_Uplink {
   public:
     virtual ~System_Uplink() = default;
@@ -19,10 +44,17 @@ class System_Uplink {
     // As MQTT: false if it could not be sent now, so it stays queued and is retried
     virtual bool publish(const String& topicPath, const String& payload, bool retain, int qos) = 0;
     virtual bool subscribe(const String& topicPath) = 0;
-    // Hops to the broker: 0 means this IS the broker connection. Fixed in Phase 0 (MQTT 0, LoRa 1),
-    // which is what makes System_Messages prefer MQTT, as it always has.
-    virtual uint8_t hops() = 0;
+    // Route cost from this node to the broker through this uplink, or SYSTEM_ROUTE_NONE. May change
+    // at any time, e.g. when what is behind it changes; System_Messages asks each loop().
+    virtual uint8_t cost() = 0;
     virtual const char* uplinkName() = 0;  // For /status and debug
+    /* For display only - frugal_iot/hops and frugal_iot/uplink, /status, the portal. Nothing chooses
+     * by them: cost() does that. hops: links from this node to the broker through this uplink - 1 for
+     * MQTT, the relay's or gateway's own hops plus 1 for the others. parent: what is at the other end
+     * of this link - the relay's or gateway's nodeid, or for MQTT the broker's host name. Empty if not
+     * known yet (a LoRa gateway on older firmware does not say). */
+    virtual uint8_t hops() { return 1; }
+    virtual String parent() { return String(); }
 };
 
 #endif // SYSTEM_UPLINK_H

@@ -14,8 +14,16 @@
 #include <vector>
 #include "system/base.h"
 #include "system/io.h"
+#include "system/uplink.h" // SYSTEM_ROUTE_NONE
 #ifdef ESP32
   #include <mutex>
+#endif
+
+#ifndef SYSTEM_UPLINK_SWITCH_MS
+  #define SYSTEM_UPLINK_SWITCH_MS 30000 // chooseUplink(): how long a cheaper uplink must stay cheaper before switching to it
+#endif
+#ifndef SYSTEM_UPLINK_HOLDDOWN_MS
+  #define SYSTEM_UPLINK_HOLDDOWN_MS 5000 // chooseUplink(): after losing a route, how long before accepting a costlier one
 #endif
 
 #define MsgIsSubscription 0x01
@@ -27,6 +35,9 @@
 #define MsgFromSerial 0x1000      // A line from System_SerialConfig - see serialconfig.h
 #ifdef SYSTEM_LORAMESHER_WANT
   #define MsgFromLoRaMesher 0x40
+#endif
+#ifdef SYSTEM_ESPNOW_WANT
+  #define MsgFromESPNow 0x400
 #endif
 #define MsgIsLoopback 0x80        // Outgoing message, but looped back in case any wired topics listening
 #ifdef SYSTEM_MDNS_WANT
@@ -64,7 +75,8 @@ class System_Message { // Only used for outgoing queued messages
     bool isFromFS();
     bool isLoopback(); // Sent by this node (its own, or relayed up from a node below), looped back
     void maybeWriteToFS(bool appendValue = false);
-    void maybeEcho();
+    void maybeEcho(bool isValue = false); // isValue: an IO's own value - echo <module>/<io>, not .../value
+    String valueLeaf(); // leaf() without a trailing /value - see message.cpp
     void maybeWriteToFSandEcho(bool appendValue = false);
     // Only relevant/accurate on outgoing. Public so the tests in test/ can check them.
     const bool retain;
@@ -131,12 +143,35 @@ class System_Messages : public System_Base {
     // Public so the tests in test/ can see what a module published: with no broker connected
     // nothing leaves this queue, and sendRemote() keeps only the latest payload per topic.
     std::list<System_Message> outgoing;
-    // Ways towards the broker, fewest hops first - see system/uplink.h. Public so the tests can add a fake.
+    // Ways towards the broker, in the order added - see system/uplink.h. Public so the tests can add a fake.
     std::vector<System_Uplink*> uplinks;
     void addUplink(System_Uplink* uplink);
-    System_Uplink* activeUplink(); // The first connected one, or nullptr
+    /* Choose the active uplink - rule 1 of docs/MESSAGE_ROUTING.md, and "Uplink choice" in
+     * docs/NETWORK_ROUTING_PHASE1_PLAN.md. Called from loop() with millis(); public, with "now" as a
+     * parameter, so the tests can step time instead of waiting.
+     */
+    void chooseUplink(unsigned long now);
+    System_Uplink* activeUplink() { return active; } // As chosen at the last chooseUplink(), or nullptr
+    uint8_t ownCost(); // This node's cost to the broker - what it tells nodes below it. SYSTEM_ROUTE_NONE if none
+    uint8_t ownHops(); // Links from this node to the broker through the active uplink - 0 if none
+    // The active uplink and what is at its other end, e.g. "ESP-NOW esp32-e04075" - or "none"
+    String ownUplink();
+    /* Publish frugal_iot/uplink, frugal_iot/cost and frugal_iot/hops, retained, when any of them
+     * changes - from loop(), after chooseUplink(). Only once there is an uplink to send them on: before
+     * that there is no-one to tell, and the first real value replaces a queued one anyway.
+     * Public, with no lock of its own, so the tests can call it. */
+    void publishRoute();
   protected:
+    String routePublished; // uplink, cost and hops as last published by publishRoute(), joined
     friend class System_Message;
+    // == Uplink choice - see chooseUplink()
+    System_Uplink* active = nullptr;
+    System_Uplink* candidate = nullptr;  // Cheaper than active, waiting out SYSTEM_UPLINK_SWITCH_MS
+    unsigned long candidateSince = 0;
+    uint8_t lastCost = SYSTEM_ROUTE_NONE; // active's cost at the last choice, to notice a route lost
+    uint8_t lostCost = SYSTEM_ROUTE_NONE; // the cost of the route lost, during a hold-down
+    unsigned long routeLostAt = 0;
+    bool holdingDown = false;
     std::list<System_Message> incoming;
     std::forward_list<System_Message> subscriptions;
     #ifdef ESP32

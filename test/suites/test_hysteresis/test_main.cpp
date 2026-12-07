@@ -83,6 +83,25 @@ void test_set_limit_is_echoed_and_persisted() {
   TEST_ASSERT_TRUE(persisted("controlhysteresis", "limit/value"));
 }
 
+/* An IO's own value is saved as <module>.<io>.value and replayed at boot as set/<module>/<io>/value.
+ * Its echo is <module>/<io>, as for a set/ from the UX. It used to be <module>/<io>/value, sent on
+ * every boot - every wake of a deep-sleeping node (found on hardware 2026-12-07, ledbuiltin/on). */
+void test_saved_value_replayed_echoes_io_topic() {
+  frugal_iot.fs_LittleFS->spurt(frugal_iot.fs_LittleFS->configPath("controlhysteresis", "limit/value"), "35");
+  hyst->readConfigFromFS(); // As setup() does at boot
+  pump();
+  TEST_ASSERT_EQUAL_STRING("35", latest("controlhysteresis/limit").c_str());
+  TEST_ASSERT_NULL(published("controlhysteresis/limit/value"));
+  // The same form over MQTT is saved under the IO's own file, not <io>.value.value
+  clearOutgoing();
+  inject("set/controlhysteresis/limit/value", "40");
+  pump();
+  TEST_ASSERT_EQUAL_STRING("40", latest("controlhysteresis/limit").c_str());
+  TEST_ASSERT_NULL(published("controlhysteresis/limit/value"));
+  TEST_ASSERT_EQUAL_STRING("40", frugal_iot.fs_LittleFS->slurp(frugal_iot.fs_LittleFS->configPath("controlhysteresis", "limit/value"), true).c_str());
+  TEST_ASSERT_FALSE(persisted("controlhysteresis", "limit/value/value"));
+}
+
 void test_status_marks_persisted_limit() {
   inject("set/controlhysteresis/limit", "30");
   pump();
@@ -127,6 +146,7 @@ void setup() {
   RUN_TEST(test_hysteresis_switches_on_and_off);
   RUN_TEST(test_hysteresis_holds_when_input_has_no_reading);
   RUN_TEST(test_set_limit_is_echoed_and_persisted);
+  RUN_TEST(test_saved_value_replayed_echoes_io_topic);
   RUN_TEST(test_status_marks_persisted_limit);
   RUN_TEST(test_rewire_to_another_node);
   UNITY_END();

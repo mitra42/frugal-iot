@@ -99,8 +99,8 @@ void MqttMessageReceived(String &topicPath, String &payload) { // cant be consta
 // Run every 10ms TODO-25 and TODO-23 this should be MUCH longer ideally
 System_MQTT::System_MQTT(const char* hostname, const char* username, const char* password) 
 : System_Base("mqtt", "MQTT"), 
+  hostname(hostname), // Declared first now it is public - see mqtt.h
   client(1024,128),
-  hostname(hostname),
   ms(10),
   nextLoopTime(0), 
   password(password),
@@ -115,6 +115,7 @@ bool System_Uplink_MQTT::publish(const String& topicPath, const String& payload,
   return mqtt->send(topicPath, payload, retain, qos);
 }
 bool System_Uplink_MQTT::subscribe(const String& topicPath) { return mqtt->subscribe(topicPath); }
+String System_Uplink_MQTT::parent() { return mqtt->hostname; }
 
 void System_MQTT::setup() {
   readConfigFromFS(); // Reads config (hostname, and username/password if enrolled) into our dispatch
