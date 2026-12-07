@@ -500,34 +500,36 @@ void System_LoraMesher::processReceivedPacket(loramesher::AddressType source, co
     if (topicPath == "subscribe") { // Always upstream
       router->subscribeFrom(source, payload);
     } else if (downstream) {
-      Serial.printf("LoRaMesher downstream received: %s=%s\n", topicPath.c_str(), payload.c_str());
-      if (topicPath == "resubscribe") {
-        // Only from our own gateway: resending to a different one would not help the one asking
-        if (source == gatewayNodeAddress) {
-          resubscribeRequested = true; // Acted on in loop(), on the main task
-        }
+      // Only from our own gateway (MESSAGE_ROUTING.md rule 37). Any other node could otherwise send
+      // us a set/ marked downstream, or a "route" that changes our cost. Also drops what an old
+      // gateway still has queued for us after we have moved to another, and anything that comes
+      // before we know our gateway - it resends once we subscribe to it.
+      if (source != gatewayNodeAddress) {
+        Serial.printf("LoRaMesher ignoring downstream from %04X, not our gateway %04X: %s\n",
+          source, gatewayNodeAddress, topicPath.c_str());
+      } else if (topicPath == "resubscribe") {
+        resubscribeRequested = true; // Acted on in loop(), on the main task
       } else if (topicPath == "route") {
         // Our gateway's own cost to the broker, then its hops and nodeid - "<cost> <hops> <nodeid>",
-        // see System_Router::loop(). Older firmware sends only the cost. Only from our own gateway.
-        if (source == gatewayNodeAddress) {
-          const long c = payload.toInt();
-          const uint8_t cost = ((c >= 0) && (c < SYSTEM_ROUTE_NONE)) ? (uint8_t)c : SYSTEM_ROUTE_NONE;
-          if (cost != gatewayCost) {
-            Serial.print(F("LoRaMesher gateway cost ")); Serial.print(gatewayCost); Serial.print(F(" -> ")); Serial.println(cost);
-          }
-          gatewayCost = cost;
-          const int sp1 = payload.indexOf(' ');
-          if (sp1 > 0) {
-            const int sp2 = payload.indexOf(' ', sp1 + 1);
-            const long h = payload.substring(sp1 + 1, (sp2 > 0) ? sp2 : payload.length()).toInt();
-            gatewayHops = ((h >= 0) && (h < 255)) ? (uint8_t)h : 255;
-            if (sp2 > 0) {
-              std::lock_guard<std::mutex> guard(gatewayLock);
-              gatewayNodeid = payload.substring(sp2 + 1);
-            }
+        // see System_Router::loop(). Older firmware sends only the cost.
+        const long c = payload.toInt();
+        const uint8_t cost = ((c >= 0) && (c < SYSTEM_ROUTE_NONE)) ? (uint8_t)c : SYSTEM_ROUTE_NONE;
+        if (cost != gatewayCost) {
+          Serial.print(F("LoRaMesher gateway cost ")); Serial.print(gatewayCost); Serial.print(F(" -> ")); Serial.println(cost);
+        }
+        gatewayCost = cost;
+        const int sp1 = payload.indexOf(' ');
+        if (sp1 > 0) {
+          const int sp2 = payload.indexOf(' ', sp1 + 1);
+          const long h = payload.substring(sp1 + 1, (sp2 > 0) ? sp2 : payload.length()).toInt();
+          gatewayHops = ((h >= 0) && (h < 255)) ? (uint8_t)h : 255;
+          if (sp2 > 0) {
+            std::lock_guard<std::mutex> guard(gatewayLock);
+            gatewayNodeid = payload.substring(sp2 + 1);
           }
         }
       } else {
+        Serial.printf("LoRaMesher downstream received: %s=%s\n", topicPath.c_str(), payload.c_str());
         frugal_iot.messages->queueIncoming(topicPath, payload, MsgFromLoRaMesher);
       }
     } else { // upstream (not subscribe)

@@ -87,7 +87,7 @@ How a node picks its uplink, and what it tells the nodes below it. Phase 1 of th
 | 34 | A node takes a relay only if the relay's cost is lower than the node's own would be without it, or the node has no route at all. Of several, the lowest cost wins, then the strongest signal | `advertChooseRelay` (`system/advert.cpp`), given `System_ESPNow::ownCostWithoutUs` |
 | 35 | A relay answers a probe from any node of its project, unless it is not relaying, is full, is itself searching, or the probe is from the relay it is going up through. *With 34, this is what stops two nodes with no route choosing each other* | `System_ESPNow::handleAdvert` (`ADVERT_PROBE`) |
 | 36 | A node drops its relay when `SYSTEM_ESPNOW_FAILS` (5) sends in a row get no ack over at least `SYSTEM_ESPNOW_FAIL_MS` (3 s), when the relay starts sending up through it (a loop of two), or once it has a cheaper way up without it. It then searches again | `System_ESPNow::relayFailed`, `handle`, `dropRelayIfNotNeeded` |
-| 37 | Downstream frames are accepted only from the node's own relay or gateway | `System_ESPNow::handle` (`fromRelay`). LoRaMesher: see "Differences" |
+| 37 | Downstream frames are accepted only from the node's own relay or gateway | `System_ESPNow::handle` (`fromRelay`); `System_LoraMesher::processReceivedPacket` (`gatewayNodeAddress`) |
 | 38 | A router refuses a topic that claims to be from its own node: such a message has been round a loop. *Adds to 6* | `System_Router::relayPermitted` |
 | 39 | A node publishes its active uplink, cost and hops (`frugal_iot/uplink`, `cost`, `hops`, retained) once it has an uplink, and again whenever they change | `System_Messages::publishRoute` |
 
@@ -166,8 +166,6 @@ Items to resolve: either the rule changes, or the code does.
   The fix should apply settings to modules at once, which is local and needs no queue, and send
   only the echoes upstream as non-urgent, without queueing them all in memory. To decide later:
   better fixes may come with Phase 1.
-- **Downstream from the gateway only (rule 37).** A LoRaMesher node accepts any frame marked
-  downstream, whichever node sent it. ESP-NOW checks it came from the relay.
 - **Coalescing a shared topic.** `System_Messages::sendRemote` matches on topic alone. So a gateway
   relaying discovery for two nodes at once (`dev/lotus` = `C`, then `dev/lotus` = `D`) replaces C's
   with D's, and C's is lost.

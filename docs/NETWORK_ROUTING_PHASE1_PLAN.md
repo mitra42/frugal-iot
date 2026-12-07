@@ -360,7 +360,9 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
      are gone or narrowed; new "Route rules" 30-39 (cost, choice, hysteresis and hold-down, `route`
      to nodes below, relay choice and answering, dropping a relay, downstream from the relay only,
      the own-nodeid refusal, publishing the route). Found writing them: LoRaMesher accepts a frame
-     marked downstream from any node, not only its gateway - added to "Differences".
+     marked downstream from any node, not only its gateway. Fixed (Mitra, 2026-12-07): any downstream
+     frame not from `gatewayNodeAddress` is now dropped, with a message, as `resubscribe` and `route`
+     already were. Builds; not yet checked on LoRa hardware.
    - CLAUDE.md's Routing section rewritten for route cost and ESP-NOW.
    - `examples/espnow`: one sketch, relay envs `c3_pico` and `nodemcu-32s`, leaf env
      `c3_pico_leaf` (Power_Deep, an SHT, no WiFi). Built against the working tree, not yet on
