@@ -202,6 +202,32 @@ void test_resubscribe_on_any_message() {
   TEST_ASSERT_EQUAL(2, router->count(addrL, "resubscribe")); // Has them now
 }
 
+// An actuator's input wired to another node's output - another module there, and the same module -
+// takes the value. Actuator::dispatch only showed its inputs messages for its own module, so neither
+// worked (the second only by accident, before parse() checked the prefix). Hardware check 1.
+void test_actuator_wired_from_other_node() {
+  if (!frugal_iot.led) {
+    TEST_IGNORE_MESSAGE("No built-in LED on this board");
+  }
+  IN* const in = frugal_iot.led->defaultInput(); // "on"
+  const String other = topicOf("esp32-wwwwww", "button/click");
+  in->wireFrom(other);
+  injectPath(other, "1");
+  pump();
+  TEST_ASSERT_TRUE(in->boolValue());
+  injectPath(other, "0");
+  pump();
+  TEST_ASSERT_FALSE(in->boolValue());
+  const String same = topicOf("esp32-wwwwww", "ledbuiltin/on");
+  in->wireFrom(same);
+  injectPath(same, "1");
+  pump();
+  TEST_ASSERT_TRUE(in->boolValue());
+  injectPath(same, "0");
+  pump();
+  TEST_ASSERT_FALSE(in->boolValue());
+}
+
 // Subscribing to another node's topic says nothing about who the subscriber is. It used to bind
 // the subscriber's address to the node it was LISTENING to (see subscribePermitted in router.cpp).
 void test_cross_node_subscribe() {
@@ -562,6 +588,7 @@ void setup() {
   RUN_TEST(test_relay_released_on_forget);
   RUN_TEST(test_discovery_not_coalesced);
   RUN_TEST(test_resubscribe_on_any_message);
+  RUN_TEST(test_actuator_wired_from_other_node);
   RUN_TEST(test_cross_node_subscribe);
   RUN_TEST(test_outside_project);
   RUN_TEST(test_downstream_coalesces);

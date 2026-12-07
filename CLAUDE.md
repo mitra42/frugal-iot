@@ -978,7 +978,11 @@ controls whether the UX offers rewiring it at all.
    `Control_Hysteresis::act()` reads `inputs[0..3]->floatValue()`/`boolValue()` and calls
    `((OUTbool*)outputs[0])->set(...)`).
 4. `id`/`sensorId` matching happens inside `dispatch()` itself (`msg.module() == sensorId`), so it's
-   safe to call `dispatch()` on every `IN`/`OUT` for every message — most just no-op.
+   safe to call `dispatch()` on every `IN`/`OUT` for every message — most just no-op. It also has to
+   be done that way: a wired `IN` matches on `wiredPath`, a topic of another module or node, so a
+   container that tests `msg.module() == id` before calling its inputs never delivers a wired value.
+   `Actuator::dispatch()` did exactly that until 2026-12-07 (hardware check 1); `Control` and the
+   Sensors with an `IN` dispatch inputs outside the test.
 
 **Wiring one component to another** — either at construction/setup time in code, or later at runtime
 via MQTT (`.../wired` topic), or from the captive portal / LittleFS config:

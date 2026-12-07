@@ -422,6 +422,13 @@ USB charger whenever it doesn't need logging; each test says which one that is.
    - Boards: C3 Pico as the "LCD" node, Heltec B as the sensor node. Both with WiFi credentials
      for an SSID that doesn't exist.
    - Check: the C3 wires from B's uptime, and its LED follows it over ESP-NOW.
+   - **Passed 2026-12-07**, wired to B's LED instead of its uptime (uptime only rises, so a
+     hysteresis on it flips once). Both flash-erased, with credentials for `NoSuchNet` set over serial,
+     A switched off. The C3 took B at cost 255 (rule 31) and kept it through its WiFi scans; B's LED
+     was toggled over serial every 30 s and the C3's followed. The first try did not: `Actuator::
+     dispatch()` passed messages to its inputs only for its own module, so a wired value never
+     arrived. Wiring to the same module on another node had worked only by the `parse()` bug fixed
+     earlier the same day. Fixed as `Control::dispatch()` does it; `test_actuator_wired_from_other_node`.
 2. **WiFi comes and goes.**
    - Boards: as in test 1, but both on the real WiFi and broker.
    - Steps: turn off the C3's WiFi (`~set` a bad SSID), then turn it back on.
@@ -464,6 +471,12 @@ USB charger whenever it doesn't need logging; each test says which one that is.
      - **No way back to the cheaper route.** Once A was back, B stayed on LoRa (11) rather than ESP-NOW
        (3): a relay with nodes below and a route never searched. Now it searches every
        `SYSTEM_ESPNOW_RESEARCH_MS` (10 min) while a relay could be cheaper.
+     - **Rerun with both fixes, passed.** A dropped the gateway role 3 s after losing MQTT; no loop, no
+       count-up, and the loop guard never fired. B was on LoRa for 5 s while LoRaMesher passed the
+       change on, then on A over ESP-NOW at 255 (rule 31). A was back on MQTT at 18:35:11 and B on
+       ESP-NOW at cost 3 by 18:36:14 (built with a 2-minute search interval for the test). The C3 had
+       moved to A directly while B was being reflashed, so the rerun tested A and B only; the chain was
+       shown in the first run.
      - Also: the C3 had the test suite's settings on its LittleFS (a hysteresis wired to its LED), so it
        sent `set/ledbuiltin/on` every wake - erase a board's flash after `pio test`.
 5. **Sleeping leaf.**
