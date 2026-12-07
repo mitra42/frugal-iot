@@ -433,7 +433,7 @@ void System_Message::maybeWriteToFS(bool appendValue) { // appendValue defaults 
     // e.g. temperature/max for a parameter; temperature/value for the IO's own value
     const String twig = appendValue ? (valueLeaf() + "/value") : leaf();
     const String path = frugal_iot.fs_LittleFS->configPath(module(), twig);
-    #if defined(SYSTEM_LITTLEFS_DEBUG) || defined(SYSTEM_MESSAGE_DEBUG)
+    #if defined(SYSTEM_FS_DEBUG) || defined(SYSTEM_MESSAGE_DEBUG)
       Serial.print(F("Writing config flags=")); Serial.print(flags_, HEX); Serial.print(F(" ")); Serial.print(path); Serial.print(F("=")); Serial.print(payload);
     #endif
     frugal_iot.fs_LittleFS->spurt(path, payload);
