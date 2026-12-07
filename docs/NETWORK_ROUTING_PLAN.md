@@ -294,7 +294,8 @@ generalised into the router so every link goes through it, and ESP-NOW's own enc
 
 Detailed plans: [ARDUINO_4_PLAN.md](ARDUINO_4_PLAN.md) (before Phase 0, merges to `main` on its own),
 [NETWORK_ROUTING_PHASE0_PLAN.md](NETWORK_ROUTING_PHASE0_PLAN.md) (merged to `main` 2026-12-06), and
-[NETWORK_ROUTING_PHASE1_PLAN.md](NETWORK_ROUTING_PHASE1_PLAN.md) (for review).
+[NETWORK_ROUTING_PHASE1_PLAN.md](NETWORK_ROUTING_PHASE1_PLAN.md) (done 2026-12-07 on branch
+`network-routing`, not yet merged; WiFi AP relaying dropped, the mDNS uplink deferred).
 
 - **Alongside: Arduino-ESP32 4.0.0** (ESP-IDF 6.1), on its own branch `arduino-4`, merged to `main`
   when ready - which may wait on OneWireNg and LoRaMesher. Everything here builds on both cores.

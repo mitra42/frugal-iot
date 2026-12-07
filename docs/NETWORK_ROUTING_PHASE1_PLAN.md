@@ -433,6 +433,15 @@ USB charger whenever it doesn't need logging; each test says which one that is.
    - Boards: as in test 1, but both on the real WiFi and broker.
    - Steps: turn off the C3's WiFi (`~set` a bad SSID), then turn it back on.
    - Check: it moves to ESP-NOW after the hold time and back to MQTT afterwards, with no flapping.
+   - **Passed 2026-12-07**, losing the broker rather than the WiFi: the C3's MQTT hostname was set to
+     an unknown host over serial and back 5 minutes later (turning the WiFi off would have cut this
+     session off). B was `heltec_gateway_espnow`, the C3 the new `c3_pico_espnow_mqtt`; the C3 enrolled
+     for the first time. Off at 19:21:39; on ESP-NOW through B at cost 3 by 19:21:44 (hold-down); B
+     published 42 of its messages to the broker meanwhile. Back at 19:26:43, and on MQTT at 19:27:13
+     (hysteresis), dropping B; no switch after that. An unprompted 1 s MQTT drop at 19:21:12 started a
+     search but no switch. Not covered: finding the relay's channel with no WiFi of its own (check 1
+     covers it while scanning). The C3 does not tell B it has left, so B keeps it below - and sends
+     it its `set/` messages, which it also gets over MQTT - until the 30-minute expiry.
 3. **Building case.**
    - Boards: Heltec A as LoRa gateway (MQTT); Heltec B as LoRa node with no WiFi, relaying on
      ESP-NOW; C3 Pico with no WiFi as B's ESP-NOW node below.
@@ -498,8 +507,11 @@ USB charger whenever it doesn't need logging; each test says which one that is.
   `c3_pico_espnow` (76.1% of `min_spiffs`) and `heltec_gateway_espnow` (LoRa + ESP-NOW, 49.0%) both
   build with no warnings. OneWireNg 0.14.2 builds there, and LoRaMesher pins RadioLib `^7.1.2`, so
   RadioLib 8 does not reach it - both were listed as 4.0 risks in ARDUINO_4_PLAN.md.
-- Hardware checks 1-5 pass.
+  Rebuilt after the hardware-check fixes, 2026-12-07: both still build with no warnings
+  (`c3_pico_espnow` 76.1%, `heltec_gateway_espnow` 49.1%).
+- Hardware checks 1-5 pass. **All passed by 2026-12-07** - see each check for what it found.
 - Mitra has decided whether 1b (AP relaying) is still needed. If it is, it gets its own plan.
+  **Decided 2026-12-07: not needed.**
 
 ## Open questions
 
