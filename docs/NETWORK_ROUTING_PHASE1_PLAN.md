@@ -363,6 +363,13 @@ Each step builds on both cores (3.3.13 and 4.0) and leaves the tests passing.
      marked downstream from any node, not only its gateway. Fixed (Mitra, 2026-12-07): any downstream
      frame not from `gatewayNodeAddress` is now dropped, with a message, as `resubscribe` and `route`
      already were. Builds; not yet checked on LoRa hardware.
+   - Found on hardware afterwards (2026-12-07), the first `set/` from the dashboard to the ESP-NOW leaf:
+     it reached the leaf, but the relay applied it to itself too - saved `ledbuiltin.on` and echoed it
+     as its own. `System_Message::parse()` cut this node's prefix off every topic without checking it
+     matched, and nodeids in a project are all one length. Older than Phase 1, and true of LoRa
+     gateways and mDNS peers too; it showed only now because nothing had sent a `set/` through a relay
+     before. Fixed: twig, module, leaf and the set flag are filled in only for this node's topics.
+     Test: `test_set_for_other_node_not_applied`.
    - CLAUDE.md's Routing section rewritten for route cost and ESP-NOW.
    - `examples/espnow`: one sketch, relay envs `c3_pico` and `nodemcu-32s`, leaf env
      `c3_pico_leaf` (Power_Deep, an SHT, no WiFi). Built against the working tree, not yet on
@@ -419,6 +426,9 @@ USB charger whenever it doesn't need logging; each test says which one that is.
 5. **Sleeping leaf.**
    - Boards: the C3 on `Power_Deep` as an ESP-NOW node below B.
    - Check: readings arrive, and `set/` messages reach it in its wake window.
+   - **Passed 2026-12-07**, with the C3 directly below Heltec A (gateway on MQTT) rather than below B:
+     readings arrive, and an LED `set/` from the dashboard reached it in its wake window - once the
+     relay stopped applying it to itself (see step 7).
 
 ## Done when
 

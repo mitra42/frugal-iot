@@ -2651,6 +2651,10 @@ each wake. Things worth knowing:
   given an earlier `now`, `now - lastHeard` wrapped and every node was forgotten as soon as it was heard
   (found 2026-12-07).
 - `/status` lists `espnow/below <nodeid> <address>` per live node; `?full` adds the relay.
+- **A relay sees its nodes' messages pass through**, so `System_Message::parse()` fills in `module()`,
+  `leaf()`, `topicTwig()` and `isSet()` only for topics starting with this node's prefix. It used to
+  cut the prefix's length off any topic, and every nodeid in a project is the same length, so a relay
+  took a `set/` meant for a node below as its own (fixed 2026-12-07, `test_set_for_other_node_not_applied`).
 
 See `examples/espnow` for a relay and a node below it.
 

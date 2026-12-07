@@ -368,18 +368,28 @@ bool System_Messages::reSubscribeAll() {
 
 // ============ DOWNSTREAM ====== Broker -> MQTT -> (LoRaMesher) -> Modules
 
+/* twig, module, leaf and the set flag describe a message to THIS node, and are left empty for any
+ * other: everything that reads them compares module() with its own id, and a wired input matches
+ * the whole topicPath instead. Until 2026-12-07 the prefix was cut off without checking it matched,
+ * and every nodeid in a project is the same length ("esp32-" and six hex digits) - so a relay or
+ * gateway passing dev/lotus/<node below>/set/ledbuiltin/on down took it as its own set/ledbuiltin/on,
+ * and saved and echoed it. Found by the first set/ sent to an ESP-NOW node, step 7 of
+ * docs/NETWORK_ROUTING_PHASE1_PLAN.md; LoRa gateways and mDNS peers had it too. */
 void System_Message::parse() {
-  if (topicPath.startsWith(frugal_iot.messages->topicPrefix)) {
-    flags_ |= MsgIsThisNode; // includes trailing slash
+  twig_ = String();
+  module_ = String();
+  leaf_ = String();
+  if (topicPath.startsWith(frugal_iot.messages->topicPrefix)) { // topicPrefix includes the trailing slash
+    flags_ |= MsgIsThisNode;
+    twig_ = topicPath.substring(frugal_iot.messages->topicPrefix.length());  // set/sht/temperature or sht/temperature or set/sht/temperature/max or sht/temperature/max
+    if (twig_.startsWith("set/")) {
+      flags_ |= MsgIsSet;
+      twig_.remove(0, 4); // sht/temperature or sht/temperature/max
+    }
+    const int slashPos = twig_.indexOf('/'); // Find the position of the slash
+    module_ = (slashPos == -1) ? String() : twig_.substring(0, slashPos);
+    leaf_ = twig_.substring(slashPos + 1);
   }
-  twig_ = topicPath.substring(frugal_iot.messages->topicPrefix.length());  // set/sht/temperature or sht/temperature or set/sht/temperature/max or sht/temperature/max
-  if (twig_.startsWith("set/")) {
-    flags_ |= MsgIsSet;
-    twig_.remove(0, 4); // sht/temperature or sht/temperature/max
-  }
-  int8_t slashPos = twig_.indexOf('/'); // Find the position of the slash
-  module_ = (slashPos == -1) ? String() : twig_.substring(0, slashPos);
-  leaf_ = twig_.substring(slashPos + 1);
 }
 // TODO-210 maybe should be inline
 String System_Message::topicTwig() { return twig_; } // sht/temperature or sht/temperature/max

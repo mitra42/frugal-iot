@@ -242,6 +242,24 @@ static void uplinksDown(unsigned long t) {
 // make the choice again at millis()
 
 // From nothing, the cheapest connected uplink is taken at once; a tie goes to the one added first
+/* A set/ for a node below passes through this one on its way down, and must not be taken as a set/
+ * for this node. Every nodeid in a project is the same length, and parse() used to cut off this
+ * node's prefix without checking it matched - so a relay saved and echoed its nodes' settings as its
+ * own (found on hardware 2026-12-07, a dashboard LED command to an ESP-NOW leaf). */
+void test_set_for_other_node_not_applied() {
+  const String other = "esp32-" + String("zzzzzz"); // Same length as any nodeid here
+  TEST_ASSERT_EQUAL(frugal_iot.nodeid.length(), other.length());
+  injectPath(topicOf(other, "set/fake/fake/max"), "42");
+  pump();
+  TEST_ASSERT_FALSE(outgoingHas(frugal_iot.messages->path("fake/fake/max"))); // No echo as ours
+  TEST_ASSERT_FALSE(persisted("fake", "fake/max"));                         // Not saved as ours
+  // And the same set/ to this node still works
+  inject("set/fake/fake/max", "42");
+  pump();
+  TEST_ASSERT_TRUE(outgoingHas(frugal_iot.messages->path("fake/fake/max")));
+  TEST_ASSERT_TRUE(persisted("fake", "fake/max"));
+}
+
 void test_choice_lowest_cost() {
   const unsigned long t0 = millis();
   TEST_ASSERT_NULL(frugal_iot.messages->activeUplink());
@@ -444,6 +462,7 @@ void setup() {
   RUN_TEST(test_resubscribe_on_discovery);
   RUN_TEST(test_forget_node);
   RUN_TEST(test_own_nodeid_refused);
+  RUN_TEST(test_set_for_other_node_not_applied);
   RUN_TEST(test_choice_lowest_cost);
   RUN_TEST(test_choice_route_beats_none);
   RUN_TEST(test_choice_hysteresis);
