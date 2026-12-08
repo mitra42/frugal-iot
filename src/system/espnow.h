@@ -18,6 +18,14 @@
  * keeps the WiFi task free to deliver the send callback that sendTo() waits for, which it could not
  * do if it were waiting for a lock the main task holds while sending.
  *
+ * 802.11 LR (SYSTEM_WIFI_LR_WANT, off by default - docs/NETWORK_ROUTING_PHASE2_PLAN.md): the station
+ * gets LR in its protocol bitmap, which costs nothing - an LR station still hears and sends ordinary
+ * rates, and still joins a router - but an LR frame reaches only a receiver with LR on. So frames go
+ * at SYSTEM_ESPNOW_LR_RATE only to a peer known to have it: heard at an LR rate, or advertising
+ * SYSTEM_ADVERT_FLAG_LR. Probes go out twice, ordinary rate first and then LR, so a near node without
+ * LR hears one and a far node with LR the other. Measured on two Heltec V3s it reached roughly a
+ * quarter to a half further than 1 Mbps, and lossily over that extra distance - hence off by default.
+ *
  * ESP32 only, and only with SYSTEM_ESPNOW_WANT, as it costs about 10k of flash.
  */
 #ifndef SYSTEM_ESPNOW_H
@@ -74,6 +82,19 @@
 #ifndef SYSTEM_ESPNOW_SEND_TIMEOUT_MS
   #define SYSTEM_ESPNOW_SEND_TIMEOUT_MS 50    // Waiting for the send callback (ack, or retries used up)
 #endif
+#ifndef SYSTEM_ESPNOW_SEND_TIMEOUT_LR_MS
+  #define SYSTEM_ESPNOW_SEND_TIMEOUT_LR_MS 150 // The same, to a peer at LR: a full frame at 500K took 30ms, a failure (retries at LR) up to 88ms
+#endif
+#ifndef SYSTEM_ESPNOW_LR_RATE
+  #define SYSTEM_ESPNOW_LR_RATE WIFI_PHY_RATE_LORA_500K // 250K went no further in the range walk, at twice the airtime
+#endif
+#ifndef SYSTEM_ESPNOW_LR_PEERS_MAX
+  #define SYSTEM_ESPNOW_LR_PEERS_MAX 20       // Peers remembered as having LR; the oldest is forgotten
+#endif
+/* rx_ctrl->rate of a frame received at an LR rate. Measured on an ESP32-S3 and an ESP32-C3
+ * (2026-12-08); not checked on an ESP32 or S2. Not the WIFI_PHY_RATE_LORA_* values, which are 0x29/0x2A */
+#define SYSTEM_ESPNOW_RX_RATE_LR_250K 0x19
+#define SYSTEM_ESPNOW_RX_RATE_LR_500K 0x1A
 #ifndef SYSTEM_ESPNOW_RX_MAX
   #define SYSTEM_ESPNOW_RX_MAX 16             // Frames received but not yet handled; the oldest go first
 #endif
@@ -145,6 +166,7 @@ class System_ESPNow : public System_Base {
     bool sendTo(uint64_t address, const uint8_t* data, size_t len);
     bool sendFrame(uint64_t address, const String& topicPath, const String& payload, bool retain, int qos);
     bool radioBusy(); // WiFi is scanning, connecting or paused: sends would fail, so do not count them
+    bool isLR(uint64_t address);          // Send to it at LR? Always false without SYSTEM_WIFI_LR_WANT
     void relayFailed(); // A send to the relay got no ack
     System_Advert ownAdvert(System_Advert_Kind kind); // What this node tells others about itself
     /* The nodeid of the ESP32 with this STA MAC: "esp32-" and its last three bytes, last first - as
@@ -156,6 +178,7 @@ class System_ESPNow : public System_Base {
 
   protected:
     bool started = false;
+    void setStationProtocol();            // LR in or out of the station bitmap, as built - see start()
     size_t maxLen = ESP_NOW_MAX_DATA_LEN; // 250, or 1470 once v2 is confirmed
     bool start();                         // esp_now_init and friends; false if WiFi is not up yet
     bool ensurePeer(uint64_t address);
@@ -166,11 +189,19 @@ class System_ESPNow : public System_Base {
     void dropChildren();                  // Relaying switched off: tell and forget every node below
 
     // == Received, waiting for loop()
-    struct Rx { uint64_t from; int8_t rssi; uint8_t channel; std::vector<uint8_t> data; };
+    struct Rx { uint64_t from; int8_t rssi; uint8_t channel; uint8_t rate; std::vector<uint8_t> data; };
     std::mutex rxLock;
     std::list<Rx> rx;
     void handle(const Rx& r);             // Main task
     void handleAdvert(const Rx& r, const System_Advert& a);
+#ifdef SYSTEM_WIFI_LR_WANT
+    // == Peers with LR. Main task.
+    std::vector<uint64_t> lrPeers;        // Known to have LR, oldest first
+    bool broadcastLR = false;             // The broadcast peer is set to LR, for the second probe
+    void markLR(uint64_t address, bool lr); // Add or remove it, and set its rate if it is a peer
+    bool setPeerRate(uint64_t address, bool lr);
+    static bool rateIsLR(uint8_t rxRate);
+#endif
 
     // == Searching for a relay
     bool searching = false;

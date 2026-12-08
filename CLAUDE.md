@@ -21,7 +21,8 @@ inside an `#if` on that board's `ARDUINO_*` macro. Flags every env shares are wr
 top. A `-D` in the env's `build_unflags` is left out, matched as PlatformIO does (`-D X` drops X
 whatever its value, `-D X=1` only that), which is how an example turns a flag on for every board
 but a few: `SYSTEM_ESPNOW_WANT` is in `build_flags_library` and `build_unflags_esp8266` takes it
-off the ESP8266 envs, as `system/espnow.h` `#error`s there. Nothing else from the `.ini` (`lib_deps`, `platform`, `board`, the prose) is copied in: the
+off the ESP8266 envs, as `system/espnow.h` `#error`s there. A commented-out `;-D` that an unflag
+matches is left out as well, so `;-D SYSTEM_WIFI_LR_WANT` is not offered on ESP8266. Nothing else from the `.ini` (`lib_deps`, `platform`, `board`, the prose) is copied in: the
 first version echoed the whole file as comments, which made a 400-line `platform.h` nobody could
 follow and leaked `build_flags_loramesher` onto every board.
 
@@ -843,7 +844,7 @@ carries whatever `dispatch()` handles and keeps in a member:
 | `power` | `wake`, `cycle`, `mode` | |
 | `captive` | `language_code` | |
 | `wifi` | nothing — credentials live in `/wifi/<ssid>`, not in a member | `ssid`, `bars`, `status` |
-| `espnow` | `relay` if set; `below <nodeid> <address>` per live node below | `relaying`, `uplink` (relay, cost, hops, channel), `children` |
+| `espnow` | `relay` if set; `below <nodeid> <address>` per live node below | `relaying`, `uplink` (relay, cost, hops, channel), `children`, `lr` (peers sent to at LR, with `SYSTEM_WIFI_LR_WANT`) |
 | `loramesher` | `below <nodeid> <address>` per live node below | `gateway` (nodeid, address, cost, hops) |
 
 The header's `uplink` line is `System_Messages::ownUplink()` - the active uplink and what is at its
@@ -2493,7 +2494,7 @@ the serial port instead. And `Actuator_Analog` (a DAC, not a GPIO) is not covere
 
 ## Debug Flags
 
-Passed as `-D FLAG` in `platformio.ini` or `#define FLAG` before the include in Arduino IDE.
+Passed as `-D FLAG` in `build_flags_local` in `platformio-local.ini` (PlatformIO), or as `#define FLAG` near the top of the sketch's `platform.h` (Arduino IDE), which `_settings.h` includes. A `#define` in the `.ino` reaches only the sketch, not the library.
 
 `SYSTEM_POWER_DEBUG` also prints a line for every power pin driven or released, wherever it is —
 node, bus or device.
@@ -2691,6 +2692,25 @@ each wake. Things worth knowing:
 - **Every node's discovery is one topic**, `org/project` with the nodeid as payload, so
   `System_Messages::sendRemote` replaces a queued one only for the same nodeid. A relay's own and its
   node's used to replace each other (`test_discovery_not_coalesced`).
+
+- **802.11 LR, `SYSTEM_WIFI_LR_WANT`, off by default** (Phase 2 plan, which has the measurements). An
+  Espressif-only 500/250 kbps mode of the WiFi radio, nothing to do with LoRa despite the headers'
+  `WIFI_PHY_RATE_LORA_*` names. In a range walk with two Heltec V3s it reached only a quarter to a half
+  further than 1 Mbps, and lossily over that extra distance, hence off. With it on:
+  - LR goes into the **station** bitmap only (an AP with LR beacons at LR, and phones cannot see it).
+    That costs nothing: an LR station still hears ordinary rates and still joins a router at 802.11n.
+  - **An LR frame reaches only a receiver with LR on**, so frames go at `SYSTEM_ESPNOW_LR_RATE` (500K)
+    only to a peer known to have it: one heard at an LR rate (`rx_ctrl->rate` 0x19/0x1A, measured on S3
+    and C3 only), or an answer/route advert with `SYSTEM_ADVERT_FLAG_LR`. A probe heard at the ordinary
+    rate, or an advert without the flag, takes the mark away.
+  - **Probes go twice**, ordinary rate first, then LR: a near node without LR hears the first, a far
+    node with LR only the second. A relay that hears both marks the prober for LR on the second.
+  - Sends to an LR peer wait `SYSTEM_ESPNOW_SEND_TIMEOUT_LR_MS` (150) for their callback: a failed
+    send retries at LR, and took up to 88 ms at 500K (170 at 250K) against the usual 50.
+  - **The station bitmap is kept in NVS** (Arduino's WiFi storage is flash), so `start()` sets LR in or
+    out, as built, whenever it differs. Without that, a board that once ran an LR build kept LR.
+  - About 3 KB of flash. `_settings.h` `#error`s without `SYSTEM_ESPNOW_WANT`, or on an ESP32-C2. The
+    examples carry it commented out, and in `build_unflags_esp8266`.
 
 See `examples/espnow` for a relay and a node below it.
 

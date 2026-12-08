@@ -79,6 +79,117 @@ The sketch's questions, each run both ways (LR and ordinary, sender and receiver
 **Mitra's part:** the range walk (question 5). It has to be done outdoors with the receiver in
 hand, reading the OLED. The sender is plugged in at a fixed spot.
 
+#### Bench results, 2026-12-08
+
+Heltec V3.2 "B" (ESP32-S3, `1051DB29D3B8`) and a Lolin C3 Pico (`68B6B3B87A3C`), about 30 cm apart
+(RSSI -22 to -29), Arduino 3.3.13 / IDF 5.5.6, channel 6, ESP-NOW v2. "LR on" means `B|G|N|LR` in
+the station bitmap. Unicast was acked at the ESP-NOW layer; broadcast has no ack, so for broadcast
+only the receiver's count means anything.
+
+| # | Answer | Evidence |
+|---|---|---|
+| 1 | **No: an LR frame reaches only a receiver with LR on.** With it on, every frame arrives | S3 LR on, C3 LR off: unicast at 500K and 250K 0/8 acked, broadcast at 500K "sent" 8/8 and the C3 counted 0. With the C3's LR on: 8/8 at both rates, both ways |
+| 2 | **Yes: LR on still receives ordinary frames**, unicast and broadcast | S3 with LR on received the C3's 1M unicast 8/8. C3 with LR on received the S3's 1M broadcast 8/8 |
+| 3 | **Yes: rate config on the broadcast peer works**, but only LR receivers hear it, and the sender can't tell | Receiver's `rx_ctrl->rate` was 0x1A (500K) / 0x19 (250K) for broadcasts. LR-rate broadcasts to an LR-off C3: send callback OK, 0 received |
+| 4 | **Station half: yes.** With LR on, the C3 joined the building router (ch 11, RSSI -31) and negotiated HT20 (802.11n), the same as with LR off. Phone half: **yes**, with the S3's station LR on, Mitra's phone saw `LRSPIKE-D3B8` and connected | `esp_wifi_sta_get_negotiated_phymode` = 4 both ways |
+| 5 | **LR adds roughly a quarter to a half more distance, over which the link is lossy.** Two Heltecs: 1M solid to 45 paces and gone by 60; LR 16-53% acked at 60-75 paces, gone by 90. 500K = 250K. Nothing like the docs' 2-2.5 times | See "Range walk 1" and "Range walk 2" below |
+| 6 | **Yes, 1470 bytes gets through at both LR rates. Send-to-callback times** (S3 sending, 20 frames each, all acked): | see below |
+| 7 | **C3 to S3: yes, both directions.** ESP32 (ttgo) and S2: still to do | |
+| 8 | **Yes** (done before the bench run): the calls build unchanged on 61.04.00 | |
+
+Send to callback, in ms (average / max):
+
+| Frame | 1M | LR 500K | LR 250K |
+|---|---|---|---|
+| 64 bytes, acked | 1.7-2.3 / 4.9 | 3.6-4.7 / 8.2 | 5.3-5.9 / 6.5 |
+| 1470 bytes, acked | 13 / 16 | 27 / 30 | **52 / 52** |
+| 64 bytes, **failed** (receiver LR off) | - | **84 / 88** | **157 / 170** |
+
+So `SYSTEM_ESPNOW_SEND_TIMEOUT_MS` (50) is too short at 250K for a full frame even when it
+succeeds, and for any failure at an LR rate, because the retries run at LR. The C3 sending 64 bytes
+at 250K took 17 / 29 ms where the S3 took 6. Not explained; maybe retries on the C3's side.
+
+#### Range walk 1, 2026-12-08
+
+The C3 Pico stayed indoors, plugged into the Mac. Mitra walked Heltec B on its battery, with both
+boards sending every 150 ms and rotating through the three rates. Mitra's notes, plus the C3's log
+(ack% = the C3's last 20 sends to the Heltec acked):
+
+| Time | Mitra | C3: ack% 1M / 500K / 250K | C3: RSSI heard |
+|---|---|---|---|
+| 11:47:40 | leaving | 100 / 100 / 100 | -77 to -86 |
+| 11:47:55 | | 70 / 100 / 100 | -86 to -92 |
+| 11:48:10 | ~30 paces: Heltec's 1M at 0 | 15 / 70 / 75 | -87 to -88 |
+| 11:48:25 | | 70 / 100 / 95 | -88 to -90 |
+| 11:48:41 | | 30 / 55 / 55 | -89 to -93 |
+| 11:48:51 | ~60 paces: all at 0 | 0 / 0 / 0 | (none heard) |
+| 11:51:52 | walking back | 0 / 0 / 0 | first LR frames heard, -92 to -94 |
+| 11:52:12 | ~45 paces back from the far point | 90 / 100 / 100 | -85 |
+
+- Between ~30 and ~60 paces the LR rates held up better than 1M (55-100% acked against 15-70%),
+  so LR helps at the fringe. But the last frames at every rate were lost within the same ~5 s.
+- The C3 heard LR frames down to -93/-94 dBm and 1M down to about -89/-92: a few dB, in line with
+  the docs' "about 4 dB", which is worth far less than 2-2.5 times the distance when the path has
+  walls and bodies in it.
+- On the way back the LR rates were heard about 5 s before 1M, and all three were at 90-100%
+  within 20 s.
+
+**Faults in this walk, which a second one should fix:**
+- The OLED's rx% froze when frames stopped coming (Mitra noticed). It is counted over the last 32
+  frames *received*, so it only changes when one arrives. It should count against the frames
+  *expected*, by time.
+- Walking, not standing: each rate gets one frame every 450 ms, so a few seconds at each stop says
+  more than a moving average.
+- The fixed end was indoors, and was a C3 Pico with a small chip antenna. The weaker antenna and the
+  walls may limit all three rates alike, hiding LR's gain. Better: the fixed end outdoors or at a
+  window, and if possible a board with a better antenna at both ends (e.g. two Heltecs, not A).
+
+#### Range walk 2, 2026-12-08
+
+Fixes from walk 1: rx% counted over the last 10 s against the frames expected (so it falls to 0),
+stale RSSI blanked, and each board logging a line a second to LittleFS (`/lrwalk.csv`, `dump`). Two
+Heltec V3.2s, one fixed at a window (B, `1051DB29D3B8`) and one carried (D, `F09E9E75F060`), both
+on battery, LR on. Stops every 15 paces, 20 s each; the figures are the average of the last 13 s of
+each stop (the first seconds of a stop still hold readings from walking). Out and back agree.
+
+ack% (each end's sends acked), as 1M / 500K / 250K:
+
+| Paces | Out: D sends | Out: B sends | Back: D sends | Back: B sends | RSSI (dBm) |
+|---|---|---|---|---|---|
+| 15 | 100 / 100 / 100 | 100 / 100 / 100 | 100 / 100 / 100 | 99 / 99 / 100 | -81 to -83 |
+| 30 | 93 / 100 / 100 | 97 / 100 / 100 | 100 / 100 / 100 | 97 / 100 / 100 | -83 to -90 |
+| 45 | 100 / 100 / 100 | 71 / 96 / 100 | 100 / 100 / 100 | 73 / 88 / 89 | -87 to -89 |
+| 60 | 0 / 19 / 19 | 10 / 36 / 38 | 0 / 38 / 38 | 0 / 31 / 30 | -93 to -96 |
+| 75 | 0 / 30 / 42 | 0 / 16 / 18 | 0 / 50 / 53 | 0 / 52 / 45 | -94 to -96 |
+| 90 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 4 | (none) |
+| 105 | 0 / 0 / 0 | 0 / 0 / 0 | | | (none) |
+
+- **1M** is solid to 45 paces and gone by 60.
+- **LR** gets 16-53% through at 60 and 75 paces, and is gone by 90. So LR adds about one 15-pace
+  step, **roughly a quarter to a half more distance**, and over that extra distance the link is
+  lossy. Not the docs' 2-2.5 times.
+- **500K and 250K perform the same**, so 250K's double airtime buys nothing here; if LR is used,
+  500K.
+- LR frames got through down to about -96 dBm. 1M stopped at about -90 to -93: the few dB the docs
+  claim.
+
+**Found along the way: the protocol bitmap is kept in NVS.** `esp_wifi_set_protocol()` survives a
+reboot, both on and off (checked on both boards; Arduino's default WiFi storage is flash). So a
+board that once ran LR firmware still has LR on under firmware that never mentions it, until
+something clears it. Harmless for receiving, by question 2, but it means **the library must set the
+bitmap explicitly at every boot, in both directions**, never only when turning LR on. The spike
+boards were left with LR off.
+
+**What this means for step 2:** option (a), every peer at an LR rate, would cut off every node
+without LR, including old firmware, and broadcasts would fail silently. Questions 1 and 2 do suggest
+a cheaper form of (b): **LR on in every station bitmap** (it costs nothing to receive), and **send
+at an LR rate only to a peer that has said it has LR** (`SYSTEM_ADVERT_FLAG_LR` in its advert).
+Probes, being broadcasts to unknown peers, would go out at both rates, because of three cases: a near
+node with LR hears both (so must take the second as a duplicate), a near node without LR hears only
+the ordinary one, and a far node with LR hears only the LR one. That last case also tells the
+receiver to answer that sender at LR. The send timeout has to grow
+for LR peers either way.
+
 ### 2. Decide (Mitra), with the spike's results
 
 Decisions this plan needs, with the options. The spike will settle most of them.
@@ -103,7 +214,20 @@ Decisions this plan needs, with the options. The spike will settle most of them.
    - or 3, so a node prefers a relay it can reach at the ordinary rate. That only arises under
      option (b).
 
+**Decided (Mitra, 2026-12-08):** build the cheap form of (b), behind a build flag as in (c):
+`SYSTEM_WIFI_LR_WANT`, commented out in the examples with the reason. LR in every station bitmap
+(free, by question 2); frames at LR only to a peer known to have it (heard at an LR rate, or
+`SYSTEM_ADVERT_FLAG_LR` in its answer or route); probes at both rates. **500K**, as 250K went no
+further. **Cost stays 2**: LR is just how a frame goes to a peer that has it.
+
 ### 3. Implement what was decided
+
+**Done 2026-12-08** on branch `network-routing-lr`, as described in CLAUDE.md under ESP-NOW. It
+differs from the sketch below: the bitmap is set in `System_ESPNow::start()`, not `wifi.cpp`, and in
+both directions, because it persists in NVS; there is no per-failure rate switching; and the send
+timeout is raised only for LR peers (`SYSTEM_ESPNOW_SEND_TIMEOUT_LR_MS`, 150). `generate_platform_h.py`
+now also leaves out a commented-out flag that an env's `build_unflags` removes. The sketch, as planned:
+
 
 For option (a) or (c), roughly:
 - **`wifi.cpp`:** after WiFi starts, add `WIFI_PROTOCOL_LR` to the station's bitmap (never the
@@ -151,6 +275,9 @@ It gets its own sub-plan if chosen.
 - If not: the spec's 802.11 LR section says what was measured and why it isn't used.
 
 ## Open questions
+
+- **LoRa's range, measured the same way** (Mitra, 2026-12-08): a walk with two Heltecs on
+  LoRaMesher's own radio settings, to put the ESP-NOW and LR figures beside it.
 
 - **Regulatory:** LR runs on the same 2.4 GHz channels and transmit power as ordinary WiFi, so
   probably nothing new. Worth a check before the docs suggest it for long outdoor links.
