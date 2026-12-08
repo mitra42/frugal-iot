@@ -2701,14 +2701,18 @@ each wake. Things worth knowing:
     That costs nothing: an LR station still hears ordinary rates and still joins a router at 802.11n.
   - **An LR frame reaches only a receiver with LR on**, so frames go at `SYSTEM_ESPNOW_LR_RATE` (500K)
     only to a peer known to have it: one heard at an LR rate (`rx_ctrl->rate` 0x19/0x1A, measured on S3
-    and C3 only), or an answer/route advert with `SYSTEM_ADVERT_FLAG_LR`. A probe heard at the ordinary
-    rate, or an advert without the flag, takes the mark away.
+    and C3 only), or an answer/route advert with `SYSTEM_ADVERT_FLAG_LR`. An advert without the flag
+    takes the mark away, as does a probe at the ordinary rate whose LR copy does not follow within
+    `SYSTEM_ESPNOW_LR_DOUBT_MS` (100). Unmarking on the ordinary probe at once logged an off-and-on
+    pair for every probe.
   - **Probes go twice**, ordinary rate first, then LR: a near node without LR hears the first, a far
     node with LR only the second. A relay that hears both marks the prober for LR on the second.
   - Sends to an LR peer wait `SYSTEM_ESPNOW_SEND_TIMEOUT_LR_MS` (150) for their callback: a failed
     send retries at LR, and took up to 88 ms at 500K (170 at 250K) against the usual 50.
   - **The station bitmap is kept in NVS** (Arduino's WiFi storage is flash), so `start()` sets LR in or
-    out, as built, whenever it differs. Without that, a board that once ran an LR build kept LR.
+    out, as built, whenever it differs, and `loop()` retries it once a second until it takes: the IDF
+    refuses it with `ESP_ERR_INVALID_ARG` until WiFi's first scan has finished. Without that, a board
+    that once ran an LR build kept LR.
   - About 3 KB of flash. `_settings.h` `#error`s without `SYSTEM_ESPNOW_WANT`, or on an ESP32-C2. The
     examples carry it commented out, and in `build_unflags_esp8266`.
 

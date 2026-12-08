@@ -266,6 +266,42 @@ It gets its own sub-plan if chosen.
 5. **Phase 1's hardware checks 1-5 still pass.** At minimum, uplink switching between MQTT and
    ESP-NOW, and a two-hop chain.
 
+#### Walk 3, 2026-12-08: the implementation, ESP-NOW with LR falling back to LoRa
+
+Firmware from this branch, not the spike, with `SYSTEM_WIFI_LR_WANT` and the interim one-message-
+per-tick fix (`docs/UPLINK_ASYNC_PLAN.md`). D (`esp32-60f075`, `heltec_gateway_espnow`) at the
+window from walk 2 on WiFi and MQTT; B (`esp32-b8d329`, `heltec_node_espnow`, no broker) carried,
+on a power bank, with its `uplink` and the time on its OLED. Both had marked the other LR. B's
+only ways up were ESP-NOW to D, or LoRaMesher to D. Stops 15 paces apart to 90, then 30 apart,
+30 s each; the route turned at 300 paces so the rest was through vegetation. The record is B's
+battery reading arriving at the broker, and D's log for which radio it came on (the Mac slept from
+16:59 to 17:15, so that half of D's log is missing; the broker's is complete).
+
+| Paces | Arrived | ESP-NOW | LoRa |
+|---|---|---|---|
+| 0-30 | 16:56:51-16:57:43 | every reading (10 s) | - |
+| 45 | 16:58:21 | gone - B showed LoRaMesher on arrival; last ESP-NOW reading 16:58:04 | received by D |
+| 60-360 | 16:59:02-17:07:19 | - | a reading every 27-41 s, every stop |
+| 390, 420 | 17:08:04, 17:08:54 | - | **nothing** (17:07:28 to 17:09:58) |
+| return | 17:09:58-17:16:57 | relay found again 17:16:25, uplink 17:16:57, at about 21 paces | readings resumed by 17:09:58 |
+
+- **ESP-NOW, with LR, reached 30 paces and not 45.** That is short of walk 2 (1M solid to 45, LR
+  partly to 75), with the boards' roles swapped and B carried rather than D. This walk cannot say
+  which rate the frames that got through went at.
+- **The fallback worked**: B was on LoRa within ~17 s of its last ESP-NOW reading, with nothing
+  from the sketch's side. One gap is not explained: no reading of B's, and only one of D's own,
+  reached the broker between 16:58:04 and 16:59:58, although D logged two of B's arriving over LoRa
+  at 16:58:35 and 16:58:49. D's upstream seems to have stalled for those ~2 minutes; its log for
+  that time is mostly lost to the Mac's sleep.
+- **LoRa reached 360 paces**, through vegetation for the last 60, and was gone at 390-420: **about
+  ten times ESP-NOW's range here**, at LoRaMesher's own settings. It carried a reading every 27-41 s,
+  not every 10 s - newer values replaced queued ones (B's LoRaMesher queue is 2).
+- **Back to ESP-NOW took until ~21 paces**, against losing it between 30 and 45 on the way out.
+  Some of that is time, not distance: on LoRa, B searches for a relay only every 30 s, and the
+  uplink switched another 30 s after the relay was found (17:16:25 -> 17:16:57), while Mitra was
+  walking slowly. B also reported joining a different WiFi network (`health/wifissid`, 17:15:12);
+  with its station connected B probes only that network's channel, which may have delayed it.
+
 ## Done when
 
 - The spike's results table is filled in here, as Phase 1's was.
@@ -277,7 +313,9 @@ It gets its own sub-plan if chosen.
 ## Open questions
 
 - **LoRa's range, measured the same way** (Mitra, 2026-12-08): a walk with two Heltecs on
-  LoRaMesher's own radio settings, to put the ESP-NOW and LR figures beside it.
+  LoRaMesher's own radio settings, to put the ESP-NOW and LR figures beside it. Walk 3 gave a first
+  figure along the way (360 paces, against ESP-NOW's 30), but from one carried node to one gateway,
+  with no RSSI or loss beyond what reached the broker.
 
 - **Regulatory:** LR runs on the same 2.4 GHz channels and transmit power as ordinary WiFi, so
   probably nothing new. Worth a check before the docs suggest it for long outdoor links.
