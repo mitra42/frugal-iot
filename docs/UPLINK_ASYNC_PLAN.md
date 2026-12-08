@@ -169,7 +169,12 @@ list gives us what esp-mqtt's outbox would, under our own control.
    window) and `MESSAGE_ROUTING.md` "Differences" (one message upstream per pass). Step 3 makes the one-per-pass limit unnecessary for MQTT, and step 4 decides the window.
 1. **Priority** - three classes, set at the sources in the table; `sendOutgoingQueued()` takes the
    highest. Still synchronous. Fixes rule 10, and `MESSAGE_ROUTING.md`'s "Non-urgent messages"
-   difference goes.
+   difference goes. **Done 2026-12-08**: `System_Priority` (an enum) and
+   `System_PriorityScope` in `system/message.h`. `outgoing` is kept in order as messages are queued,
+   so `sendOutgoingQueued()` is unchanged. A coalesced message takes the more urgent class and moves.
+   Limit: a message relayed up from a node below is urgent whatever it is, as the frame does not
+   carry its class - noted in `MESSAGE_ROUTING.md` "Differences". Tests `test_priority_order`,
+   `_coalesce`, `_echo` in `test_router`.
 2. **The uplink interface and `inFlight`** - `send()`/`room()`/`confirmTimeoutMs()`/`confirmed()`;
    put back on failure, timeout or switch; coalescing against queued but not in-flight messages.
    Every existing uplink returns `SEND_DONE`/`SEND_NOT_NOW`, so behaviour is unchanged until step 3.

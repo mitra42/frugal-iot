@@ -2698,6 +2698,14 @@ each wake. Things worth knowing:
 - **Every node's discovery is one topic**, `org/project` with the nodeid as payload, so
   `System_Messages::sendRemote` replaces a queued one only for the same nodeid. A relay's own and its
   node's used to replace each other (`test_discovery_not_coalesced`).
+- **`outgoing` is in priority order** (rule 10), first in first out within each class:
+  `PRIORITY_URGENT` (the default - readings, wired `set/`s, subscriptions, route/uplink/cost/hops),
+  `PRIORITY_NORMAL` (`maybeEcho` of a `set/` while running), `PRIORITY_BACKGROUND` (descriptions from
+  `quickAdvertise`/`fullAdvertise`, and `maybeEcho` of a value read back from the filesystem). Set by
+  an RAII `System_PriorityScope` around the sending code, which `sendRemote` reads from
+  `System_Messages::sendPriority`, not by a parameter on every send. A newer value of a queued topic
+  takes the more urgent of the two classes and moves forward with it. **A message relayed up from a
+  node below is urgent whatever it is**, since the frame does not say (`test_priority_*`).
 
 - **802.11 LR, `SYSTEM_WIFI_LR_WANT`, off by default** (Phase 2 plan, which has the measurements). An
   Espressif-only 500/250 kbps mode of the WiFi radio, nothing to do with LoRa despite the headers'

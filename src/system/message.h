@@ -53,7 +53,18 @@ class System_Messages; // to allow forward reference
 class System_Uplink;   // system/uplink.h
 struct System_RouterNode; // system/router.h
 
-// Types of messages ... fromFS; fromLoRa; fromMQTT; 
+// Types of messages ... fromFS; fromLoRa; fromMQTT;
+
+/* How soon a queued message goes upstream - rule 10 of docs/MESSAGE_ROUTING.md. outgoing is kept in
+ * this order, first in first out within each, so a reading is never stuck behind a node's
+ * description of itself. Set by System_PriorityScope around the code that sends, not per call:
+ * a message says nothing of how urgent it is, but the code sending it knows. */
+enum System_Priority : uint8_t {
+  PRIORITY_URGENT = 0,     // Readings, wired set/s, subscriptions, route/uplink/cost/hops - the default.
+                           // Also everything relayed up from a node below, which cannot be told apart
+  PRIORITY_NORMAL = 1,     // Echoes of a set/ received while running (maybeEcho)
+  PRIORITY_BACKGROUND = 2, // Descriptions (discovery), the project broadcast, and echoes at startup (MsgFromFS)
+};
 
 class System_Message { // Only used for outgoing queued messages
   public:
@@ -81,6 +92,7 @@ class System_Message { // Only used for outgoing queued messages
     // Only relevant/accurate on outgoing. Public so the tests in test/ can check them.
     const bool retain;
     const int qos;
+    System_Priority priority = PRIORITY_URGENT; // Where it sits in outgoing - set by sendRemote()
     // Incoming only: the node below this one that the message was relayed up from, or nullptr if it
     // did not come from one (the broker, this node's own modules, the portal...). A router uses it
     // not to send a message back down to where it came from - see System_Router::dispatch.
@@ -161,6 +173,8 @@ class System_Messages : public System_Base {
      * that there is no-one to tell, and the first real value replaces a queued one anyway.
      * Public, with no lock of its own, so the tests can call it. */
     void publishRoute();
+    // The priority sendRemote() gives what it queues - set it with System_PriorityScope, not directly
+    System_Priority sendPriority = PRIORITY_URGENT;
   protected:
     String routePublished; // uplink, cost and hops as last published by publishRoute(), joined
     friend class System_Message;
@@ -180,11 +194,24 @@ class System_Messages : public System_Base {
       std::recursive_mutex listsLock;
     #endif
     void sendOutgoingQueued();
+    std::list<System_Message>::iterator insertAt(System_Priority priority); // After the last of its priority or more urgent
     void dispatchIncomingQueued();
     void setup();
     void loop();
   private:
     void buildTopicPrefix();
+};
+
+/* Sends made while one of these exists are queued at this priority, and the one before comes back
+ * when it goes out of scope:
+ *   { System_PriorityScope background(PRIORITY_BACKGROUND); frugal_iot.discover(); }
+ * Main task only, as are the sends it wraps. */
+class System_PriorityScope {
+  public:
+    System_PriorityScope(System_Priority priority);
+    ~System_PriorityScope();
+  private:
+    const System_Priority previous;
 };
 
 #endif

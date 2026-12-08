@@ -57,7 +57,7 @@ The most general come first. A rule lower down overrides those it names.
 | 7 | A setting read from the file system is applied to its own module straight away. It is sent upstream (rule 1) only if it differs from the compiled default. *Overrides 3: own module only* | `System_Base::readConfigFromFS` (flag `MsgFromFS`); the module's `set/` handler echoes only on a change (`System_Message::maybeEcho`), and at boot "changed" means "not the default" |
 | 8 | A sensor reading is sent (rules 1 and 2) only when it changes. A wired output also sends it as a `set/` to its target | `OUTfloat::set` etc. (`changed()`) → `System_Messages::send`; `OUT::sendWired` |
 | 9 | A `set/` that changes a module's value is saved to the file system, unless it came from there. Readings arriving on a wired input are not saved | `System_Message::maybeWriteToFS` (skips `MsgFromFS`), via `maybeWriteToFSandEcho` in modules' `set/` handlers |
-| 10 | Upstream messages that are not urgent must not hold up sensor readings: startup descriptions, startup echoes (rule 7), periodic discovery | Partly: `System_Group::discover` pauses while `SYSTEM_DISCOVERY_QUEUE_MAX` (8) messages are waiting, and resumes later, so it doesn't use memory queueing. See "Differences" |
+| 10 | Upstream messages that are not urgent must not hold up sensor readings: startup descriptions, startup echoes (rule 7), periodic discovery | `System_Priority` (`system/message.h`): `outgoing` is kept in priority order - urgent, normal (echoes), background (descriptions, startup echoes) - set with `System_PriorityScope` where the message is made. `SYSTEM_DISCOVERY_QUEUE_MAX` (8) still pauses discovery, to bound memory. See "Differences" for relayed messages |
 
 ## Subscription rules
 
@@ -163,16 +163,9 @@ Items to resolve: either the rule changes, or the code does.
   An MQTT QoS 1 publish waits for the broker's acknowledgement, ~500 ms, and sending the whole queue
   at once held `loop()` up for seconds - long enough that a gateway's ESP-NOW answers missed every
   prober. Interim, until uplinks send without waiting (`docs/UPLINK_ASYNC_PLAN.md`).
-- **Non-urgent messages (rule 10).**
-  - Startup descriptions: capped, not queued separately. Up to 8 can still be ahead of a reading in
-    the same first-in-first-out queue.
-  - Periodic discovery: not capped.
-  - Startup echoes (rule 7): not capped. On LoRa (one message per ~14 s slot), a node with a few
-    saved settings sends them all before its first reading.
-
-  The fix should apply settings to modules at once, which is local and needs no queue, and send
-  only the echoes upstream as non-urgent, without queueing them all in memory. To decide later:
-  better fixes may come with Phase 1.
+- **Relayed messages are urgent (rule 10).** A message relayed up from a node below goes up as
+  urgent whatever it is, as the frame does not carry its class - so a node's descriptions can be
+  ahead of the relay's own readings. Startup echoes are not capped either, only sent after readings.
 - **Dropping subscriptions (rule 28).**
   - ESP-NOW drops a node after 30 minutes without hearing from it, LoRa after 2 hours (longer, for
     nodes that sleep an hour or more). Dropping releases its identity binding too (rule 6), so a

@@ -113,13 +113,14 @@ void System_Messages::subscribe(const String topicPath) {
   // locally and will be reflected by Messages loopback without a subscription. 
   if ( ! topicPath.startsWith(frugal_iot.messages->topicPrefix) 
        || topicPath.substring(frugal_iot.messages->topicPrefix.length()).startsWith("set/")) {
-    outgoing.emplace_back(topicPath); // Implicit new Message (subscription)
+    outgoing.emplace(insertAt(PRIORITY_URGENT), topicPath); // Implicit new Message (subscription)
   }
 }
 
 // Upstream: module => queue outgoing (no reflection)
 void System_Messages::sendRemote(const String topicPath, const String payload, bool retain, uint8_t qos, uint16_t flags) {
   LOCK_LISTS;
+  const System_Priority priority = sendPriority;
   // Instead of pushing a new message, update the payload - of a queued MESSAGE on this topic, not a
   // queued subscription to it. Matching a subscription folded the value into it, and the value was
   // never sent: e.g. a gateway relaying a node's reading up before a subscription to that reading
@@ -128,7 +129,9 @@ void System_Messages::sendRemote(const String topicPath, const String payload, b
   // there only the same node's is replaced. Otherwise a relay's own discovery and a node's below it
   // replaced each other, and only one got sent (seen on hardware check 3).
   const bool sharedTopic = (topicPath == (frugal_iot.org + "/" + frugal_iot.project));
-  for(System_Message& sm: outgoing) {
+  bool updated = false;
+  for (auto it = outgoing.begin(); (!updated) && (it != outgoing.end()); ++it) {
+    System_Message& sm = *it;
     if (!sm.isSubscription() && (sm.topicPath == topicPath) && (!sharedTopic || (sm.payload == payload))) {
       #ifdef SYSTEM_MESSAGE_DEBUG
         Serial.print(F("Updating queued ")); Serial.print(topicPath); Serial.print(" "); Serial.print(sm.payload); Serial.print("->"); Serial.println(payload);
@@ -139,15 +142,41 @@ void System_Messages::sendRemote(const String topicPath, const String payload, b
         }
       #endif
       sm.payload = payload;
-      return; // Don't push
+      // A more urgent sender moves it up - e.g. a reading replacing a startup echo of the same
+      // value. A less urgent one leaves it where it is: the topic was already wanted sooner.
+      if (priority < sm.priority) {
+        sm.priority = priority;
+        outgoing.splice(insertAt(priority), outgoing, it);
+      }
+      updated = true; // Don't push. Ends the loop before ++it, as it may have just moved
     }
   }
-  #ifdef SYSTEM_MESSAGE_DEBUG
-    Serial.print("Queueing "); Serial.print(topicPath); Serial.print("="); Serial.println(payload);
-  #endif
-  outgoing.emplace_back(topicPath, payload, retain, qos, flags );  // Implicit new Message
+  if (!updated) {
+    #ifdef SYSTEM_MESSAGE_DEBUG
+      Serial.print("Queueing "); Serial.print(topicPath); Serial.print("="); Serial.println(payload);
+    #endif
+    auto added = outgoing.emplace(insertAt(priority), topicPath, payload, retain, qos, flags);  // Implicit new Message
+    added->priority = priority;
+  }
 }
 
+// Where a message of this priority goes in outgoing: after every message as urgent or more, so
+// outgoing stays in priority order, first in first out within each.
+std::list<System_Message>::iterator System_Messages::insertAt(const System_Priority priority) {
+  auto it = outgoing.begin();
+  while ((it != outgoing.end()) && (it->priority <= priority)) {
+    ++it;
+  }
+  return it;
+}
+
+System_PriorityScope::System_PriorityScope(const System_Priority priority)
+: previous(frugal_iot.messages->sendPriority) {
+  frugal_iot.messages->sendPriority = priority;
+}
+System_PriorityScope::~System_PriorityScope() {
+  frugal_iot.messages->sendPriority = previous;
+}
 
 // Upstream: module => queue for MQTT and queue loopback
 void System_Messages::send(const String topicPath, const String payload, bool retain, uint8_t qos) {
@@ -352,7 +381,7 @@ bool System_Message::queuedSubscribe() {
 void System_Messages::reQueueSubscriptions() {
   LOCK_LISTS;
   for (System_Message& sub : subscriptions) {
-    outgoing.push_back(sub);
+    outgoing.insert(insertAt(sub.priority), sub);
   }
   subscriptions.clear();
 }
@@ -452,6 +481,8 @@ void System_Message::maybeEcho(bool isValue) { // isValue defaults to false
   #if defined(SYSTEM_MESSAGE_DEBUG)
     Serial.print(F("Echoing flags=")); Serial.print(flags_, HEX); Serial.print(F(" ")); Serial.print(path); Serial.print(F("=")); Serial.println(payload);
   #endif
+  // Rule 10: an echo is not urgent, and at startup (settings read back from the filesystem) even less
+  System_PriorityScope echo(isFromFS() ? PRIORITY_BACKGROUND : PRIORITY_NORMAL);
   frugal_iot.messages->send(path, payload, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
 }
 void System_Message::maybeWriteToFSandEcho(bool appendValue) { // appendValue defaults to false

@@ -181,6 +181,91 @@ void test_discovery_not_coalesced() {
   TEST_ASSERT_EQUAL(1, nt);
 }
 
+// Rule 10: outgoing is kept in priority order, first in first out within each. Nothing is connected,
+// so it all stays queued to be looked at.
+static int outgoingIndex(const String& topicPath) {
+  int i = 0;
+  int found = -1;
+  for (System_Message& m : frugal_iot.messages->outgoing) {
+    if ((found < 0) && !m.isSubscription() && (m.topicPath == topicPath)) { found = i; }
+    i++;
+  }
+  return found;
+}
+void test_priority_order() {
+  const String desc1 = topicOf("esp32-111111", "prio/desc1");
+  const String desc2 = topicOf("esp32-111111", "prio/desc2");
+  const String echo = topicOf("esp32-111111", "prio/echo");
+  const String reading = topicOf("esp32-111111", "prio/reading");
+  {
+    System_PriorityScope background(PRIORITY_BACKGROUND);
+    frugal_iot.messages->sendRemote(desc1, "d1", false, 0, 0x00);
+    frugal_iot.messages->sendRemote(desc2, "d2", false, 0, 0x00);
+    {
+      System_PriorityScope normal(PRIORITY_NORMAL); // Nests, and gives back BACKGROUND
+      frugal_iot.messages->sendRemote(echo, "e", false, 0, 0x00);
+    }
+    TEST_ASSERT_EQUAL(PRIORITY_BACKGROUND, frugal_iot.messages->sendPriority);
+  }
+  TEST_ASSERT_EQUAL(PRIORITY_URGENT, frugal_iot.messages->sendPriority);
+  frugal_iot.messages->sendRemote(reading, "r", false, 0, 0x00);
+  TEST_ASSERT_TRUE(outgoingIndex(reading) >= 0);
+  TEST_ASSERT_TRUE(outgoingIndex(reading) < outgoingIndex(echo));
+  TEST_ASSERT_TRUE(outgoingIndex(echo) < outgoingIndex(desc1));
+  TEST_ASSERT_TRUE(outgoingIndex(desc1) < outgoingIndex(desc2)); // FIFO within a class
+}
+
+// A newer value of a queued topic replaces it, and an urgent one moves it forward; a less urgent one
+// does not move it back
+void test_priority_coalesce() {
+  const String desc = topicOf("esp32-111111", "prio/cdesc");
+  const String t = topicOf("esp32-111111", "prio/coalesce");
+  const String u = topicOf("esp32-111111", "prio/stays");
+  {
+    System_PriorityScope background(PRIORITY_BACKGROUND);
+    frugal_iot.messages->sendRemote(desc, "d", false, 0, 0x00);
+    frugal_iot.messages->sendRemote(t, "1", false, 0, 0x00);
+  }
+  frugal_iot.messages->sendRemote(u, "1", false, 0, 0x00);
+  frugal_iot.messages->sendRemote(t, "2", false, 0, 0x00); // Urgent: moves ahead of desc
+  {
+    System_PriorityScope background(PRIORITY_BACKGROUND);
+    frugal_iot.messages->sendRemote(u, "2", false, 0, 0x00); // Stays urgent
+  }
+  int nt = 0;
+  for (System_Message& m : frugal_iot.messages->outgoing) {
+    if (!m.isSubscription() && (m.topicPath == t)) {
+      nt++;
+      TEST_ASSERT_EQUAL_STRING("2", m.payload.c_str());
+      TEST_ASSERT_EQUAL(PRIORITY_URGENT, m.priority);
+    }
+    if (!m.isSubscription() && (m.topicPath == u)) {
+      TEST_ASSERT_EQUAL_STRING("2", m.payload.c_str());
+      TEST_ASSERT_EQUAL(PRIORITY_URGENT, m.priority);
+    }
+  }
+  TEST_ASSERT_EQUAL(1, nt);
+  TEST_ASSERT_TRUE(outgoingIndex(t) < outgoingIndex(desc));
+  TEST_ASSERT_TRUE(outgoingIndex(u) < outgoingIndex(t)); // u was queued first, and both are urgent
+}
+
+// An echo of a set/ is NORMAL; one replayed from the filesystem at startup is BACKGROUND
+void test_priority_echo() {
+  System_Message running(frugal_iot.messages->setPath("prio/running"), "1", false, 0, MsgIsSet);
+  running.parse(); // as dispatch() does
+  running.maybeEcho();
+  System_Message fromFS(frugal_iot.messages->setPath("prio/fromfs"), "1", false, 0, MsgIsSet | MsgFromFS);
+  fromFS.parse();
+  fromFS.maybeEcho();
+  const System_Message* e1 = published("prio/running");
+  const System_Message* e2 = published("prio/fromfs");
+  TEST_ASSERT_NOT_NULL(e1);
+  TEST_ASSERT_NOT_NULL(e2);
+  TEST_ASSERT_EQUAL(PRIORITY_NORMAL, e1->priority);
+  TEST_ASSERT_EQUAL(PRIORITY_BACKGROUND, e2->priority);
+  TEST_ASSERT_EQUAL(PRIORITY_URGENT, frugal_iot.messages->sendPriority);
+}
+
 // A node the router holds no subscriptions for - forgotten while it slept, say - is asked for them by
 // its first message, not only by a discovery packet. Once, as more may come before its answer; a
 // discovery packet asks again, in case the first ask was lost.
@@ -587,6 +672,9 @@ void setup() {
   RUN_TEST(test_identity_binding);
   RUN_TEST(test_relay_released_on_forget);
   RUN_TEST(test_discovery_not_coalesced);
+  RUN_TEST(test_priority_order);
+  RUN_TEST(test_priority_coalesce);
+  RUN_TEST(test_priority_echo);
   RUN_TEST(test_resubscribe_on_any_message);
   RUN_TEST(test_actuator_wired_from_other_node);
   RUN_TEST(test_cross_node_subscribe);

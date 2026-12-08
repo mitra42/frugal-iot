@@ -34,6 +34,7 @@ System_Discovery::System_Discovery()
 { }
 
 void System_Discovery::quickAdvertise() {
+    System_PriorityScope background(PRIORITY_BACKGROUND); // Rule 10 - behind any reading
     frugal_iot.messages->send(projectTopic, frugal_iot.nodeid, MQTT_DONT_RETAIN, MQTT_QOS_ATLEAST1); // Don't RETAIN as other nodes also broadcasting to same topic
 }
 
@@ -54,7 +55,10 @@ static bool transportAvailable() {
   // Relying on short messages from modules instead of large message which won't go thru LoRaMesher
   void System_Discovery::fullAdvertise() {
     //heap_print(F("Discovery::fullAdvertise before"));
-    frugal_iot.discover(); // Incremental - does as much as the outgoing queue has room for
+    {
+      System_PriorityScope background(PRIORITY_BACKGROUND); // Rule 10 - descriptions go behind any reading
+      frugal_iot.discover(); // Incremental - does as much as the outgoing queue has room for
+    }
     //heap_print(F("Discovery::fullAdvertise after"));
     doneFullAdvertise = frugal_iot.discovered; // Only true once the whole tree has been described
   }
