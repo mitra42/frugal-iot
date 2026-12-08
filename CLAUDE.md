@@ -2701,9 +2701,11 @@ each wake. Things worth knowing:
 - **`outgoing` is in priority order** (rule 10), first in first out within each class:
   `PRIORITY_URGENT` (the default - readings, wired `set/`s, subscriptions, route/uplink/cost/hops),
   `PRIORITY_NORMAL` (`maybeEcho` of a `set/` while running), `PRIORITY_BACKGROUND` (descriptions from
-  `quickAdvertise`/`fullAdvertise`, and `maybeEcho` of a value read back from the filesystem). Set by
-  an RAII `System_PriorityScope` around the sending code, which `sendRemote` reads from
-  `System_Messages::sendPriority`, not by a parameter on every send. A newer value of a queued topic
+  `quickAdvertise`, every `discover()`, and `maybeEcho` of a value read back from the filesystem). A
+  last parameter on `System_Messages::send()`/`sendRemote()` and on `IO::send()`, defaulting to
+  urgent, so only the non-urgent senders pass it: `IO::discover()` calls `send(PRIORITY_BACKGROUND)`,
+  the same `send()` a reading uses. The enum is above `message.h`'s includes, as `io.h` includes
+  `message.h` and uses it. A newer value of a queued topic
   takes the more urgent of the two classes and moves forward with it. **A message relayed up from a
   node below is urgent whatever it is**, since the frame does not say (`test_priority_*`).
 

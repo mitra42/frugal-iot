@@ -12,6 +12,18 @@
   #include <forward_list> // Doesnt seem to be required (and may be problmatic) for ESP32
 //#endif
 #include <vector>
+/* How soon a queued message goes upstream - rule 10 of docs/MESSAGE_ROUTING.md. outgoing is kept in
+ * this order, first in first out within each, so a reading is never stuck behind a node's
+ * description of itself. Passed to send() by the code sending, which knows - a message itself
+ * says nothing of how urgent it is. Defaults to urgent.
+ * Before the includes, as system/io.h includes this file and uses it. */
+enum System_Priority : uint8_t {
+  PRIORITY_URGENT = 0,     // Readings, wired set/s, subscriptions, route/uplink/cost/hops - the default.
+                           // Also everything relayed up from a node below, which cannot be told apart
+  PRIORITY_NORMAL = 1,     // Echoes of a set/ received while running (maybeEcho)
+  PRIORITY_BACKGROUND = 2, // Descriptions (discovery), the project broadcast, and echoes at startup (MsgFromFS)
+};
+
 #include "system/base.h"
 #include "system/io.h"
 #include "system/uplink.h" // SYSTEM_ROUTE_NONE
@@ -55,16 +67,6 @@ struct System_RouterNode; // system/router.h
 
 // Types of messages ... fromFS; fromLoRa; fromMQTT;
 
-/* How soon a queued message goes upstream - rule 10 of docs/MESSAGE_ROUTING.md. outgoing is kept in
- * this order, first in first out within each, so a reading is never stuck behind a node's
- * description of itself. Set by System_PriorityScope around the code that sends, not per call:
- * a message says nothing of how urgent it is, but the code sending it knows. */
-enum System_Priority : uint8_t {
-  PRIORITY_URGENT = 0,     // Readings, wired set/s, subscriptions, route/uplink/cost/hops - the default.
-                           // Also everything relayed up from a node below, which cannot be told apart
-  PRIORITY_NORMAL = 1,     // Echoes of a set/ received while running (maybeEcho)
-  PRIORITY_BACKGROUND = 2, // Descriptions (discovery), the project broadcast, and echoes at startup (MsgFromFS)
-};
 
 class System_Message { // Only used for outgoing queued messages
   public:
@@ -127,7 +129,7 @@ class System_Messages : public System_Base {
     System_Messages();
     void subscribe(const String topicPath);
     // This will be re-overloaded as send, but keeping separate as deal with some mem leaks
-    void send(const String topicPath, const String payload, bool retain, uint8_t qos);     // send and loopback
+    void send(const String topicPath, const String payload, bool retain, uint8_t qos, System_Priority priority = PRIORITY_URGENT); // send and loopback
     // The same, for a router relaying up a message from a node below: the loopback remembers the node
     void send(const String topicPath, const String payload, bool retain, uint8_t qos, System_RouterNode* fromNode);
     String path(const char* id, const char* const leaf, const char* const leafparm);
@@ -146,7 +148,7 @@ class System_Messages : public System_Base {
     void queueFromCaptive(const String &twig, const String &payload);
     void queueFromSerial(const String &twig, const String &payload);
     void queueLoopback(const String &topicPath, const String &payload, System_RouterNode* fromNode = nullptr);
-    void sendRemote(const String topicPath, const String payload, bool retain, uint8_t qos, uint16_t flags); // Only remote send, no loopback
+    void sendRemote(const String topicPath, const String payload, bool retain, uint8_t qos, uint16_t flags, System_Priority priority = PRIORITY_URGENT); // Only remote send, no loopback
     #ifdef SYSTEM_MDNS_WANT
       // Send HTTP subscribe POSTs to a newly-discovered mDNS peer for every
       // locally-registered subscription whose topic path starts with that peer's prefix.
@@ -173,8 +175,6 @@ class System_Messages : public System_Base {
      * that there is no-one to tell, and the first real value replaces a queued one anyway.
      * Public, with no lock of its own, so the tests can call it. */
     void publishRoute();
-    // The priority sendRemote() gives what it queues - set it with System_PriorityScope, not directly
-    System_Priority sendPriority = PRIORITY_URGENT;
   protected:
     String routePublished; // uplink, cost and hops as last published by publishRoute(), joined
     friend class System_Message;
@@ -202,16 +202,5 @@ class System_Messages : public System_Base {
     void buildTopicPrefix();
 };
 
-/* Sends made while one of these exists are queued at this priority, and the one before comes back
- * when it goes out of scope:
- *   { System_PriorityScope background(PRIORITY_BACKGROUND); frugal_iot.discover(); }
- * Main task only, as are the sends it wraps. */
-class System_PriorityScope {
-  public:
-    System_PriorityScope(System_Priority priority);
-    ~System_PriorityScope();
-  private:
-    const System_Priority previous;
-};
 
 #endif

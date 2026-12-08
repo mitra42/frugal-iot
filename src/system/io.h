@@ -40,7 +40,7 @@ class IO {
     virtual void setup();
     virtual bool dispatch(System_Message &msg);
     virtual String StringValue();
-    virtual void send();
+    virtual void send(System_Priority priority = PRIORITY_URGENT); // BACKGROUND from discover() - rule 10
     #ifdef CONTROL_DEBUG
       virtual void debug(const char* const where);
     #endif
@@ -299,7 +299,7 @@ class OUTbool : public OUT {
     virtual String StringValue();
   protected:
     bool dispatch(System_Message &msg) override;
-    void send() override;
+    void send(System_Priority priority = PRIORITY_URGENT) override;
     void debug(const char* const where);
     // void discover() override; // Use OUT::discover
 };

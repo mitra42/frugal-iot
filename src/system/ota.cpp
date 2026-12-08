@@ -217,7 +217,7 @@ void System_OTA::infrequently() {
 }
 
 void System_OTA::discover() {
-  frugal_iot.messages->send(leaf2path("key"), String(SYSTEM_OTA_PREFIX "_" SYSTEM_OTA_SUFFIX ), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+  frugal_iot.messages->send(leaf2path("key"), String(SYSTEM_OTA_PREFIX "_" SYSTEM_OTA_SUFFIX ), MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
 }
 
 #endif // SYSTEM_OTA_PREFIX && SYSTEM_OTA_SUFFIX

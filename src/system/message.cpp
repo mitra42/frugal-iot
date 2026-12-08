@@ -118,9 +118,8 @@ void System_Messages::subscribe(const String topicPath) {
 }
 
 // Upstream: module => queue outgoing (no reflection)
-void System_Messages::sendRemote(const String topicPath, const String payload, bool retain, uint8_t qos, uint16_t flags) {
+void System_Messages::sendRemote(const String topicPath, const String payload, bool retain, uint8_t qos, uint16_t flags, const System_Priority priority) { // priority defaults to PRIORITY_URGENT
   LOCK_LISTS;
-  const System_Priority priority = sendPriority;
   // Instead of pushing a new message, update the payload - of a queued MESSAGE on this topic, not a
   // queued subscription to it. Matching a subscription folded the value into it, and the value was
   // never sent: e.g. a gateway relaying a node's reading up before a subscription to that reading
@@ -170,19 +169,11 @@ std::list<System_Message>::iterator System_Messages::insertAt(const System_Prior
   return it;
 }
 
-System_PriorityScope::System_PriorityScope(const System_Priority priority)
-: previous(frugal_iot.messages->sendPriority) {
-  frugal_iot.messages->sendPriority = priority;
-}
-System_PriorityScope::~System_PriorityScope() {
-  frugal_iot.messages->sendPriority = previous;
-}
-
 // Upstream: module => queue for MQTT and queue loopback
-void System_Messages::send(const String topicPath, const String payload, bool retain, uint8_t qos) {
+void System_Messages::send(const String topicPath, const String payload, bool retain, uint8_t qos, const System_Priority priority) { // priority defaults to PRIORITY_URGENT
   // Note we have to make two messagesas they will be queued (and deleted) separately
   // TODO-210 may need to pass in flags to send, but not clear any but 0x00
-  sendRemote(topicPath, payload, retain, qos, 0x00);
+  sendRemote(topicPath, payload, retain, qos, 0x00, priority);
   // This does a local loopback, if anything is listening for this message it will get it twice - once locally and once via server.
   queueLoopback(topicPath, payload);
 }
@@ -482,8 +473,7 @@ void System_Message::maybeEcho(bool isValue) { // isValue defaults to false
     Serial.print(F("Echoing flags=")); Serial.print(flags_, HEX); Serial.print(F(" ")); Serial.print(path); Serial.print(F("=")); Serial.println(payload);
   #endif
   // Rule 10: an echo is not urgent, and at startup (settings read back from the filesystem) even less
-  System_PriorityScope echo(isFromFS() ? PRIORITY_BACKGROUND : PRIORITY_NORMAL);
-  frugal_iot.messages->send(path, payload, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+  frugal_iot.messages->send(path, payload, MQTT_RETAIN, MQTT_QOS_ATLEAST1, isFromFS() ? PRIORITY_BACKGROUND : PRIORITY_NORMAL);
 }
 void System_Message::maybeWriteToFSandEcho(bool appendValue) { // appendValue defaults to false
   maybeWriteToFS(appendValue);

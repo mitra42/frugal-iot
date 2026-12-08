@@ -136,11 +136,11 @@ void System_Frugal::dispatch(System_Message &msg) {
 
 void System_Frugal::discover() {
   if (!discoveredSelf) {
-    messages->send(leaf2path("name"), name, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
-    messages->send(leaf2path("description"), description, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    messages->send(leaf2path("name"), name, MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
+    messages->send(leaf2path("description"), description, MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
     // A node that has never been given a location publishes nothing for it
     if (location.length()) {
-      messages->send(leaf2path("location"), location, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+      messages->send(leaf2path("location"), location, MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
     }
     discoveredSelf = true;
   }

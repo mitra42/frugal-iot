@@ -197,18 +197,10 @@ void test_priority_order() {
   const String desc2 = topicOf("esp32-111111", "prio/desc2");
   const String echo = topicOf("esp32-111111", "prio/echo");
   const String reading = topicOf("esp32-111111", "prio/reading");
-  {
-    System_PriorityScope background(PRIORITY_BACKGROUND);
-    frugal_iot.messages->sendRemote(desc1, "d1", false, 0, 0x00);
-    frugal_iot.messages->sendRemote(desc2, "d2", false, 0, 0x00);
-    {
-      System_PriorityScope normal(PRIORITY_NORMAL); // Nests, and gives back BACKGROUND
-      frugal_iot.messages->sendRemote(echo, "e", false, 0, 0x00);
-    }
-    TEST_ASSERT_EQUAL(PRIORITY_BACKGROUND, frugal_iot.messages->sendPriority);
-  }
-  TEST_ASSERT_EQUAL(PRIORITY_URGENT, frugal_iot.messages->sendPriority);
-  frugal_iot.messages->sendRemote(reading, "r", false, 0, 0x00);
+  frugal_iot.messages->sendRemote(desc1, "d1", false, 0, 0x00, PRIORITY_BACKGROUND);
+  frugal_iot.messages->sendRemote(desc2, "d2", false, 0, 0x00, PRIORITY_BACKGROUND);
+  frugal_iot.messages->sendRemote(echo, "e", false, 0, 0x00, PRIORITY_NORMAL);
+  frugal_iot.messages->sendRemote(reading, "r", false, 0, 0x00); // The default
   TEST_ASSERT_TRUE(outgoingIndex(reading) >= 0);
   TEST_ASSERT_TRUE(outgoingIndex(reading) < outgoingIndex(echo));
   TEST_ASSERT_TRUE(outgoingIndex(echo) < outgoingIndex(desc1));
@@ -221,17 +213,11 @@ void test_priority_coalesce() {
   const String desc = topicOf("esp32-111111", "prio/cdesc");
   const String t = topicOf("esp32-111111", "prio/coalesce");
   const String u = topicOf("esp32-111111", "prio/stays");
-  {
-    System_PriorityScope background(PRIORITY_BACKGROUND);
-    frugal_iot.messages->sendRemote(desc, "d", false, 0, 0x00);
-    frugal_iot.messages->sendRemote(t, "1", false, 0, 0x00);
-  }
+  frugal_iot.messages->sendRemote(desc, "d", false, 0, 0x00, PRIORITY_BACKGROUND);
+  frugal_iot.messages->sendRemote(t, "1", false, 0, 0x00, PRIORITY_BACKGROUND);
   frugal_iot.messages->sendRemote(u, "1", false, 0, 0x00);
   frugal_iot.messages->sendRemote(t, "2", false, 0, 0x00); // Urgent: moves ahead of desc
-  {
-    System_PriorityScope background(PRIORITY_BACKGROUND);
-    frugal_iot.messages->sendRemote(u, "2", false, 0, 0x00); // Stays urgent
-  }
+  frugal_iot.messages->sendRemote(u, "2", false, 0, 0x00, PRIORITY_BACKGROUND); // Stays urgent
   int nt = 0;
   for (System_Message& m : frugal_iot.messages->outgoing) {
     if (!m.isSubscription() && (m.topicPath == t)) {
@@ -263,7 +249,21 @@ void test_priority_echo() {
   TEST_ASSERT_NOT_NULL(e2);
   TEST_ASSERT_EQUAL(PRIORITY_NORMAL, e1->priority);
   TEST_ASSERT_EQUAL(PRIORITY_BACKGROUND, e2->priority);
-  TEST_ASSERT_EQUAL(PRIORITY_URGENT, frugal_iot.messages->sendPriority);
+}
+
+// A module's description is BACKGROUND, from Sensor::discover() down to IO::send(); its next reading is
+// the same topic, so replaces it and moves it up to URGENT
+void test_priority_discover() {
+  fake->describe();
+  const System_Message* d = published("fake/fake");
+  TEST_ASSERT_NOT_NULL(d);
+  TEST_ASSERT_EQUAL(PRIORITY_BACKGROUND, d->priority);
+  fake->next = 42;
+  fake->read();
+  const System_Message* m = published("fake/fake");
+  TEST_ASSERT_NOT_NULL(m);
+  TEST_ASSERT_EQUAL_STRING("42.0", m->payload.c_str());
+  TEST_ASSERT_EQUAL(PRIORITY_URGENT, m->priority);
 }
 
 // A node the router holds no subscriptions for - forgotten while it slept, say - is asked for them by
@@ -675,6 +675,7 @@ void setup() {
   RUN_TEST(test_priority_order);
   RUN_TEST(test_priority_coalesce);
   RUN_TEST(test_priority_echo);
+  RUN_TEST(test_priority_discover);
   RUN_TEST(test_resubscribe_on_any_message);
   RUN_TEST(test_actuator_wired_from_other_node);
   RUN_TEST(test_cross_node_subscribe);

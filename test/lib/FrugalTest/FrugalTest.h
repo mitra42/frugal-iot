@@ -23,6 +23,8 @@ class Sensor_Fake : public Sensor_Float {
     : Sensor_Float(id, name, 1, -100, 100, "black", true) { }
     // What periodically() does each cycle, on demand
     void read() { readValidateConvertSet(); }
+    // What fullAdvertise() reaches through the group, on demand
+    void describe() { discover(); }
   protected:
     float readFloat() override { return next; }
 };
