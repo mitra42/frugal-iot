@@ -172,7 +172,7 @@ class Uplink_Fake : public System_Uplink {
     uint8_t hopsValue = 1;
     String parentValue;
     bool async = false;
-    uint8_t roomValue = 1;
+    uint8_t roomValue = 8; // In flight at once, when async - as SYSTEM_MQTT_INFLIGHT is for MQTT
     unsigned long timeoutMs = SYSTEM_UPLINK_CONFIRM_MS;
     uint32_t lastId = 0;
     Uplink_Fake(const char* name, uint8_t cost) : costValue(cost), name(name) { }
@@ -184,10 +184,16 @@ class Uplink_Fake : public System_Uplink {
       }
       return result;
     }
-    uint8_t room() override { return roomValue; }
+    uint8_t room() override { // What is left of roomValue, less what is in flight on this uplink
+      uint8_t n = 0;
+      for (System_Messages::InFlight& f : frugal_iot.messages->inFlight) {
+        if (f.uplink == this) { n++; }
+      }
+      return (n < roomValue) ? (roomValue - n) : 0;
+    }
     unsigned long confirmTimeoutMs() override { return timeoutMs; }
     // Back to how setup() made it - for the end of a test
-    void reset() { async = false; roomValue = 1; timeoutMs = SYSTEM_UPLINK_CONFIRM_MS; }
+    void reset() { async = false; roomValue = 8; timeoutMs = SYSTEM_UPLINK_CONFIRM_MS; }
     bool connected() override { return up; }
     bool publish(const String& topicPath, const String& payload, bool, int) override {
       sent.push_back(topicPath + "=" + payload);

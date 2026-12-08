@@ -640,7 +640,7 @@ void test_inflight_failed() {
   TEST_ASSERT_EQUAL(0, inFlightId(t));
   TEST_ASSERT_TRUE(outgoingIndex(t) >= 0);
   TEST_ASSERT_TRUE(outgoingIndex(t) < outgoingIndex(u));
-  farUplink->roomValue = 1;
+  farUplink->roomValue = 8;
   pump();
   TEST_ASSERT_EQUAL(2, farUplink->countSent(t, "1")); // Sent again
   inFlightDone();
@@ -660,6 +660,29 @@ void test_inflight_timeout() {
   frugal_iot.messages->checkInFlight(sentAt + farUplink->timeoutMs);
   TEST_ASSERT_EQUAL(0, inFlightId(t));
   TEST_ASSERT_TRUE(outgoingHas(t));
+  inFlightDone();
+}
+
+// An uplink that confirms later takes as many in one pass as it has room for - one that sends before
+// returning, only one (step 0)
+void test_inflight_room() {
+  farAsync();
+  clearOutgoing(); // Whatever came up with it, in flight or queued
+  farUplink->roomValue = 2;
+  const String a = frugal_iot.messages->path("inflight/room_a");
+  const String b = frugal_iot.messages->path("inflight/room_b");
+  const String c = frugal_iot.messages->path("inflight/room_c");
+  frugal_iot.messages->send(a, "1", false, 0);
+  frugal_iot.messages->send(b, "1", false, 0);
+  frugal_iot.messages->send(c, "1", false, 0);
+  pump(1);
+  TEST_ASSERT_TRUE(inFlightId(a) != 0);
+  TEST_ASSERT_TRUE(inFlightId(b) != 0);
+  TEST_ASSERT_EQUAL(0, inFlightId(c));
+  TEST_ASSERT_TRUE(outgoingHas(c));
+  frugal_iot.messages->confirmed(farUplink, inFlightId(a), true);
+  pump(1);
+  TEST_ASSERT_TRUE(inFlightId(c) != 0); // a's room went to c
   inFlightDone();
 }
 
@@ -725,7 +748,7 @@ void test_inflight_late_confirmation() {
   frugal_iot.messages->confirmed(farUplink, id, true);
   pump(1);
   TEST_ASSERT_TRUE(outgoingHas(t));
-  farUplink->roomValue = 1;
+  farUplink->roomValue = 8;
   pump();
   TEST_ASSERT_EQUAL(2, farUplink->countSent(t, "1")); // One duplicate
   inFlightDone();
@@ -856,6 +879,7 @@ void setup() {
   RUN_TEST(test_inflight_confirmed);
   RUN_TEST(test_inflight_failed);
   RUN_TEST(test_inflight_timeout);
+  RUN_TEST(test_inflight_room);
   RUN_TEST(test_inflight_switch);
   RUN_TEST(test_inflight_newer_wins);
   RUN_TEST(test_inflight_late_confirmation);

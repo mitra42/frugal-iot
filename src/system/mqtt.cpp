@@ -117,6 +117,85 @@ bool System_Uplink_MQTT::publish(const String& topicPath, const String& payload,
 bool System_Uplink_MQTT::subscribe(const String& topicPath) { return mqtt->subscribe(topicPath); }
 String System_Uplink_MQTT::parent() { return mqtt->hostname; }
 
+#ifdef SYSTEM_MQTT_TASK
+// The way System_Messages sends up on ESP32: a copy to the MQTT task, confirmed when the broker has it
+System_Send System_Uplink_MQTT::send(System_Message& m, uint32_t& id) {
+  System_Send result = SEND_NOT_NOW;
+  if (mqtt->connected() && room()) {
+    id = ++lastId;
+    if (mqtt->queueJob(id, m)) {
+      result = SEND_IN_FLIGHT;
+    }
+  }
+  return result;
+}
+uint8_t System_Uplink_MQTT::room() {
+  const uint8_t out = mqtt->outstanding;
+  return (out < SYSTEM_MQTT_INFLIGHT) ? (SYSTEM_MQTT_INFLIGHT - out) : 0;
+}
+
+bool System_MQTT::queueJob(const uint32_t id, System_Message& m) {
+  System_MQTT_Job* job = new System_MQTT_Job{id, m.isSubscription(), m.topicPath, m.payload, m.retain, m.qos};
+  const bool queued = jobs && (xQueueSend(jobs, &job, 0) == pdTRUE);
+  if (queued) {
+    outstanding++;
+  } else {
+    delete job;
+  }
+  return queued;
+}
+
+static void mqttTask(void* arg) {
+  System_MQTT* const mqtt = (System_MQTT*)arg;
+  for (;;) {
+    mqtt->taskLoop();
+  }
+}
+
+// The task: a job if one is waiting (else wait up to SYSTEM_MQTT_MS for one), then what loop() used to do
+void System_MQTT::taskLoop() {
+  System_MQTT_Job* job = nullptr;
+  if (xQueueReceive(jobs, &job, pdMS_TO_TICKS(SYSTEM_MQTT_MS)) == pdTRUE) {
+    runJob(job);
+  }
+  applyRequests();
+  service();
+  isConnected = client.connected();
+}
+
+void System_MQTT::runJob(System_MQTT_Job* const job) {
+  // send() returns true for a message too big to ever go, so it is confirmed and dropped
+  const bool ok = job->subscription ? subscribe(job->topicPath) : send(job->topicPath, job->payload, job->retain, job->qos);
+  outstanding--;
+  frugal_iot.messages->confirmed(uplink, job->id, ok);
+  delete job;
+}
+
+void System_MQTT::applyRequests() {
+  String host;
+  bool changeHost = false;
+  bool drop = false;
+  {
+    std::lock_guard<std::mutex> guard(requestLock);
+    if (hostRequested) {
+      host = requestedHost;
+      changeHost = true;
+      hostRequested = false;
+    }
+    drop = disconnectRequested;
+    disconnectRequested = false;
+  }
+  if (changeHost) {
+    connectHost = host;
+    client.setHost(host.c_str());
+    drop = true; // A new broker is a new session - connect() resubscribes
+  }
+  if (drop) {
+    client.disconnect();
+  }
+}
+#endif // SYSTEM_MQTT_TASK
+
 void System_MQTT::setup() {
   readConfigFromFS(); // Reads config (hostname, and username/password if enrolled) into our dispatch
 }
@@ -317,12 +396,17 @@ void System_MQTT::statusLines(Print* out, bool full) {
   statusLine(out, "hostname", hostname);
   if (full) {
     statusLine(out, "connected", String(connected() ? 1 : 0));
+    #ifdef SYSTEM_MQTT_TASK
+      statusLine(out, "inflight", String((int)outstanding)); // Handed to the MQTT task, not yet confirmed
+    #endif
   }
 }
 
 void System_MQTT::setup_after_wifi() {
-  // Before the first connection: without a credential there is nothing to connect with.
-  enrolIfNeeded();
+  #ifndef SYSTEM_MQTT_TASK // On ESP32 the task enrols, from service(), before its first connect
+    // Before the first connection: without a credential there is nothing to connect with.
+    enrolIfNeeded();
+  #endif
   // Note: Local domain names (e.g. "Computer.local" on OSX) are not supported
   // by Arduino. You need to set the IP address directly.
   client.begin(hostname.c_str(), net);
@@ -337,7 +421,17 @@ void System_MQTT::setup_after_wifi() {
   client.setCleanSession(!System_Power::wokeFromDeepSleep());
   // client.setClockSource(XXX); // TODO-23 See https://github.com/256dpi/arduino-mqtt will need for power management
   client.onMessage(MqttMessageReceived);  // Called back from client.loop - this is a naked function that just calls into the instance
-  connect(); // Note if WiFi is connected, this will block till MQTT times out 
+  #ifdef SYSTEM_MQTT_TIMEOUT_MS
+    client.setTimeout(SYSTEM_MQTT_TIMEOUT_MS); // See mqtt.h
+  #endif
+  #ifdef SYSTEM_MQTT_TASK
+    // From here on only the task touches the client. Same priority as loop(); unpinned
+    connectHost = hostname;
+    jobs = xQueueCreate(SYSTEM_MQTT_INFLIGHT, sizeof(System_MQTT_Job*));
+    xTaskCreate(mqttTask, "mqtt", SYSTEM_MQTT_TASK_STACK, this, 1, &task);
+  #else
+    connect(); // Note if WiFi is connected, this will block till MQTT times out
+  #endif
 }
 void System_MQTT::captiveLines(AsyncResponseStream* response) {
   frugal_iot.captive->addString(response, id, "hostname", hostname, T->MQTThostname, 5, 60);
@@ -395,6 +489,17 @@ void System_MQTT::captiveStatus(Print* out) {
 }
 
 void System_MQTT::loop() {
+  #ifdef SYSTEM_MQTT_TASK
+    // The task connected afresh: the rest of the node reacts here, on the main task
+    if (freshConnection) {
+      freshConnection = false;
+      frugal_iot.setup_after_mqtt(); // Main thing is to set LoRaMesher gateway
+    }
+  #else
+    service();
+  #endif
+}
+void System_MQTT::service() {
   if (millisReached(nextLoopTime)) {
     // A node with no credential asks again from here, not only at boot: WiFi can be up while the
     // server is down, an administrator may approve it hours later, and nobody can reach it to
@@ -417,7 +522,11 @@ void System_MQTT::loop() {
 }
 // ========== HELPERS ======================
 bool System_MQTT::connected() {
-  return client.connected(); 
+  #ifdef SYSTEM_MQTT_TASK
+    return isConnected; // Any task. The client itself is the MQTT task's alone
+  #else
+    return client.connected();
+  #endif
 }
 /* Connect to MQTT broker and - if necessary - resubscribe to all topics */
 // Note this is blocking if not connected, and Wifi is connected // TODO-153 flag in callers.
@@ -429,7 +538,11 @@ bool System_MQTT::connect() {
   if (!client.connected()) {
     // TODO-153 make this non blocking
     /* Not connected */
-    Serial.print(F("MQTT: connecting: to ")); Serial.println(hostname);
+    #ifdef SYSTEM_MQTT_TASK
+      Serial.print(F("MQTT: connecting: to ")); Serial.println(connectHost); // hostname is the main task's
+    #else
+      Serial.print(F("MQTT: connecting: to ")); Serial.println(hostname);
+    #endif
     // The call to client.connect is blocking 
     // Theoretically "skip=true" should be good, dont close if connected, but leads to error code=6
     if (!client.connect(frugal_iot.nodeid.c_str(), mqttUsername(), mqttPassword())) {
@@ -467,17 +580,28 @@ bool System_MQTT::connect() {
       } else {
         Serial.println(F("MQTT: Session present "));
       }
-      frugal_iot.setup_after_mqtt(); // Main thing is to set LoRaMesher gateway
+      #ifdef SYSTEM_MQTT_TASK
+        freshConnection = true; // loop() calls setup_after_mqtt() on the main task
+      #else
+        frugal_iot.setup_after_mqtt(); // Main thing is to set LoRaMesher gateway
+      #endif
     }
   }
   /* Have a connection - new or old */
   if (!subscriptionsDone) { // Client has reported non-existence of a session
     /* State connected but broker doesnt know subscriptions */
-    if (frugal_iot.messages->reSubscribeAll()) {  //TODO-189 check redoing LoRa subscriptions
+    #ifdef SYSTEM_MQTT_TASK
+      // Back on the outgoing queue, to come here as jobs: subscribing from this task under the lists'
+      // lock would hold loop() up for the whole round trip of every one
+      frugal_iot.messages->reQueueSubscriptions();
       subscriptionsDone = true;
-    } else {
-      return false; // Something failed - probably connection dropped.
-    }
+    #else
+      if (frugal_iot.messages->reSubscribeAll()) {  //TODO-189 check redoing LoRa subscriptions
+        subscriptionsDone = true;
+      } else {
+        return false; // Something failed - probably connection dropped.
+      }
+    #endif
   }
   /* Connected and Subscriptions done */
   client.setCleanSession(false);  // Next time use the session created
@@ -531,8 +655,14 @@ void System_MQTT::dispatch(System_Message &msg) {
        * begin() picks it up itself.
        */
       if (clientBegun && !(msg.payload == hostname)) {
-        client.setHost(msg.payload.c_str());
-        client.disconnect();
+        #ifdef SYSTEM_MQTT_TASK
+          std::lock_guard<std::mutex> guard(requestLock); // The task applies it - applyRequests()
+          requestedHost = msg.payload;
+          hostRequested = true;
+        #else
+          client.setHost(msg.payload.c_str());
+          client.disconnect();
+        #endif
       }
       hostname = msg.payload;
       writeConfigToFS(msg.leaf(), msg.payload);
@@ -563,10 +693,17 @@ void System_MQTT::dispatch(System_Message &msg) {
 }
 void System_MQTT::prepare() {
   //Note this is intentionally not called
-  frugal_iot.mqtt->client.disconnect();
+  #ifdef SYSTEM_MQTT_TASK
+    std::lock_guard<std::mutex> guard(requestLock);
+    disconnectRequested = true;
+  #else
+    frugal_iot.mqtt->client.disconnect();
+  #endif
 }
 void System_MQTT::recover() {
-  connect(); // TODO-23 Note this is blocking if WiFi is connected, which it typically won't be. 
+  #ifndef SYSTEM_MQTT_TASK // The task reconnects by itself, from service()
+    connect(); // TODO-23 Note this is blocking if WiFi is connected, which it typically won't be.
+  #endif
 }
 /* Not while traffic with the broker is still flowing - only matters if the sleep takes the network
  * or the CPU away. Two directions:
@@ -594,8 +731,9 @@ bool System_MQTT::okToSleep(const unsigned long ms, const uint16_t how) {
 
 // UPSTREAM module -> queue -> (loRaMesher -> queue ) -> MQTT -> Broker
 
+// The client's own connected(), not connected(): on ESP32 this runs in the MQTT task, which owns it
 bool System_MQTT::subscribe(const String& topicPath) {
-  if (connected()) {
+  if (client.connected()) {
       #ifdef SYSTEM_MQTT_DEBUG
         Serial.print(F("MQTT Subscribe ")); Serial.print(topicPath);
       #endif
@@ -624,7 +762,7 @@ bool System_MQTT::subscribe(const String& topicPath) {
 // qos: 0 = send at most once; 1 = send at least once; 2 = send exactly once
 // These are intentionally required parameters rather than defaulting so the coder thinks about the desired behavior
 bool System_MQTT::send(const String &topicPath, const String &payload, const bool retain, const int qos) {
-  if (connected()) {
+  if (client.connected()) { // As subscribe()
     #ifdef SYSTEM_MQTT_DEBUG
       Serial.print(topicPath); Serial.print(F("=")); Serial.print(payload); 
       // Serial.print(F(" qos=")); Serial.print(qos);

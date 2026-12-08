@@ -2717,6 +2717,13 @@ each wake. Things worth knowing:
   front of its priority, unless a newer value of the topic is queued, which wins. A late confirmation
   is ignored, so the message goes twice. `checkInFlight(now)` takes the time, like `chooseUplink()`,
   so the tests step it (`test_inflight_*`).
+- **On ESP32, MQTT runs in a FreeRTOS task of its own** (`SYSTEM_MQTT_TASK`; `SYSTEM_MQTT_SYNCHRONOUS`
+  turns it off), which alone touches the `MQTTClient` - it is not thread-safe. Its uplink's `send()`
+  queues a copy (`System_MQTT_Job`) and returns `SEND_IN_FLIGHT`, up to `SYSTEM_MQTT_INFLIGHT` (2) at
+  once. `System_MQTT::connected()` is a flag the task keeps; anything the main task wants done to the
+  client (a new hostname, a disconnect) is a request under `requestLock`; `setup_after_mqtt()` runs
+  from `loop()` on the task's `freshConnection` flag. ESP8266 is unchanged: `service()` from `loop()`.
+  See step 3 of `docs/UPLINK_ASYNC_PLAN.md`.
 
 - **802.11 LR, `SYSTEM_WIFI_LR_WANT`, off by default** (Phase 2 plan, which has the measurements). An
   Espressif-only 500/250 kbps mode of the WiFi radio, nothing to do with LoRa despite the headers'

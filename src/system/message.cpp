@@ -205,10 +205,11 @@ void System_Messages::send(const String topicPath, const String payload, bool re
 // Queued messages are offered in order, so one the uplink can't take yet (SEND_NOT_NOW) doesn't
 // block later ones behind it, nor mDNS delivery. One the uplink takes is gone from outgoing:
 // delivered (SEND_DONE), or into inFlight until confirmed (SEND_IN_FLIGHT) - docs/UPLINK_ASYNC_PLAN.md.
-// But only ONE is sent up per tick (interim, 2026-12-08 - see docs/UPLINK_ASYNC_PLAN.md): an MQTT
-// QoS 1 publish waits for the broker's ack, ~500ms here, and sending the whole queue in one tick held
-// loop() up for seconds - long enough that a gateway's ESP-NOW answers missed every prober's window.
-// mDNS still gets every message each tick.
+// An uplink that sends before returning (SEND_DONE - ESP-NOW, LoRaMesher, MQTT on ESP8266) gets only
+// ONE per tick: an MQTT QoS 1 publish waits for the broker's ack, ~500ms here, and sending the whole
+// queue in one tick held loop() up for seconds - long enough that a gateway's ESP-NOW answers missed
+// every prober's window (docs/UPLINK_ASYNC_PLAN.md step 0). One that confirms later (SEND_IN_FLIGHT -
+// MQTT on ESP32) returns at once, so takes as many as its room() allows. mDNS gets every message each tick.
 void System_Messages::sendOutgoingQueued() {
   bool sentOne = false;
   for (auto it = outgoing.begin(); it != outgoing.end(); ) {
@@ -231,7 +232,7 @@ void System_Messages::sendOutgoingQueued() {
     if (result == SEND_NOT_NOW) {
       ++it;
     } else {
-      sentOne = true;
+      sentOne = sentOne || (result == SEND_DONE);
       it = outgoing.erase(it); // Note this should delete m and free up the memory
     }
   }

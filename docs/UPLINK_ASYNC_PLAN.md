@@ -186,7 +186,32 @@ list gives us what esp-mqtt's outbox would, under our own control.
    (10 s). `outgoingCount()` counts what is in flight too, so discovery's backpressure and MQTT's
    `okToSleep()` wait for it. Still one message up per pass (step 0) until step 3. Tests
    `test_inflight_*` in `test_router`, with `Uplink_Fake::async`.
-3. **MQTT asynchronous on ESP32**, as decided in 1.
+3. **MQTT asynchronous on ESP32**, as decided in 1. **Done 2026-12-08** (`SYSTEM_MQTT_TASK`, on any
+   ESP32 unless `SYSTEM_MQTT_SYNCHRONOUS`). A task, "mqtt", owns the client: enrolment, connect and
+   backoff, `client.loop()`, publish and subscribe, all in `System_MQTT::service()`, which ESP8266
+   still calls from `loop()`. `System_Uplink_MQTT::send()` copies the message into a
+   `System_MQTT_Job` on a FreeRTOS queue `SYSTEM_MQTT_INFLIGHT` (2) long and returns
+   `SEND_IN_FLIGHT`; the task confirms each. `sendOutgoingQueued()` now stops after one only for
+   `SEND_DONE`, so MQTT takes as many as `room()` allows. Things that crossed tasks:
+   - `connected()` is a flag the task keeps, so LoRaMesher, the portal and `okToSleep()` never touch
+     the client.
+   - `setup_after_mqtt()` (LoRaMesher's gateway role) runs from `loop()`, on a flag the task sets.
+   - A connection with no session re-queues the subscriptions (`reQueueSubscriptions()`) rather than
+     `reSubscribeAll()`, which would hold the lists' lock, and so `loop()`, for every round trip.
+   - A hostname change and `prepare()`'s disconnect are requests the task applies.
+   - The boot no longer waits for the first connect in `setup_after_wifi()`.
+   - Sleep: nothing is in flight when `okToSleep()` allows one (`outgoingCount()` counts it), and a
+     node whose MQTT is connected is a LoRa gateway, which refuses LoRaMesher's light sleep - so the
+     task does not hold `loopLock`, which would stall `loop()` behind each publish again.
+   - Watchdog: the task is not subscribed to it.
+   - `/status?full` `mqtt` adds `inflight`.
+
+   - The client's ack timeout is `SYSTEM_MQTT_TIMEOUT_MS` (5 s) in the task. At arduino-mqtt's 1 s,
+     against a ~500 ms round trip, D failed a QoS 1 publish with lwmqtt's -9 (no PUBACK in time) and
+     reconnected every few minutes; the synchronous build keeps 1 s, as there every ms stalls `loop()`.
+
+   Tests: `test_inflight_room`. Hardware, D as the example's gateway: connects from the task, takes
+   the LoRa gateway role, readings reach the broker.
 4. **Measure** on the gateway: the longest `loop()` pass, and the answer time to a probe (the "after
    N ms" in its log). Then decide 4.
 5. **Docs** - `MESSAGE_ROUTING.md`: rule 1's "implemented in", rule 10 implemented, and a new rule:

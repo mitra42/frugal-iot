@@ -158,11 +158,13 @@ Items to resolve: either the rule changes, or the code does.
   upstream. This is the "mDNS uplink" phase.
 - **A node's own `set/#` at its peers (rule 25).** Not sent today. Only subscriptions to the peer's
   own topics go to a peer.
-- **One message upstream per pass (rules 1 and 21).** `sendOutgoingQueued` sends at most one
-  message or subscription to the active uplink each time round `loop()` (mDNS still gets them all).
-  An MQTT QoS 1 publish waits for the broker's acknowledgement, ~500 ms, and sending the whole queue
-  at once held `loop()` up for seconds - long enough that a gateway's ESP-NOW answers missed every
-  prober. Interim, until uplinks send without waiting (`docs/UPLINK_ASYNC_PLAN.md`).
+- **One message upstream per pass on a synchronous uplink (rules 1 and 21).** `sendOutgoingQueued`
+  sends at most one message or subscription each time round `loop()` to an uplink that delivers
+  before returning - ESP-NOW, LoRaMesher, and MQTT on ESP8266 (mDNS still gets them all). An MQTT
+  QoS 1 publish waits for the broker's acknowledgement, ~500 ms, and sending the whole queue at once
+  held `loop()` up for seconds - long enough that a gateway's ESP-NOW answers missed every prober.
+  MQTT on ESP32 runs in a task of its own and takes up to `SYSTEM_MQTT_INFLIGHT` (2) at once
+  (`docs/UPLINK_ASYNC_PLAN.md`).
 - **Relayed messages are urgent (rule 10).** A message relayed up from a node below goes up as
   urgent whatever it is, as the frame does not carry its class - so a node's descriptions can be
   ahead of the relay's own readings. Startup echoes are not capped either, only sent after readings.
