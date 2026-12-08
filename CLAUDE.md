@@ -2709,6 +2709,15 @@ each wake. Things worth knowing:
   takes the more urgent of the two classes and moves forward with it. **A message relayed up from a
   node below is urgent whatever it is**, since the frame does not say (`test_priority_*`).
 
+- **A message an uplink has taken but not confirmed is in `System_Messages::inFlight`**
+  (`docs/UPLINK_ASYNC_PLAN.md`). `System_Uplink::send()` returns `SEND_NOT_NOW`, `SEND_DONE` (the
+  default, wrapping `publish()`/`subscribe()` - every uplink so far) or `SEND_IN_FLIGHT`, and the
+  uplink later calls `System_Messages::confirmed(this, id, ok)` from any task; `loop()` applies it.
+  Failed, timed out (`confirmTimeoutMs()`), or its uplink no longer active or connected: back to the
+  front of its priority, unless a newer value of the topic is queued, which wins. A late confirmation
+  is ignored, so the message goes twice. `checkInFlight(now)` takes the time, like `chooseUplink()`,
+  so the tests step it (`test_inflight_*`).
+
 - **802.11 LR, `SYSTEM_WIFI_LR_WANT`, off by default** (Phase 2 plan, which has the measurements). An
   Espressif-only 500/250 kbps mode of the WiFi radio, nothing to do with LoRa despite the headers'
   `WIFI_PHY_RATE_LORA_*` names. In a range walk with two Heltec V3s it reached only a quarter to a half

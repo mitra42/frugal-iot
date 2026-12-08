@@ -103,8 +103,6 @@ class System_Message { // Only used for outgoing queued messages
     friend class System_Messages;
     bool send();
     void dispatch();
-    bool queuedMessage();
-    bool queuedSubscribe();
     #ifdef SYSTEM_MDNS_WANT
       // Attempt mDNS peer delivery for this message: notifyPeersOfSubscription for a
       // subscription message, or publishToPeer for a data
@@ -112,7 +110,7 @@ class System_Message { // Only used for outgoing queued messages
       // (MsgMdnsDelivered), independently of MQTT/LoRaMesher - called from
       // sendOutgoingQueued() for every queued message, each tick, regardless of
       // queue position. Purely a side channel: its result does not affect whether
-      // queuedMessage()/queuedSubscribe() considers this message sent.
+      // the active uplink considers this message sent.
       void attemptMdns();
     #endif
   private:
@@ -141,9 +139,10 @@ class System_Messages : public System_Base {
     //String twig(const String &topicPath); // unused
     bool reSubscribeAll(); // Called by MQTT after reconnection
     void reQueueSubscriptions(); // Called by LoRaMesher when its gateway may have lost our subscriptions
-    // How many messages are waiting to go upstream. Discovery uses this as backpressure - see
-    // System_Group::discover(). std::list::size() is O(1), so this is cheap enough to call in a loop.
-    size_t outgoingCount() const { return outgoing.size(); }
+    // How many messages are waiting to go upstream, queued or in flight. Discovery uses this as
+    // backpressure (System_Group::discover()), MQTT to stay awake until they have gone. std::list::size()
+    // is O(1), so this is cheap enough to call in a loop.
+    size_t outgoingCount() const { return outgoing.size() + inFlight.size(); }
     void queueIncoming(const String &topicPath, const String &payload, uint16_t flags); // Called by MQTT and LoRaMesher
     void queueFromCaptive(const String &twig, const String &payload);
     void queueFromSerial(const String &twig, const String &payload);
@@ -157,6 +156,23 @@ class System_Messages : public System_Base {
     // Public so the tests in test/ can see what a module published: with no broker connected
     // nothing leaves this queue, and sendRemote() keeps only the latest payload per topic.
     std::list<System_Message> outgoing;
+    /* What an uplink has taken (SEND_IN_FLIGHT) but not yet confirmed - docs/UPLINK_ASYNC_PLAN.md.
+     * Confirmed: gone. Failed, timed out, or its uplink no longer active or connected: back to the
+     * front of its priority in outgoing, unless a newer value of the topic is queued, which wins.
+     * Not coalesced: it is already on the wire. Public so the tests can see it. */
+    struct InFlight {
+      System_Message message;
+      System_Uplink* uplink;
+      uint32_t id;           // The uplink's, from send()
+      unsigned long sentAt;  // millis()
+    };
+    std::list<InFlight> inFlight;
+    // An uplink reports on a message it returned SEND_IN_FLIGHT for. Any task: it is only noted here,
+    // and loop() applies it. One for a message no longer in flight (put back meanwhile) is ignored.
+    void confirmed(System_Uplink* uplink, uint32_t id, bool ok);
+    // Put back what has timed out, or whose uplink is no longer active or connected. From loop() with
+    // millis(); public, with "now" as a parameter, so the tests can step time.
+    void checkInFlight(unsigned long now);
     // Ways towards the broker, in the order added - see system/uplink.h. Public so the tests can add a fake.
     std::vector<System_Uplink*> uplinks;
     void addUplink(System_Uplink* uplink);
@@ -189,12 +205,20 @@ class System_Messages : public System_Base {
     std::list<System_Message> incoming;
     std::forward_list<System_Message> subscriptions;
     #ifdef ESP32
-      // Guards outgoing, incoming and subscriptions: LoRaMesher's App_LoRa_Recv task calls in here too.
+      // Guards outgoing, inFlight, confirmations, incoming and subscriptions: LoRaMesher's App_LoRa_Recv task calls in here too.
       // Recursive because loop() dispatches to modules that send() again. ESP8266 has only one task.
       std::recursive_mutex listsLock;
     #endif
     void sendOutgoingQueued();
     std::list<System_Message>::iterator insertAt(System_Priority priority); // After the last of its priority or more urgent
+    std::list<System_Message>::iterator insertFrontAt(System_Priority priority); // Before the first of its priority or less urgent
+    // A queued message a new one on this topic would replace, or outgoing.end() - see sendRemote()
+    std::list<System_Message>::iterator findQueued(const String& topicPath, const String& payload);
+    void delivered(System_Message& m); // Sent: a subscription is kept, to send again on a new uplink
+    void putBack(System_Message& m);   // Not delivered after all: back in outgoing, unless superseded
+    struct Confirmation { System_Uplink* uplink; uint32_t id; bool ok; };
+    std::vector<Confirmation> confirmations; // From confirmed(), applied by applyConfirmations()
+    void applyConfirmations();
     void dispatchIncomingQueued();
     void setup();
     void loop();

@@ -570,6 +570,167 @@ void test_uplink_order() {
   uplinksDown(t + 2 * SYSTEM_UPLINK_SWITCH_MS);
 }
 
+// == In flight (docs/UPLINK_ASYNC_PLAN.md, step 2): an uplink that confirms later
+
+// The id the uplink gave a message in flight on this topic, or 0 if none is
+static uint32_t inFlightId(const String& topicPath) {
+  uint32_t id = 0;
+  for (System_Messages::InFlight& f : frugal_iot.messages->inFlight) {
+    if (!f.message.isSubscription() && (f.message.topicPath == topicPath)) {
+      id = f.id;
+    }
+  }
+  return id;
+}
+// When it went - what a timeout counts from
+static unsigned long inFlightSentAt(const String& topicPath) {
+  unsigned long at = 0;
+  for (System_Messages::InFlight& f : frugal_iot.messages->inFlight) {
+    if (!f.message.isSubscription() && (f.message.topicPath == topicPath)) {
+      at = f.sentAt;
+    }
+  }
+  return at;
+}
+static void inFlightDone() {
+  farUplink->reset();
+  nearUplink->reset();
+  uplinksDown(millis());
+  clearOutgoing();
+}
+// Far alone up and active, answering SEND_IN_FLIGHT
+static void farAsync() {
+  farUplink->async = true;
+  farUplink->up = true;
+  pump();
+  TEST_ASSERT_EQUAL_PTR(farUplink, frugal_iot.messages->activeUplink());
+}
+
+// Confirmed: gone, from both lists
+void test_inflight_confirmed() {
+  farAsync();
+  const String t = frugal_iot.messages->path("inflight/confirmed");
+  frugal_iot.messages->send(t, "1", false, 0);
+  pump();
+  TEST_ASSERT_TRUE(farUplink->hasSent(t, "1"));
+  const uint32_t id = inFlightId(t);
+  TEST_ASSERT_TRUE(id != 0);
+  TEST_ASSERT_FALSE(outgoingHas(t));
+  frugal_iot.messages->confirmed(farUplink, id, true);
+  pump(1);
+  TEST_ASSERT_EQUAL(0, inFlightId(t));
+  TEST_ASSERT_FALSE(outgoingHas(t));
+  TEST_ASSERT_EQUAL(1, farUplink->countSent(t, "1"));
+  inFlightDone();
+}
+
+// Failed: back at the front of its class, ahead of one queued while it was out
+void test_inflight_failed() {
+  farAsync();
+  const String t = frugal_iot.messages->path("inflight/failed");
+  const String u = frugal_iot.messages->path("inflight/after");
+  frugal_iot.messages->send(t, "1", false, 0);
+  pump();
+  const uint32_t id = inFlightId(t);
+  TEST_ASSERT_TRUE(id != 0);
+  farUplink->roomValue = 0; // Hold everything in outgoing to look at
+  frugal_iot.messages->send(u, "1", false, 0);
+  frugal_iot.messages->confirmed(farUplink, id, false);
+  pump(1);
+  TEST_ASSERT_EQUAL(0, inFlightId(t));
+  TEST_ASSERT_TRUE(outgoingIndex(t) >= 0);
+  TEST_ASSERT_TRUE(outgoingIndex(t) < outgoingIndex(u));
+  farUplink->roomValue = 1;
+  pump();
+  TEST_ASSERT_EQUAL(2, farUplink->countSent(t, "1")); // Sent again
+  inFlightDone();
+}
+
+// Timed out: back
+void test_inflight_timeout() {
+  farAsync();
+  const String t = frugal_iot.messages->path("inflight/timeout");
+  frugal_iot.messages->send(t, "1", false, 0);
+  pump();
+  TEST_ASSERT_TRUE(inFlightId(t) != 0);
+  farUplink->roomValue = 0;
+  const unsigned long sentAt = inFlightSentAt(t);
+  frugal_iot.messages->checkInFlight(sentAt + farUplink->timeoutMs - 1); // Not yet
+  TEST_ASSERT_TRUE(inFlightId(t) != 0);
+  frugal_iot.messages->checkInFlight(sentAt + farUplink->timeoutMs);
+  TEST_ASSERT_EQUAL(0, inFlightId(t));
+  TEST_ASSERT_TRUE(outgoingHas(t));
+  inFlightDone();
+}
+
+// Switched away from with messages in flight: they go out on the new uplink, in the order they went
+void test_inflight_switch() {
+  farAsync();
+  const String a = frugal_iot.messages->path("inflight/switch_a");
+  const String b = frugal_iot.messages->path("inflight/switch_b");
+  frugal_iot.messages->send(a, "1", false, 0);
+  frugal_iot.messages->send(b, "1", false, 0);
+  pump();
+  TEST_ASSERT_TRUE(inFlightId(a) != 0);
+  TEST_ASSERT_TRUE(inFlightId(b) != 0);
+  nearUplink->up = true;
+  const unsigned long t1 = millis();
+  frugal_iot.messages->chooseUplink(t1);
+  frugal_iot.messages->chooseUplink(t1 + SYSTEM_UPLINK_SWITCH_MS);
+  TEST_ASSERT_EQUAL_PTR(nearUplink, frugal_iot.messages->activeUplink());
+  pump();
+  TEST_ASSERT_EQUAL(0, inFlightId(a));
+  TEST_ASSERT_EQUAL(0, inFlightId(b));
+  TEST_ASSERT_TRUE(nearUplink->indexSent(a, "1") >= 0);
+  TEST_ASSERT_TRUE(nearUplink->indexSent(a, "1") < nearUplink->indexSent(b, "1"));
+  farUplink->reset();
+  nearUplink->reset();
+  uplinksDown(t1 + 2 * SYSTEM_UPLINK_SWITCH_MS);
+  clearOutgoing();
+}
+
+// A newer value queued while the old one is in flight: the old one is not put back
+void test_inflight_newer_wins() {
+  farAsync();
+  const String t = frugal_iot.messages->path("inflight/newer");
+  frugal_iot.messages->send(t, "1", false, 0);
+  pump();
+  const uint32_t id = inFlightId(t);
+  TEST_ASSERT_TRUE(id != 0);
+  farUplink->roomValue = 0;
+  frugal_iot.messages->send(t, "2", false, 0);
+  frugal_iot.messages->confirmed(farUplink, id, false);
+  pump(1);
+  int n = 0;
+  for (System_Message& m : frugal_iot.messages->outgoing) {
+    if (!m.isSubscription() && (m.topicPath == t)) {
+      n++;
+      TEST_ASSERT_EQUAL_STRING("2", m.payload.c_str());
+    }
+  }
+  TEST_ASSERT_EQUAL(1, n);
+  inFlightDone();
+}
+
+// A confirmation arriving after the message was put back: ignored, and the message goes again
+void test_inflight_late_confirmation() {
+  farAsync();
+  const String t = frugal_iot.messages->path("inflight/late");
+  frugal_iot.messages->send(t, "1", false, 0);
+  pump();
+  const uint32_t id = inFlightId(t);
+  TEST_ASSERT_TRUE(id != 0);
+  farUplink->roomValue = 0;
+  frugal_iot.messages->checkInFlight(millis() + farUplink->timeoutMs);
+  frugal_iot.messages->confirmed(farUplink, id, true);
+  pump(1);
+  TEST_ASSERT_TRUE(outgoingHas(t));
+  farUplink->roomValue = 1;
+  pump();
+  TEST_ASSERT_EQUAL(2, farUplink->countSent(t, "1")); // One duplicate
+  inFlightDone();
+}
+
 // frugal_iot/uplink, cost and hops are published, retained, once there is an uplink - and again
 // whenever one of them changes, but not otherwise. /status says the same in its header.
 void test_route_published() {
@@ -692,6 +853,12 @@ void setup() {
   RUN_TEST(test_choice_holddown);
   RUN_TEST(test_switch_requeues);
   RUN_TEST(test_uplink_order);
+  RUN_TEST(test_inflight_confirmed);
+  RUN_TEST(test_inflight_failed);
+  RUN_TEST(test_inflight_timeout);
+  RUN_TEST(test_inflight_switch);
+  RUN_TEST(test_inflight_newer_wins);
+  RUN_TEST(test_inflight_late_confirmation);
   RUN_TEST(test_route_published);
   RUN_TEST(test_route_told_to_nodes);
   RUN_TEST(test_expire_nodes); // Last - forgets every node

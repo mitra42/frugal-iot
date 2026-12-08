@@ -179,6 +179,13 @@ list gives us what esp-mqtt's outbox would, under our own control.
 2. **The uplink interface and `inFlight`** - `send()`/`room()`/`confirmTimeoutMs()`/`confirmed()`;
    put back on failure, timeout or switch; coalescing against queued but not in-flight messages.
    Every existing uplink returns `SEND_DONE`/`SEND_NOT_NOW`, so behaviour is unchanged until step 3.
+   **Done 2026-12-08**. One change from the design above: `publish()`/`subscribe()` stay as they are,
+   and `System_Uplink::send()` is a virtual whose default calls them and returns `SEND_DONE` or
+   `SEND_NOT_NOW` - so ESP-NOW, LoRaMesher and MQTT are untouched, and only an asynchronous uplink
+   overrides `send()`. `room()` defaults to 1 and `confirmTimeoutMs()` to `SYSTEM_UPLINK_CONFIRM_MS`
+   (10 s). `outgoingCount()` counts what is in flight too, so discovery's backpressure and MQTT's
+   `okToSleep()` wait for it. Still one message up per pass (step 0) until step 3. Tests
+   `test_inflight_*` in `test_router`, with `Uplink_Fake::async`.
 3. **MQTT asynchronous on ESP32**, as decided in 1.
 4. **Measure** on the gateway: the longest `loop()` pass, and the answer time to a probe (the "after
    N ms" in its log). Then decide 4.

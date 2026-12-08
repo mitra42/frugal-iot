@@ -68,7 +68,7 @@ public:
   // True when station WiFi is connected (can reach LAN peers)
   bool connected();
 
-  // Called by queuedMessage() — route a message to the peer whose nodeId
+  // Called by System_Message::attemptMdns() — route a message to the peer whose nodeId
   // appears as the third segment of the topic path (org/project/nodeId/...).
   // Returns true if a matching peer was found and the HTTP POST succeeded.
   bool publishToPeer(const String& topicPath, const String& payload,

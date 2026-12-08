@@ -38,7 +38,7 @@ void System_Discovery::quickAdvertise() {
     frugal_iot.messages->send(projectTopic, frugal_iot.nodeid, MQTT_DONT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
 }
 
-// Exactly the condition System_Message::queuedMessage() uses to accept a message. If neither
+// Roughly whether there is an active uplink for sendOutgoingQueued() to send on. If neither
 // transport is up, nothing fullAdvertise() queues can ever leave the node - it just sits in
 // System_Messages::outgoing, which is only ever drained by a successful send.
 static bool transportAvailable() {

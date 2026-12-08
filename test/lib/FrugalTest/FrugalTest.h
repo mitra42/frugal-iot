@@ -61,6 +61,7 @@ inline void pump(uint8_t passes = 10) {
 // Forget everything published so far, so a test can ask whether something was published at all
 inline void clearOutgoing() {
   frugal_iot.messages->outgoing.clear();
+  frugal_iot.messages->inFlight.clear();
 }
 
 // The latest message published on this node's twig, e.g. "sht/temperature", or nullptr
@@ -159,6 +160,8 @@ inline bool outgoingHas(const String& topicPath) {
 
 /* A way to the broker whose connected(), cost(), hops() and parent() the test sets. Add it with
  * frugal_iot.messages->addUplink(); it records what goes through it, and accepts everything.
+ * With async set it answers SEND_IN_FLIGHT, as MQTT on ESP32 will, and the test confirms each by
+ * the id in System_Messages::inFlight.
  */
 class Uplink_Fake : public System_Uplink {
   public:
@@ -168,7 +171,23 @@ class Uplink_Fake : public System_Uplink {
     uint8_t costValue;
     uint8_t hopsValue = 1;
     String parentValue;
+    bool async = false;
+    uint8_t roomValue = 1;
+    unsigned long timeoutMs = SYSTEM_UPLINK_CONFIRM_MS;
+    uint32_t lastId = 0;
     Uplink_Fake(const char* name, uint8_t cost) : costValue(cost), name(name) { }
+    System_Send send(System_Message& m, uint32_t& id) override {
+      System_Send result = System_Uplink::send(m, id); // Records it
+      if (async && (result == SEND_DONE)) {
+        id = ++lastId;
+        result = SEND_IN_FLIGHT;
+      }
+      return result;
+    }
+    uint8_t room() override { return roomValue; }
+    unsigned long confirmTimeoutMs() override { return timeoutMs; }
+    // Back to how setup() made it - for the end of a test
+    void reset() { async = false; roomValue = 1; timeoutMs = SYSTEM_UPLINK_CONFIRM_MS; }
     bool connected() override { return up; }
     bool publish(const String& topicPath, const String& payload, bool, int) override {
       sent.push_back(topicPath + "=" + payload);
@@ -179,6 +198,24 @@ class Uplink_Fake : public System_Uplink {
     const char* uplinkName() override { return name; }
     uint8_t hops() override { return hopsValue; }
     String parent() override { return parentValue; }
+    size_t countSent(const String& topicPath, const String& payload) {
+      size_t n = 0;
+      for (const String& s : sent) {
+        if (s == topicPath + "=" + payload) {
+          n++;
+        }
+      }
+      return n;
+    }
+    int indexSent(const String& topicPath, const String& payload) { // First, or -1
+      int found = -1;
+      for (size_t i = 0; i < sent.size(); i++) {
+        if ((found < 0) && (sent[i] == topicPath + "=" + payload)) {
+          found = (int)i;
+        }
+      }
+      return found;
+    }
     bool hasSent(const String& topicPath, const String& payload) {
       bool found = false;
       for (const String& s : sent) {

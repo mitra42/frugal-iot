@@ -30,6 +30,19 @@
   #define SYSTEM_COST_LORAMESHER 10
 #endif
 
+#ifndef SYSTEM_UPLINK_CONFIRM_MS
+  #define SYSTEM_UPLINK_CONFIRM_MS 10000 // confirmTimeoutMs() default: unconfirmed this long, a message goes back
+#endif
+
+class System_Message; // system/message.h, which includes this file
+
+/* What send() did with a message - see docs/UPLINK_ASYNC_PLAN.md, "A message's life" */
+enum System_Send : uint8_t {
+  SEND_NOT_NOW,   // Not taken - it stays queued and is retried
+  SEND_DONE,      // Delivered, or as far as this uplink can tell: never enters inFlight
+  SEND_IN_FLIGHT, // Taken, and will be confirmed later with System_Messages::confirmed(this, id, ok)
+};
+
 // A link's cost added to the cost of the route behind it - SYSTEM_ROUTE_NONE if there is none, or the
 // sum would reach it
 inline uint8_t routeCost(const uint8_t linkCost, const uint8_t behind) {
@@ -44,6 +57,14 @@ class System_Uplink {
     // As MQTT: false if it could not be sent now, so it stays queued and is retried
     virtual bool publish(const String& topicPath, const String& payload, bool retain, int qos) = 0;
     virtual bool subscribe(const String& topicPath) = 0;
+    /* What System_Messages calls to send a message or subscription up. The default calls publish()
+     * or subscribe() and returns SEND_DONE or SEND_NOT_NOW - synchronous, as ESP-NOW, LoRaMesher and
+     * MQTT on ESP8266 are. An uplink that confirms later overrides it, returns SEND_IN_FLIGHT with an
+     * id of its choosing, and calls System_Messages::confirmed(this, id, ok) - from any task - when it
+     * knows. Defined in message.cpp, which has System_Message. */
+    virtual System_Send send(System_Message& m, uint32_t& id);
+    virtual uint8_t room() { return 1; } // How many more it can take now. Asked before each send()
+    virtual unsigned long confirmTimeoutMs() { return SYSTEM_UPLINK_CONFIRM_MS; } // Then it goes back
     // Route cost from this node to the broker through this uplink, or SYSTEM_ROUTE_NONE. May change
     // at any time, e.g. when what is behind it changes; System_Messages asks each loop().
     virtual uint8_t cost() = 0;

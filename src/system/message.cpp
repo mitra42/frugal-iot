@@ -65,6 +65,8 @@ void System_Messages::setup() {
 void System_Messages::loop() {
   LOCK_LISTS;
   chooseUplink(millis());
+  applyConfirmations();
+  checkInFlight(millis()); // After chooseUplink(): what is in flight on an uplink just left goes back
   publishRoute();
   sendOutgoingQueued(); // Upstream
   dispatchIncomingQueued();
@@ -127,36 +129,53 @@ void System_Messages::sendRemote(const String topicPath, const String payload, b
   // The discovery topic, org/project, is shared by every node, with the nodeid as the payload, so
   // there only the same node's is replaced. Otherwise a relay's own discovery and a node's below it
   // replaced each other, and only one got sent (seen on hardware check 3).
-  const bool sharedTopic = (topicPath == (frugal_iot.org + "/" + frugal_iot.project));
-  bool updated = false;
-  for (auto it = outgoing.begin(); (!updated) && (it != outgoing.end()); ++it) {
+  // (findQueued() is that match.)
+  const auto it = findQueued(topicPath, payload);
+  if (it != outgoing.end()) {
     System_Message& sm = *it;
-    if (!sm.isSubscription() && (sm.topicPath == topicPath) && (!sharedTopic || (sm.payload == payload))) {
-      #ifdef SYSTEM_MESSAGE_DEBUG
-        Serial.print(F("Updating queued ")); Serial.print(topicPath); Serial.print(" "); Serial.print(sm.payload); Serial.print("->"); Serial.println(payload);
-      #endif
-      #ifdef SYSTEM_MDNS_WANT
-        if (sm.payload != payload) {
-          sm.flags_ &= ~MsgMdnsDelivered; // Value actually changed - allow mDNS peer delivery to run again
-        }
-      #endif
-      sm.payload = payload;
-      // A more urgent sender moves it up - e.g. a reading replacing a startup echo of the same
-      // value. A less urgent one leaves it where it is: the topic was already wanted sooner.
-      if (priority < sm.priority) {
-        sm.priority = priority;
-        outgoing.splice(insertAt(priority), outgoing, it);
+    #ifdef SYSTEM_MESSAGE_DEBUG
+      Serial.print(F("Updating queued ")); Serial.print(topicPath); Serial.print(" "); Serial.print(sm.payload); Serial.print("->"); Serial.println(payload);
+    #endif
+    #ifdef SYSTEM_MDNS_WANT
+      if (sm.payload != payload) {
+        sm.flags_ &= ~MsgMdnsDelivered; // Value actually changed - allow mDNS peer delivery to run again
       }
-      updated = true; // Don't push. Ends the loop before ++it, as it may have just moved
+    #endif
+    sm.payload = payload;
+    // A more urgent sender moves it up - e.g. a reading replacing a startup echo of the same
+    // value. A less urgent one leaves it where it is: the topic was already wanted sooner.
+    if (priority < sm.priority) {
+      sm.priority = priority;
+      outgoing.splice(insertAt(priority), outgoing, it);
     }
-  }
-  if (!updated) {
+  } else {
     #ifdef SYSTEM_MESSAGE_DEBUG
       Serial.print("Queueing "); Serial.print(topicPath); Serial.print("="); Serial.println(payload);
     #endif
     auto added = outgoing.emplace(insertAt(priority), topicPath, payload, retain, qos, flags);  // Implicit new Message
     added->priority = priority;
   }
+}
+
+// The queued message one on this topic would replace: a MESSAGE, not a subscription to the topic, and
+// on the shared discovery topic only the same node's (see sendRemote())
+std::list<System_Message>::iterator System_Messages::findQueued(const String& topicPath, const String& payload) {
+  const bool sharedTopic = (topicPath == (frugal_iot.org + "/" + frugal_iot.project));
+  auto it = outgoing.begin();
+  while ((it != outgoing.end()) && (it->isSubscription() || (it->topicPath != topicPath) || (sharedTopic && (it->payload != payload)))) {
+    ++it;
+  }
+  return it;
+}
+
+// Where a message of this priority goes back in outgoing: before every message as urgent or less, so
+// one that was sent and has to go again is next in its class
+std::list<System_Message>::iterator System_Messages::insertFrontAt(const System_Priority priority) {
+  auto it = outgoing.begin();
+  while ((it != outgoing.end()) && (it->priority < priority)) {
+    ++it;
+  }
+  return it;
 }
 
 // Where a message of this priority goes in outgoing: after every message as urgent or more, so
@@ -182,10 +201,10 @@ void System_Messages::send(const String topicPath, const String payload, bool re
   queueLoopback(topicPath, payload, fromNode);
 }
 
-// Upstream queued => MQTT or LoRaMesher (+ mDNS peers, independently, in parallel)
-// Every queued message gets a turn each tick, regardless of position, so a message
-// MQTT/LoRaMesher can't accept yet doesn't block mDNS delivery - or MQTT/LoRaMesher
-// delivery of later messages - behind it.
+// Upstream queued => the active uplink (+ mDNS peers, independently, in parallel)
+// Queued messages are offered in order, so one the uplink can't take yet (SEND_NOT_NOW) doesn't
+// block later ones behind it, nor mDNS delivery. One the uplink takes is gone from outgoing:
+// delivered (SEND_DONE), or into inFlight until confirmed (SEND_IN_FLIGHT) - docs/UPLINK_ASYNC_PLAN.md.
 // But only ONE is sent up per tick (interim, 2026-12-08 - see docs/UPLINK_ASYNC_PLAN.md): an MQTT
 // QoS 1 publish waits for the broker's ack, ~500ms here, and sending the whole queue in one tick held
 // loop() up for seconds - long enough that a gateway's ESP-NOW answers missed every prober's window.
@@ -199,22 +218,89 @@ void System_Messages::sendOutgoingQueued() {
         m.attemptMdns(); // Side channel only - doesn't affect whether m is popped below
       }
     #endif
-    bool accepted = false;
-    if (sentOne) {
-      // Its turn upstream is a later tick
-    } else if (m.isSubscription()) {
-      accepted = m.queuedSubscribe();
-      if (accepted) {
-        subscriptions.push_front(m);
+    System_Send result = SEND_NOT_NOW;
+    if (!sentOne && active && active->room()) { // Otherwise its turn upstream is a later tick
+      uint32_t id = 0;
+      result = active->send(m, id);
+      if (result == SEND_IN_FLIGHT) {
+        inFlight.push_back({m, active, id, millis()});
+      } else if (result == SEND_DONE) {
+        delivered(m);
       }
-    } else {
-      accepted = m.queuedMessage();
     }
-    sentOne = sentOne || accepted;
-    if (accepted) {
-      it = outgoing.erase(it); // Note this should delete m and free up the memory
-    } else {
+    if (result == SEND_NOT_NOW) {
       ++it;
+    } else {
+      sentOne = true;
+      it = outgoing.erase(it); // Note this should delete m and free up the memory
+    }
+  }
+}
+
+// The default for an uplink that delivers before returning - see system/uplink.h. False from
+// publish() means it could not be sent now; true that it was sent, or is unsendable (MQTT says so for
+// one too big), so it is not retried.
+System_Send System_Uplink::send(System_Message& m, uint32_t& id) {
+  const bool ok = m.isSubscription() ? subscribe(m.topicPath) : publish(m.topicPath, m.payload, m.retain, m.qos);
+  return ok ? SEND_DONE : SEND_NOT_NOW;
+}
+
+void System_Messages::delivered(System_Message& m) {
+  if (m.isSubscription()) {
+    subscriptions.push_front(m);
+  }
+}
+
+// Back to the front of its priority, as it was next to go: unless a newer value of the topic has been
+// queued since, which wins, or the subscription is queued again already (a switch re-queues them)
+void System_Messages::putBack(System_Message& m) {
+  bool queued = false;
+  if (m.isSubscription()) {
+    for (System_Message& q : outgoing) {
+      queued = queued || (q.isSubscription() && (q.topicPath == m.topicPath));
+    }
+  } else {
+    queued = (findQueued(m.topicPath, m.payload) != outgoing.end());
+  }
+  if (!queued) {
+    outgoing.insert(insertFrontAt(m.priority), m);
+  }
+}
+
+void System_Messages::confirmed(System_Uplink* const uplink, const uint32_t id, const bool ok) {
+  LOCK_LISTS;
+  confirmations.push_back({uplink, id, ok});
+}
+
+void System_Messages::applyConfirmations() {
+  for (const Confirmation& c : confirmations) {
+    auto it = inFlight.begin();
+    while ((it != inFlight.end()) && !((it->uplink == c.uplink) && (it->id == c.id))) {
+      ++it;
+    }
+    if (it != inFlight.end()) { // Else already put back - a duplicate will go, which is accepted
+      if (c.ok) {
+        delivered(it->message);
+      } else {
+        putBack(it->message);
+      }
+      inFlight.erase(it);
+    }
+  }
+  confirmations.clear();
+}
+
+void System_Messages::checkInFlight(const unsigned long now) {
+  LOCK_LISTS;
+  // Put back newest first, each to the front of its class, so they go again in the order they went
+  for (auto it = inFlight.end(); it != inFlight.begin(); ) {
+    --it;
+    if ((it->uplink != active) || !it->uplink->connected() || ((now - it->sentAt) >= it->uplink->confirmTimeoutMs())) {
+      #ifdef SYSTEM_MESSAGE_DEBUG
+        Serial.print(F("Unconfirmed, putting back ")); Serial.println(it->message.topicPath);
+      #endif
+      putBack(it->message);
+      it = inFlight.erase(it);
     }
   }
 }
@@ -352,19 +438,6 @@ void System_Messages::publishRoute() {
 }
 
 // Upstream: queued => active uplink
-bool System_Message::queuedMessage() {
-  System_Uplink* const uplink = frugal_iot.messages->activeUplink();
-  // False if it could not be sent, so it stays queued and is retried next loop(); true if it was sent
-  // or is unsendable (MQTT says so for one too big). False also with no uplink at all.
-  return uplink && uplink->publish(topicPath, payload, retain, qos);
-}
-
-// Upstream: Outgoing queue => active uplink
-bool System_Message::queuedSubscribe() {
-  System_Uplink* const uplink = frugal_iot.messages->activeUplink();
-  return uplink && uplink->subscribe(topicPath); // False if not connected, or failed to send
-}
-
 // Send every subscription upstream again. LoRaMesher calls this when its gateway may not hold them:
 // this node has just joined a gateway (new, or back after going away), or the gateway has asked.
 // They go back on the outgoing queue rather than straight to the radio, so a send that fails is
