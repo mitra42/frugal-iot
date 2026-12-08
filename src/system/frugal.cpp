@@ -419,8 +419,44 @@ void System_Frugal::periodically() {
 }
 
 // Main loop() - call this from main.cpp
+#ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+  #ifndef SYSTEM_FRUGAL_LOOP_REPORT_MS
+    #define SYSTEM_FRUGAL_LOOP_REPORT_MS 10000
+  #endif
+/* Every SYSTEM_FRUGAL_LOOP_REPORT_MS: the longest loop() pass in that time, and the slowest single
+ * module call - everything else on the main task, ESP-NOW answers included, waits that long.
+ * Excludes the delay(10) at the end of each pass.
+ */
+static void loopReport(const unsigned long passMs) {
+  static unsigned long longestMs = 0;
+  static unsigned long passes = 0;
+  static unsigned long reportAt = 0;
+  passes++;
+  if (passMs > longestMs) { longestMs = passMs; }
+  if (millisReached(reportAt)) {
+    Serial.print(F("loop: longest pass ")); Serial.print(longestMs); Serial.print(F("ms of "));
+    Serial.print(passes); Serial.print(F(" passes, slowest call "));
+    if (System_Group::slowestFn) {
+      Serial.print(System_Group::slowestGroup); Serial.print(F("/")); Serial.print(System_Group::slowestMember);
+      Serial.print(F(" ")); Serial.print(System_Group::slowestFn); Serial.print(F("() "));
+      Serial.print(System_Group::slowestMs); Serial.println(F("ms"));
+    } else {
+      Serial.println(F("none"));
+    }
+    longestMs = 0;
+    passes = 0;
+    System_Group::slowestMs = 0;
+    System_Group::slowestFn = nullptr;
+    reportAt = millis() + SYSTEM_FRUGAL_LOOP_REPORT_MS;
+  }
+}
+#endif
+
 void System_Frugal::loop() {
   //Serial.print(F("⏳1"));
+  #ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+    const unsigned long passStart = millis();
+  #endif
   // Held for the whole pass so an external sleep (LoRaMesher) cannot freeze it part way - see
   // "External sleep" in power.cpp. Keep the delay() below OUTSIDE it: that is the only time an
   // external sleeper can get in, and without it every request would be refused.
@@ -437,6 +473,9 @@ void System_Frugal::loop() {
     timeForPeriodic = true; // reset after sleep (note deep sleep comes in at top again)
   }
   powercontroller->unlockLoop();
+  #ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+    loopReport(millis() - passStart);
+  #endif
   delay(10); // Slow down and let other things run
 }
 void System_Frugal::startSerial(uint32_t baud, uint16_t serial_delay) {

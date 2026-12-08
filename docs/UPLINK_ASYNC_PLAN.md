@@ -213,7 +213,30 @@ list gives us what esp-mqtt's outbox would, under our own control.
    Tests: `test_inflight_room`. Hardware, D as the example's gateway: connects from the task, takes
    the LoRa gateway role, readings reach the broker.
 4. **Measure** on the gateway: the longest `loop()` pass, and the answer time to a probe (the "after
-   N ms" in its log). Then decide 4.
+   N ms" in its log). Then decide 4. **Done 2026-12-09**, with a new flag `SYSTEM_FRUGAL_LOOP_DEBUG`
+   (every 10 s: the longest pass, and the slowest single module call). D (`esp32-60f075`) on
+   `heltec_gateway_espnow`, the C3 on `c3_pico_espnow` (no WiFi credentials) reset every 90 s to
+   probe, 10 minutes per build. The answer times include the random 0-50 ms wait
+   (`SYSTEM_ESPNOW_ANSWER_JITTER_MS`).
+
+   | | MQTT task | `SYSTEM_MQTT_SYNCHRONOUS` |
+   |---|---|---|
+   | Longest pass, steady state | 5-10 ms (`power` `periodically()`, `loramesher` `loop()`) | ~500 ms in every 10 s (`messages` `loop()`: one publish's round trip) |
+   | Longest pass, first 10 s after MQTT connects | 15 ms | 1728 ms (`messages` `loop()` 1001 ms) |
+   | Probe at the boot burst | answered in 17-56 ms; C3 took D | answered after 1283 ms; C3 found nothing, waited 30 s |
+   | Probes in steady state | 20-71 ms, 7 of 7 searches took D | 15-69 ms, 6 of 6 took D |
+   | MQTT | 1 connect | -9 on a publish 5 s after connecting, reconnected |
+
+   The synchronous build answers quickly in steady state only because a probe usually lands between
+   publishes; at the burst it misses. **Decision 4: keep `SYSTEM_ESPNOW_PROBE_WINDOW_ONE_MS` at 2 s**
+   as decided - the task gateway no longer needs it, but a synchronous one (ESP32 with
+   `SYSTEM_MQTT_SYNCHRONOUS`) and the stall below still do, and it costs only a longer search with
+   the station connected.
+
+   Still on the main task: **the OTA check**, an HTTPS request in `System_OTA::maybe_ota()`, from
+   `setup_after_wifi()` and then from `infrequently()` every `SYSTEM_OTA_S`. 3.7 s (counted as
+   `wifi` `loop()`, which calls `setup_after_wifi()`). Not part of this plan; it could move to the
+   MQTT task, which already does the other blocking HTTPS request (enrolment).
 5. **Docs** - `MESSAGE_ROUTING.md`: rule 1's "implemented in", rule 10 implemented, and a new rule:
    *a message leaves the queue only when its uplink confirms it; one not confirmed goes back for
    whichever uplink is active.* `CLAUDE.md` (status table, uplinks), the wiki's Data-flow page.
