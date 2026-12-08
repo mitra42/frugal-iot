@@ -823,7 +823,7 @@ void System_ESPNow::searchLoop(const unsigned long now) {
       Serial.print(F("-")); Serial.println(searchLast);
       probeOn(searchChannel, now);
     }
-  } else if ((now - windowStart) >= SYSTEM_ESPNOW_PROBE_WINDOW_MS) {
+  } else if ((now - windowStart) >= (searchStaConnected ? SYSTEM_ESPNOW_PROBE_WINDOW_ONE_MS : SYSTEM_ESPNOW_PROBE_WINDOW_MS)) {
     if (searchChannel < searchLast) {
       probeOn(++searchChannel, now);
     } else {

@@ -158,6 +158,11 @@ Items to resolve: either the rule changes, or the code does.
   upstream. This is the "mDNS uplink" phase.
 - **A node's own `set/#` at its peers (rule 25).** Not sent today. Only subscriptions to the peer's
   own topics go to a peer.
+- **One message upstream per pass (rules 1 and 21).** `sendOutgoingQueued` sends at most one
+  message or subscription to the active uplink each time round `loop()` (mDNS still gets them all).
+  An MQTT QoS 1 publish waits for the broker's acknowledgement, ~500 ms, and sending the whole queue
+  at once held `loop()` up for seconds - long enough that a gateway's ESP-NOW answers missed every
+  prober. Interim, until uplinks send without waiting (`docs/UPLINK_ASYNC_PLAN.md`).
 - **Non-urgent messages (rule 10).**
   - Startup descriptions: capped, not queued separately. Up to 8 can still be ahead of a reading in
     the same first-in-first-out queue.

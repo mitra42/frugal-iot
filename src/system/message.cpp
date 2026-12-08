@@ -166,7 +166,12 @@ void System_Messages::send(const String topicPath, const String payload, bool re
 // Every queued message gets a turn each tick, regardless of position, so a message
 // MQTT/LoRaMesher can't accept yet doesn't block mDNS delivery - or MQTT/LoRaMesher
 // delivery of later messages - behind it.
+// But only ONE is sent up per tick (interim, 2026-12-08 - see docs/UPLINK_ASYNC_PLAN.md): an MQTT
+// QoS 1 publish waits for the broker's ack, ~500ms here, and sending the whole queue in one tick held
+// loop() up for seconds - long enough that a gateway's ESP-NOW answers missed every prober's window.
+// mDNS still gets every message each tick.
 void System_Messages::sendOutgoingQueued() {
+  bool sentOne = false;
   for (auto it = outgoing.begin(); it != outgoing.end(); ) {
     System_Message& m = *it;
     #ifdef SYSTEM_MDNS_WANT
@@ -174,8 +179,10 @@ void System_Messages::sendOutgoingQueued() {
         m.attemptMdns(); // Side channel only - doesn't affect whether m is popped below
       }
     #endif
-    bool accepted;
-    if (m.isSubscription()) {
+    bool accepted = false;
+    if (sentOne) {
+      // Its turn upstream is a later tick
+    } else if (m.isSubscription()) {
       accepted = m.queuedSubscribe();
       if (accepted) {
         subscriptions.push_front(m);
@@ -183,6 +190,7 @@ void System_Messages::sendOutgoingQueued() {
     } else {
       accepted = m.queuedMessage();
     }
+    sentOne = sentOne || accepted;
     if (accepted) {
       it = outgoing.erase(it); // Note this should delete m and free up the memory
     } else {

@@ -2642,6 +2642,11 @@ than its own would be (`advertChooseRelay()`), moves to its channel if its stati
 and keeps the relay's MAC and cost in RTC memory, so a `Power_Deep` leaf goes straight back to it on
 each wake. Things worth knowing:
 
+- **It listens `SYSTEM_ESPNOW_PROBE_WINDOW_MS` (200 ms) for answers on each channel**, but
+  `SYSTEM_ESPNOW_PROBE_WINDOW_ONE_MS` (2 s) when its station is connected and so searches only that
+  channel: a gateway publishing to MQTT can take that long to answer (`docs/UPLINK_ASYNC_PLAN.md`).
+  The log says when an answer came after the search ended, and a relay logs how long after the probe
+  it answered.
 - **Relaying is on by default only under `Power_Loop`**, since the other modes turn the radio off and
   a relay would miss its nodes' frames; `set/espnow/relay` overrides it. A relay with live nodes below
   refuses sleep that stops the radio, and every node refuses sleep in the middle of a search.

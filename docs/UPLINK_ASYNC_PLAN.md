@@ -165,7 +165,8 @@ list gives us what esp-mqtt's outbox would, under our own control.
 ## Steps
 
 0. **The interim fix**, as above, first on the branch, so the gateway relays while the rest is
-   built. Step 3 makes the one-per-pass limit unnecessary for MQTT, and step 4 decides the window.
+   built. **Done 2026-12-08** on `uplink-async`, with the docs: `CLAUDE.md` (ESP-NOW, the probe
+   window) and `MESSAGE_ROUTING.md` "Differences" (one message upstream per pass). Step 3 makes the one-per-pass limit unnecessary for MQTT, and step 4 decides the window.
 1. **Priority** - three classes, set at the sources in the table; `sendOutgoingQueued()` takes the
    highest. Still synchronous. Fixes rule 10, and `MESSAGE_ROUTING.md`'s "Non-urgent messages"
    difference goes.

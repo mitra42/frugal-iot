@@ -208,6 +208,12 @@
 #define DEFAULT_ensaht_aqi500_color "#a52a2a"
 #define DEFAULT_ensaht_aqi500_min 0
 #define DEFAULT_ensaht_aqi500_max 500
+#define DEFAULT_frugal_iot_cost_color "#0000ff"
+#define DEFAULT_frugal_iot_cost_min 0
+#define DEFAULT_frugal_iot_cost_max 255
+#define DEFAULT_frugal_iot_hops_color "#0000ff"
+#define DEFAULT_frugal_iot_hops_min 0
+#define DEFAULT_frugal_iot_hops_max 255
 #define DEFAULT_gps_latitude_color "#000000"
 #define DEFAULT_gps_latitude_min -90
 #define DEFAULT_gps_latitude_max 90
@@ -389,6 +395,9 @@
 #define DEFAULT_sds011_pm10_color "#696969"
 #define DEFAULT_sds011_pm10_min 0
 #define DEFAULT_sds011_pm10_max 200
+#define DEFAULT_seq_seq_color "#000000"
+#define DEFAULT_seq_seq_min 0
+#define DEFAULT_seq_seq_max 1000000
 #define DEFAULT_sht_temperature_color "#ff0000"
 #define DEFAULT_sht_temperature_min 0
 #define DEFAULT_sht_temperature_max 50

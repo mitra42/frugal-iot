@@ -49,6 +49,9 @@
 #ifndef SYSTEM_ESPNOW_PROBE_WINDOW_MS
   #define SYSTEM_ESPNOW_PROBE_WINDOW_MS 200   // Listening for answers on each channel
 #endif
+#ifndef SYSTEM_ESPNOW_PROBE_WINDOW_ONE_MS
+  #define SYSTEM_ESPNOW_PROBE_WINDOW_ONE_MS 2000 // ... when only one is searched (station connected): cheap, and a gateway busy publishing can be slow to answer
+#endif
 #ifndef SYSTEM_ESPNOW_ANSWER_JITTER_MS
   #define SYSTEM_ESPNOW_ANSWER_JITTER_MS 50   // A relay waits up to this long before answering a probe
 #endif
