@@ -468,6 +468,10 @@ System_Frugal frugal_iot("org", "project", "Name", "Description"); // Name (e.g.
 | `loop()` | Only call in `loop()` | Drives the whole system |
 
 **`loop()`** does **not** block; return quickly. The watchdog resets if `loop()` stalls.
+`-D SYSTEM_FRUGAL_LOOP_DEBUG` prints, every 10 s, the longest pass and the slowest single module
+call (`loop: longest pass 8ms of 890 passes, slowest call system/power periodically() 4ms`) - the
+first thing to look at when a node answers slowly. It is what found the MQTT stall
+(`docs/UPLINK_ASYNC_PLAN.md` step 4); the OTA check (~3.7 s, an HTTPS request) still blocks it.
 
 ### The node's name, its nodeid, and the access point's SSID
 
@@ -559,7 +563,7 @@ bits that will actually be applied, so a module objects only to what affects it:
 
 | Module | Refuses when |
 |---|---|
-| `System_MQTT` | connected, the last publish/subscribe got through, and either messages are still queued or something arrived in the last `SYSTEM_MQTT_QUIET_MS` (2s) - MQTT has no "end of retained messages" marker, so a quiet period is the test. A connection that cannot deliver does not hold the node awake |
+| `System_MQTT` | connected, the last publish/subscribe got through, and either messages are still queued or in flight or something arrived in the last `SYSTEM_MQTT_QUIET_MS` (2s) - MQTT has no "end of retained messages" marker, so a quiet period is the test. A connection that cannot deliver does not hold the node awake |
 | `System_Captive` | for `SYSTEM_CAPTIVE_STARTUP_MS` (3 min) after a reset - not a deep-sleep wake - so the AP can be found and joined; and while a client is on the AP **and** made a request in the last `SYSTEM_CAPTIVE_ACTIVE_MS` (2 min) |
 | `System_LoraMesher` | it is the gateway - found out at runtime, so a gateway built with `Power_Lora` just stays awake; and LoRaMesher's own light sleep until the node has fully joined (not while `JOINING`, when its slot timing is not yet the network's) |
 | `System_Power` | a LoRaMesher request (`ExternalSleepBit` in `how`) outside `Power_Lora`'s dormant period, or one that would end within `SYSTEM_POWER_EXTERNAL_MARGIN_MS` of the cycle's end |
@@ -841,7 +845,7 @@ carries whatever `dispatch()` handles and keeps in a member:
 
 | Module | Short form | Full form adds |
 |---|---|---|
-| `mqtt` | `hostname` | `connected` |
+| `mqtt` | `hostname` | `connected`; `inflight` (ESP32: handed to the MQTT task, not yet confirmed) |
 | `power` | `wake`, `cycle`, `mode` | |
 | `captive` | `language_code` | |
 | `wifi` | nothing — credentials live in `/wifi/<ssid>`, not in a member | `ssid`, `bars`, `status` |
@@ -2623,8 +2627,8 @@ the connected uplink with the lowest cost the active one (a tie goes to the one 
 after losing a route (`SYSTEM_UPLINK_HOLDDOWN_MS`, 5 s), and resends every subscription on a switch.
 An uplink with no route is still used when it is all there is: it reaches the node it is linked to,
 which is how two nodes with no broker anywhere still wire to each other (the "LCD case"). The choice
-takes `now` as a parameter so `test_router` need not wait. `queuedMessage()`/`queuedSubscribe()` send
-through `activeUplink()`.
+takes `now` as a parameter so `test_router` need not wait. `sendOutgoingQueued()` sends through
+`activeUplink()`'s `send()`.
 
 `hops()` and `parent()` are display only - nothing chooses by them. `System_Messages::publishRoute()`
 publishes `frugal_iot/uplink` (`ownUplink()`: link name and parent), `cost` and `hops` on any change;
@@ -2644,7 +2648,9 @@ each wake. Things worth knowing:
 
 - **It listens `SYSTEM_ESPNOW_PROBE_WINDOW_MS` (200 ms) for answers on each channel**, but
   `SYSTEM_ESPNOW_PROBE_WINDOW_ONE_MS` (2 s) when its station is connected and so searches only that
-  channel: a gateway publishing to MQTT can take that long to answer (`docs/UPLINK_ASYNC_PLAN.md`).
+  channel. A gateway publishing to MQTT took that long to answer when MQTT ran in `loop()`; with the
+  MQTT task it answers in 17-71 ms, the random wait included (step 4 of `docs/UPLINK_ASYNC_PLAN.md`).
+  The 2 s stays for a synchronous gateway, and for the OTA check's stall.
   The log says when an answer came after the search ended, and a relay logs how long after the probe
   it answered.
 - **Relaying is on by default only under `Power_Loop`**, since the other modes turn the radio off and
@@ -2708,6 +2714,11 @@ each wake. Things worth knowing:
   `message.h` and uses it. A newer value of a queued topic
   takes the more urgent of the two classes and moves forward with it. **A message relayed up from a
   node below is urgent whatever it is**, since the frame does not say (`test_priority_*`).
+  **Urgent ones do not starve the rest**: a countdown (`urgentBeforeNext`) lets a non-urgent message go
+  after the urgent ones queued before it - armed when one is first waiting, re-armed with the urgent
+  count each time one goes. Coalescing bounds that count to one per topic, so one noisy reading
+  alternates with the descriptions. Without it a LoRa node (one message every ~13 s) with a noisy
+  battery never sent its descriptions or discovery (hardware check 3, `test_priority_takes_turns`).
 
 - **A message an uplink has taken but not confirmed is in `System_Messages::inFlight`**
   (`docs/UPLINK_ASYNC_PLAN.md`). `System_Uplink::send()` returns `SEND_NOT_NOW`, `SEND_DONE` (the
@@ -2723,7 +2734,11 @@ each wake. Things worth knowing:
   once. `System_MQTT::connected()` is a flag the task keeps; anything the main task wants done to the
   client (a new hostname, a disconnect) is a request under `requestLock`; `setup_after_mqtt()` runs
   from `loop()` on the task's `freshConnection` flag. ESP8266 is unchanged: `service()` from `loop()`.
-  See step 3 of `docs/UPLINK_ASYNC_PLAN.md`.
+  Every function in `mqtt.cpp` that runs in the task is marked `// MQTT TASK` - do not call those
+  from the main task. The client's ack timeout is `SYSTEM_MQTT_TIMEOUT_MS` (5 s) in the task:
+  arduino-mqtt's 1 s, against a ~500 ms round trip, failed publishes with -9 and reconnected. On a
+  gateway the longest `loop()` pass went from ~500 ms (1.7 s after connecting) to under 10 ms.
+  See steps 3 and 4 of `docs/UPLINK_ASYNC_PLAN.md`.
 
 - **802.11 LR, `SYSTEM_WIFI_LR_WANT`, off by default** (Phase 2 plan, which has the measurements). An
   Espressif-only 500/250 kbps mode of the WiFi radio, nothing to do with LoRa despite the headers'

@@ -48,7 +48,7 @@ The most general come first. A rule lower down overrides those it names.
 
 | No | Rule | Implemented in |
 |---|---|---|
-| 1 | Upstream messages go out on the active uplink: the connected uplink with the lowest route cost to the broker (rules 30-32 say how it is chosen) | `System_Messages::sendOutgoingQueued` → `System_Message::queuedMessage` → `System_Messages::activeUplink`, chosen in `System_Messages::chooseUplink` |
+| 1 | Upstream messages go out on the active uplink: the connected uplink with the lowest route cost to the broker (rules 30-32 say how it is chosen) | `System_Messages::sendOutgoingQueued` → `System_Uplink::send` on `System_Messages::activeUplink`, chosen in `System_Messages::chooseUplink` |
 | 2 | Every upstream message a node sends, its own or relayed for a node below, is also looped back downstream (rule 3) | `System_Messages::send`, and `send(..., fromNode)` for relayed ones = `sendRemote` + `queueLoopback`. Exception: `OUT::sendWired` at QoS 2 does one or the other |
 | 3 | Downstream messages go to every module on the node, including its routers and peer links | `System_Messages::queueIncoming` (MQTT, LoRaMesher, mDNS, captive portal, serial) and `queueLoopback` → `dispatchIncomingQueued` → `System_Message::dispatch` → `System_Frugal::dispatch` → each `System_Group::dispatch` |
 | 4 | A router or peer link passes a message to every node that subscribed to it, except the node it came from (split horizon) | `System_Router::dispatch` (`match_topic`, skips `msg.fromNode`); queued and coalesced in `queueDownstream` |
@@ -57,14 +57,15 @@ The most general come first. A rule lower down overrides those it names.
 | 7 | A setting read from the file system is applied to its own module straight away. It is sent upstream (rule 1) only if it differs from the compiled default. *Overrides 3: own module only* | `System_Base::readConfigFromFS` (flag `MsgFromFS`); the module's `set/` handler echoes only on a change (`System_Message::maybeEcho`), and at boot "changed" means "not the default" |
 | 8 | A sensor reading is sent (rules 1 and 2) only when it changes. A wired output also sends it as a `set/` to its target | `OUTfloat::set` etc. (`changed()`) → `System_Messages::send`; `OUT::sendWired` |
 | 9 | A `set/` that changes a module's value is saved to the file system, unless it came from there. Readings arriving on a wired input are not saved | `System_Message::maybeWriteToFS` (skips `MsgFromFS`), via `maybeWriteToFSandEcho` in modules' `set/` handlers |
-| 10 | Upstream messages that are not urgent must not hold up sensor readings: startup descriptions, startup echoes (rule 7), periodic discovery | `System_Priority` (`system/message.h`): `outgoing` is kept in priority order - urgent, normal (echoes), background (descriptions, startup echoes) - passed to `send()` by the sender, urgent by default. `SYSTEM_DISCOVERY_QUEUE_MAX` (8) still pauses discovery, to bound memory. See "Differences" for relayed messages |
+| 10 | Upstream messages that are not urgent must not hold up sensor readings: startup descriptions, startup echoes (rule 7), periodic discovery | `System_Priority` (`system/message.h`): `outgoing` is kept in priority order - urgent, normal (echoes), background (descriptions, startup echoes) - passed to `send()` by the sender, urgent by default; a non-urgent one goes after the urgent ones queued before it, so they cannot starve it (`urgentBeforeNext`). `SYSTEM_DISCOVERY_QUEUE_MAX` (8) still pauses discovery, to bound memory. See "Differences" for relayed messages |
+| 11 | A message leaves the upstream queue only when its uplink confirms it. One not confirmed - failed, timed out, or its uplink switched away from or disconnected - goes back to the front of its priority for whichever uplink is active, unless a newer value of the topic has been queued meanwhile. A confirmation that arrives after that is ignored, so the message may go twice ("Duplicates are accepted") | `System_Messages::inFlight`: `System_Uplink::send` returns `SEND_DONE` (delivered already: ESP-NOW, LoRaMesher, mDNS, MQTT on ESP8266) or `SEND_IN_FLIGHT` (MQTT on ESP32, in its own task); `confirmed` → `applyConfirmations`, `checkInFlight` (`confirmTimeoutMs`) → `putBack`. See "Differences" for LoRaMesher |
 
 ## Subscription rules
 
 | No | Rule | Implemented in |
 |---|---|---|
 | 20 | A node subscribes to its own `set/#`, and to the topic each wired input is wired from | `System_Messages::setup`; `IN::wireFrom` → `System_Messages::subscribe` |
-| 21 | A subscription goes to the active uplink (rule 1), and waits until an uplink accepts it | `System_Messages::sendOutgoingQueued` → `queuedSubscribe`; accepted ones move to `subscriptions` |
+| 21 | A subscription goes to the active uplink (rule 1), and waits until an uplink accepts it | `System_Messages::sendOutgoingQueued` → `System_Uplink::send`; accepted ones move to `subscriptions`, and come back to `outgoing` if not confirmed (rule 11) |
 | 22 | A subscription to the node's own topics, other than `set/#`, goes nowhere: the loopback (rule 2) serves it. *Overrides 21* | `System_Messages::subscribe` |
 | 23 | A router remembers what each node below subscribed to, and subscribes upstream for it (once per topic). The topic must be in this org/project | `System_Router::subscribeFrom` (`subscribesUpstream` true), `subscribePermitted`; duplicates dropped in `System_Messages::subscribe` |
 | 24 | A node using a peer as its uplink sends that peer all its subscriptions, including those of nodes below it. In the topology, B sends A its own `set/#` and C's. A, as B's uplink, subscribes upstream for them (rule 23) | See "Differences": not yet |
@@ -125,6 +126,8 @@ off, and a node refuses to sleep in the middle of a search.
 - **Works with no broker.** The loopback (rule 2) and rule 4 deliver a node's own readings to wired
   inputs on the same node, on nodes below it and on peers, with no broker anywhere.
 - **Startup doesn't hold up readings:** rules 7 and 10.
+- **Switching uplink loses nothing:** a message stays ours until its uplink confirms it (rule 11),
+  so what MQTT had not delivered when it dropped goes out over LoRa or ESP-NOW instead.
 - **Avoiding loops:**
   - **One uplink:** a node has one active uplink at a time, so the network is a tree.
   - **Route cost:** cost only rises away from the broker. A node never takes an uplink whose cost
@@ -165,6 +168,9 @@ Items to resolve: either the rule changes, or the code does.
   held `loop()` up for seconds - long enough that a gateway's ESP-NOW answers missed every prober.
   MQTT on ESP32 runs in a task of its own and takes up to `SYSTEM_MQTT_INFLIGHT` (2) at once
   (`docs/UPLINK_ASYNC_PLAN.md`).
+- **LoRaMesher confirms on queueing (rule 11).** A frame counts as delivered once it is in
+  LoRaMesher's own transmit queue, which does not say when, or whether, it went. Frames still there
+  when the uplink switches are lost; `SYSTEM_LORAMESHER_TXQUEUE_MAX` (2) bounds that.
 - **Relayed messages are urgent (rule 10).** A message relayed up from a node below goes up as
   urgent whatever it is, as the frame does not carry its class - so a node's descriptions can be
   ahead of the relay's own readings. Startup echoes are not capped either, only sent after readings.

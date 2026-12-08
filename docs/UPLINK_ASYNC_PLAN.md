@@ -1,7 +1,7 @@
 # Asynchronous uplinks, and a priority queue - plan
 
-Status: **plan**, 2026-12-08, decisions answered. Nothing here is built yet. The interim fix (below)
-was tried on `network-routing-lr` and left out of its merge; it is step 0 here.
+Status: **steps 0-5 done**, 2026-12-09, on `uplink-async`. Left: the hardware checks below. The
+interim fix (below) was tried on `network-routing-lr` and left out of its merge; it is step 0 here.
 
 ## Why
 
@@ -98,8 +98,11 @@ Three classes, kept as three lists (or one list ordered by class), set where the
 | 2 background | startup descriptions (`discover`), periodic discovery, startup echoes (rule 7, `MsgFromFS`) | the callers, by a flag |
 
 `sendOutgoingQueued()` takes the first message of the highest class the active uplink has room for.
-Within a class, first in first out, as now. A background message waits only while urgent ones keep
-arriving, and readings are sent only on change, so it is not starved for long.
+Within a class, first in first out, as now. ~~A background message waits only while urgent ones keep
+arriving, and readings are sent only on change, so it is not starved for long.~~ Wrong - see hardware
+check 3: a noisy reading changes every cycle, and on LoRa that alone fills the link. So urgent and
+non-urgent take turns (Mitra's countdown, 2026-12-09): a non-urgent message goes after the urgent ones
+queued before it (`urgentBeforeNext`).
 `SYSTEM_DISCOVERY_QUEUE_MAX` stays, to bound memory, but no longer holds up a reading.
 
 This works whatever is decided about MQTT below, and is step 1.
@@ -240,6 +243,10 @@ list gives us what esp-mqtt's outbox would, under our own control.
 5. **Docs** - `MESSAGE_ROUTING.md`: rule 1's "implemented in", rule 10 implemented, and a new rule:
    *a message leaves the queue only when its uplink confirms it; one not confirmed goes back for
    whichever uplink is active.* `CLAUDE.md` (status table, uplinks), the wiki's Data-flow page.
+   **Done 2026-12-09**: rule 11 is the new rule (rule 10 was already marked implemented, in step 1),
+   rules 1 and 21 name `System_Uplink::send`, and "Differences" gains LoRaMesher confirming on
+   queueing. `CLAUDE.md`: the `/status` table (`inflight`), `okToSleep` (in flight), the uplinks,
+   the probe window's numbers, `SYSTEM_FRUGAL_LOOP_DEBUG`. Wiki: `Data-flow-and-format.md`.
 
 ## Tests
 
@@ -262,7 +269,22 @@ adds an uplink:
 2. **MQTT dropped mid-burst** (`~set\tmqtt/hostname\tnoroute.invalid` on the gateway's serial):
    what was in flight goes out over LoRa or ESP-NOW, nothing stranded; it comes back when MQTT
    does.
+   **Passed 2026-12-09**, with the C3 (`esp32-3c7ab8`, `c3_pico_espnow_mqtt`) as the node and D as
+   its ESP-NOW relay. MQTT dropped 1 s after it first connected, with only a subscription and two
+   readings through. It searched at once (its station was connected, so channel 11 only), took D 3 s
+   later, and ESP-NOW became the uplink after the 5 s hold-down. All 10 topics it had queued or in
+   flight - descriptions, discovery, readings, `uplink`/`cost`/`hops` - reached D over ESP-NOW within
+   6 s and D published them. With the hostname back after 4 minutes it reconnected at once, sent the
+   burst that follows a connect through D, and moved back to MQTT 30 s later (`SYSTEM_UPLINK_SWITCH_MS`).
+   No failed publishes on either board.
 3. **A LoRa node at startup**: its first reading reaches the broker before its descriptions.
+   **First run 2026-12-09 found starvation**: B (`esp32-b8d329`, `heltec_node`) below D. Its first
+   reading reached the broker 31 s after it joined, but in 5 minutes none of its descriptions,
+   discovery or echoes did: LoRa carried one message every ~13.5 s, and `uptime` plus a noisy
+   `battery` changed every 10 s, so the urgent class alone filled the link. Fixed with the countdown
+   above. **Rerun passed**: battery and uptime first (16 and 30 s after joining), then one non-urgent
+   message after every two readings - two urgent topics - so description, route, discovery, name and
+   the LED echoes all reached the broker within 5 minutes, in queue order.
 4. **A `Power_Deep` leaf**: does not sleep with a message in flight; wake time not longer than now.
 5. **ESP8266** (`d1_mini`): builds, and behaves as before.
 

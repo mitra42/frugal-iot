@@ -570,6 +570,36 @@ void test_uplink_order() {
   uplinksDown(t + 2 * SYSTEM_UPLINK_SWITCH_MS);
 }
 
+// Urgent and non-urgent take turns (urgentBeforeNext in message.h): a reading that changes every pass
+// must not hold the descriptions back for ever, as a noisy battery reading did on a LoRa node
+// (hardware check 3, 2026-12-09). The reading queued before them still goes first.
+void test_priority_takes_turns() {
+  farUplink->up = true;
+  pump(); // Takes far, and sends what that queues (route, subscriptions)
+  TEST_ASSERT_EQUAL_PTR(farUplink, frugal_iot.messages->activeUplink());
+  clearOutgoing();
+  farUplink->sent.clear();
+  const String noisy = frugal_iot.messages->path("prio/noisy");
+  const String d1 = frugal_iot.messages->path("prio/turn_d1");
+  const String d2 = frugal_iot.messages->path("prio/turn_d2");
+  const String d3 = frugal_iot.messages->path("prio/turn_d3");
+  frugal_iot.messages->sendRemote(noisy, "0", false, 0, 0x00);
+  frugal_iot.messages->sendRemote(d1, "d", false, 0, 0x00, PRIORITY_BACKGROUND);
+  frugal_iot.messages->sendRemote(d2, "d", false, 0, 0x00, PRIORITY_BACKGROUND);
+  frugal_iot.messages->sendRemote(d3, "d", false, 0, 0x00, PRIORITY_BACKGROUND);
+  for (int i = 1; i <= 8; i++) { // One message a pass upstream; a new reading every pass
+    pump(1);
+    frugal_iot.messages->sendRemote(noisy, String(i), false, 0, 0x00);
+  }
+  TEST_ASSERT_TRUE(farUplink->indexSent(noisy, "0") >= 0);
+  TEST_ASSERT_TRUE(farUplink->indexSent(noisy, "0") < farUplink->indexSent(d1, "d")); // Queued first, went first
+  TEST_ASSERT_TRUE(farUplink->indexSent(d1, "d") < farUplink->indexSent(d2, "d"));
+  TEST_ASSERT_TRUE(farUplink->indexSent(d2, "d") < farUplink->indexSent(d3, "d")); // All out, in order
+  TEST_ASSERT_TRUE(farUplink->indexSent(d3, "d") <= 6); // Alternating with the reading
+  uplinksDown(millis());
+  clearOutgoing();
+}
+
 // == In flight (docs/UPLINK_ASYNC_PLAN.md, step 2): an uplink that confirms later
 
 // The id the uplink gave a message in flight on this topic, or 0 if none is
@@ -876,6 +906,7 @@ void setup() {
   RUN_TEST(test_choice_holddown);
   RUN_TEST(test_switch_requeues);
   RUN_TEST(test_uplink_order);
+  RUN_TEST(test_priority_takes_turns);
   RUN_TEST(test_inflight_confirmed);
   RUN_TEST(test_inflight_failed);
   RUN_TEST(test_inflight_timeout);

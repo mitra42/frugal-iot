@@ -211,6 +211,22 @@ void System_Messages::send(const String topicPath, const String payload, bool re
 // every prober's window (docs/UPLINK_ASYNC_PLAN.md step 0). One that confirms later (SEND_IN_FLIGHT -
 // MQTT on ESP32) returns at once, so takes as many as its room() allows. mDNS gets every message each tick.
 void System_Messages::sendOutgoingQueued() {
+  // The countdown - see urgentBeforeNext in message.h
+  uint16_t urgentQueued = 0;
+  bool otherQueued = false;
+  for (System_Message& m : outgoing) {
+    if (m.priority == PRIORITY_URGENT) {
+      urgentQueued++;
+    } else {
+      otherQueued = true;
+    }
+  }
+  if (!otherQueued) {
+    countdownArmed = false;
+  } else if (!countdownArmed) {
+    countdownArmed = true;
+    urgentBeforeNext = urgentQueued; // Those queued before it go first
+  }
   bool sentOne = false;
   for (auto it = outgoing.begin(); it != outgoing.end(); ) {
     System_Message& m = *it;
@@ -219,8 +235,10 @@ void System_Messages::sendOutgoingQueued() {
         m.attemptMdns(); // Side channel only - doesn't affect whether m is popped below
       }
     #endif
+    const bool urgent = (m.priority == PRIORITY_URGENT);
+    const bool itsTurn = !(urgent && countdownArmed && (urgentBeforeNext == 0)); // Else a non-urgent one's
     System_Send result = SEND_NOT_NOW;
-    if (!sentOne && active && active->room()) { // Otherwise its turn upstream is a later tick
+    if (!sentOne && itsTurn && active && active->room()) { // Otherwise its turn upstream is a later tick
       uint32_t id = 0;
       result = active->send(m, id);
       if (result == SEND_IN_FLIGHT) {
@@ -232,6 +250,12 @@ void System_Messages::sendOutgoingQueued() {
     if (result == SEND_NOT_NOW) {
       ++it;
     } else {
+      if (urgent) {
+        urgentQueued--;
+        if (urgentBeforeNext) { urgentBeforeNext--; }
+      } else {
+        urgentBeforeNext = urgentQueued; // Re-armed with the urgent ones waiting now
+      }
       sentOne = sentOne || (result == SEND_DONE);
       it = outgoing.erase(it); // Note this should delete m and free up the memory
     }

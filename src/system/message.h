@@ -210,6 +210,15 @@ class System_Messages : public System_Base {
       std::recursive_mutex listsLock;
     #endif
     void sendOutgoingQueued();
+    /* Non-urgent messages take turns with urgent ones, so a node whose readings change faster than
+     * its uplink can carry them (LoRa: one message every ~13 s) still gets its descriptions out.
+     * Armed when a non-urgent message is first waiting, with the number of urgent ones queued then;
+     * each urgent one sent counts it down, and at 0 the next is non-urgent, which re-arms it with
+     * the urgent ones queued at that moment. Disarmed when none is left. So a non-urgent message waits
+     * behind at most the urgent ones queued before it, which coalescing bounds to one per topic.
+     * One noisy reading alternates with the descriptions. No clock, so the same on every link. */
+    bool countdownArmed = false;
+    uint16_t urgentBeforeNext = 0;
     std::list<System_Message>::iterator insertAt(System_Priority priority); // After the last of its priority or more urgent
     std::list<System_Message>::iterator insertFrontAt(System_Priority priority); // Before the first of its priority or less urgent
     // A queued message a new one on this topic would replace, or outgoing.end() - see sendRemote()
