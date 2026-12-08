@@ -26,6 +26,7 @@
 #define SYSTEM_ADVERT_PROBE_LEN 10
 #define SYSTEM_ADVERT_LEN 15
 #define SYSTEM_ADVERT_FLAG_RELAYING 0x01 // flags bit 0: relaying is enabled on the sender
+#define SYSTEM_ADVERT_FLAG_LR       0x02 // flags bit 1: the sender has 802.11 LR (SYSTEM_WIFI_LR_WANT) - send to it at LR
 
 enum System_Advert_Kind : uint8_t {
   ADVERT_PROBE = 'P',  // broadcast by a node looking for a relay

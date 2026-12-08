@@ -79,6 +79,12 @@ void System_ESPNow::received(const esp_now_recv_info_t* info, const uint8_t* dat
     r.from = addressOf(info->src_addr);
     r.rssi = info->rx_ctrl ? info->rx_ctrl->rssi : -127;
     r.channel = info->rx_ctrl ? info->rx_ctrl->channel : 0;
+#ifdef SYSTEM_WIFI_LR_WANT
+    r.rate = info->rx_ctrl ? info->rx_ctrl->rate : 0; // See SYSTEM_ESPNOW_RX_RATE_LR_*
+#else
+    r.rate = 0;
+#endif
+    r.at = millis();                    // When the radio had it - loop() may be some time getting to it
     r.data.assign(data, data + len);
     std::lock_guard<std::mutex> guard(rxLock);
     if (rx.size() >= SYSTEM_ESPNOW_RX_MAX) {
@@ -172,6 +178,7 @@ bool System_ESPNow::start() {
     if (!sendDone) {
       sendDone = xSemaphoreCreateBinary();
     }
+    setStationProtocol();
     const esp_err_t err = esp_now_init();
     if (err != ESP_OK) {
       Serial.print(F("ESP-NOW: init failed ")); Serial.println(esp_err_to_name(err));
@@ -201,6 +208,31 @@ bool System_ESPNow::start() {
     }
   }
   return started;
+}
+
+/* LR in the station's protocol bitmap with SYSTEM_WIFI_LR_WANT, out of it without - explicitly in both
+ * directions, because the IDF keeps the bitmap in NVS (Arduino's WiFi storage is flash): a board that
+ * once ran an LR build would otherwise still have LR under one that is not (found 2026-12-08, Phase 2
+ * spike). Only written when it differs, so not on every boot. The other bits are kept as they are. */
+void System_ESPNow::setStationProtocol() {
+  uint8_t has = 0;
+  protocolTriedAt = millis();
+  if (esp_wifi_get_protocol(WIFI_IF_STA, &has) == ESP_OK) {
+#ifdef SYSTEM_WIFI_LR_WANT
+    const uint8_t want = has | WIFI_PROTOCOL_LR;
+#else
+    const uint8_t want = has & ~WIFI_PROTOCOL_LR;
+#endif
+    if (want == has) {
+      protocolSet = true;
+    } else {
+      const esp_err_t err = esp_wifi_set_protocol(WIFI_IF_STA, want);
+      protocolSet = (err == ESP_OK);
+      Serial.print(F("ESP-NOW: 802.11 LR ")); Serial.print((want & WIFI_PROTOCOL_LR) ? F("on") : F("off"));
+      Serial.print(F(" in the station bitmap 0x")); Serial.print(has, HEX); Serial.print(F(" -> 0x")); Serial.print(want, HEX);
+      Serial.print(F(" ")); Serial.println(esp_err_to_name(err));
+    }
+  }
 }
 
 void System_ESPNow::setup() {
@@ -241,6 +273,9 @@ void System_ESPNow::statusLines(Print* out, const bool full) {
       ? (nodeidOf(relay) + " " + String(relay, HEX) + " cost " + String(uplink->cost()) + " hops " + String(uplink->hops()) + " channel " + String(relayChannel))
       : String("none"));
     statusLine(out, "children", String(children.size()));
+#ifdef SYSTEM_WIFI_LR_WANT
+    statusLine(out, "lr", String(lrPeers.size()) + " peers at LR");
+#endif
   }
   router->statusLines(out, id); // The nodes below, whenever there are any
 }
@@ -332,6 +367,12 @@ void System_ESPNow::loop() {
       start();
     }
   } else {
+    /* Retried once a second until it takes: until WiFi's first scan has finished, the IDF refuses it
+     * with ESP_ERR_INVALID_ARG (Heltec V3, 2026-12-08: refused at start(), taken 3 s later) */
+    if (!protocolSet && !radioBusy() && ((now - protocolTriedAt) >= 1000)) {
+      protocolTriedAt = now;
+      setStationProtocol();
+    }
     std::list<Rx> todo;
     {
       std::lock_guard<std::mutex> guard(rxLock);
@@ -362,6 +403,9 @@ void System_ESPNow::loop() {
     dropRelayIfNotNeeded();
     searchLoop(now);
     answersLoop(now);
+#ifdef SYSTEM_WIFI_LR_WANT
+    lrDoubtsLoop(millis()); // Afresh, as for expireChildren: handle() may have set since after now
+#endif
     // Wherever the relay changed, the copy that survives deep sleep follows
     rtcRelayValid = relayValid;
     rtcRelay = relay;
@@ -396,6 +440,10 @@ bool System_ESPNow::ensurePeer(const uint64_t address) {
     if (!ok) {
       Serial.print(F("ESP-NOW: cannot add peer ")); Serial.print(address, HEX);
       Serial.print(F(" ")); Serial.println(esp_err_to_name(err));
+#ifdef SYSTEM_WIFI_LR_WANT
+    } else if (isLR(address)) {
+      setPeerRate(address, true); // A new peer starts at the ordinary rate
+#endif
     }
   }
   return ok;
@@ -416,7 +464,9 @@ bool System_ESPNow::sendTo(const uint64_t address, const uint8_t* const data, co
     macOf(address, mac);
     xSemaphoreTake(sendDone, 0); // Clear one left by a send that timed out
     if (esp_now_send(mac, data, len) == ESP_OK) {
-      ok = (xSemaphoreTake(sendDone, pdMS_TO_TICKS(SYSTEM_ESPNOW_SEND_TIMEOUT_MS)) == pdTRUE) && sendOk;
+      // At LR the frame, and every retry, takes longer - see SYSTEM_ESPNOW_SEND_TIMEOUT_LR_MS
+      const unsigned long wait = isLR(address) ? SYSTEM_ESPNOW_SEND_TIMEOUT_LR_MS : SYSTEM_ESPNOW_SEND_TIMEOUT_MS;
+      ok = (xSemaphoreTake(sendDone, pdMS_TO_TICKS(wait)) == pdTRUE) && sendOk;
     }
   }
   return ok;
@@ -426,6 +476,75 @@ bool System_ESPNow::sendFrame(const uint64_t address, const String& topicPath, c
   const std::vector<uint8_t> frame = frameEncode(topicPath, payload, retain, qos, maxLen);
   return sendTo(address, frame.data(), frame.size());
 }
+
+bool System_ESPNow::isLR(const uint64_t address) {
+  bool lr = false;
+#ifdef SYSTEM_WIFI_LR_WANT
+  if (address == broadcastAddress) {
+    lr = broadcastLR;
+  } else {
+    for (const uint64_t a : lrPeers) {
+      lr = lr || (a == address);
+    }
+  }
+#else
+  (void)address;
+#endif
+  return lr;
+}
+
+#ifdef SYSTEM_WIFI_LR_WANT
+bool System_ESPNow::rateIsLR(const uint8_t rxRate) {
+  return (rxRate == SYSTEM_ESPNOW_RX_RATE_LR_250K) || (rxRate == SYSTEM_ESPNOW_RX_RATE_LR_500K);
+}
+
+// The rate frames go to this peer at: LR, or ESP-NOW's default of 1 Mbps 802.11b
+bool System_ESPNow::setPeerRate(const uint64_t address, const bool lr) {
+  uint8_t mac[6];
+  macOf(address, mac);
+  esp_now_rate_config_t rate = {};
+  rate.phymode = lr ? WIFI_PHY_MODE_LR : WIFI_PHY_MODE_11B;
+  rate.rate = lr ? SYSTEM_ESPNOW_LR_RATE : WIFI_PHY_RATE_1M_L;
+  const esp_err_t err = esp_now_set_peer_rate_config(mac, &rate);
+  if (err != ESP_OK) {
+    Serial.print(F("ESP-NOW: cannot set rate for ")); Serial.print(address, HEX);
+    Serial.print(F(" ")); Serial.println(esp_err_to_name(err));
+  }
+  return err == ESP_OK;
+}
+
+void System_ESPNow::lrDoubtsLoop(const unsigned long now) {
+  for (auto it = lrDoubts.begin(); it != lrDoubts.end(); ) {
+    if ((now - it->since) >= SYSTEM_ESPNOW_LR_DOUBT_MS) {
+      markLR(it->address, false);
+      it = lrDoubts.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+void System_ESPNow::markLR(const uint64_t address, const bool lr) {
+  if (isLR(address) != lr) {
+    if (lr) {
+      if (lrPeers.size() >= SYSTEM_ESPNOW_LR_PEERS_MAX) {
+        lrPeers.erase(lrPeers.begin());
+      }
+      lrPeers.push_back(address);
+    } else {
+      for (auto it = lrPeers.begin(); it != lrPeers.end(); ) {
+        it = (*it == address) ? lrPeers.erase(it) : (it + 1);
+      }
+    }
+    uint8_t mac[6];
+    macOf(address, mac);
+    if (esp_now_is_peer_exist(mac)) {
+      setPeerRate(address, lr);
+    }
+    Serial.print(F("ESP-NOW: ")); Serial.print(address, HEX); Serial.println(lr ? F(" has LR") : F(" not at LR"));
+  }
+}
+#endif // SYSTEM_WIFI_LR_WANT
 
 /* Found on hardware, 2026-12-06: a Power_Deep leaf back on its relay after waking had several messages
  * queued, sent them all in its first loop() before the radio was ready, got five failures in a few
@@ -455,6 +574,9 @@ System_Advert System_ESPNow::ownAdvert(const System_Advert_Kind kind) {
   const size_t n = children.size();
   a.capacity = (n >= SYSTEM_ESPNOW_CHILDREN_MAX) ? 0 : (SYSTEM_ESPNOW_CHILDREN_MAX - n);
   a.flags = relaying() ? SYSTEM_ADVERT_FLAG_RELAYING : 0;
+#ifdef SYSTEM_WIFI_LR_WANT
+  a.flags |= SYSTEM_ADVERT_FLAG_LR;
+#endif
   a.channel = currentChannel();
   return a;
 }
@@ -462,6 +584,16 @@ System_Advert System_ESPNow::ownAdvert(const System_Advert_Kind kind) {
 // ====== Receive - main task ======
 
 void System_ESPNow::handle(const Rx& r) {
+#ifdef SYSTEM_WIFI_LR_WANT
+  // Whatever it is, a frame that came at LR is from a node with LR. What says it does not is below:
+  // a probe at the ordinary rate, or an answer or route without SYSTEM_ADVERT_FLAG_LR
+  if (rateIsLR(r.rate)) {
+    markLR(r.from, true);
+    for (auto it = lrDoubts.begin(); it != lrDoubts.end(); ) {
+      it = (it->address == r.from) ? lrDoubts.erase(it) : (it + 1);
+    }
+  }
+#endif
   if (advertIs(r.data.data(), r.data.size())) {
     System_Advert a;
     if (advertDecode(r.data.data(), r.data.size(), a)) {
@@ -508,6 +640,22 @@ void System_ESPNow::handleAdvert(const Rx& r, const System_Advert& a) {
   if (a.projectHash == advertOwnProjectHash()) {
     switch (a.kind) {
       case ADVERT_PROBE: {
+#ifdef SYSTEM_WIFI_LR_WANT
+        /* A node with LR probes at the ordinary rate and then at LR (probeOn). So the ordinary one only
+         * casts doubt: if the LR one does not follow within SYSTEM_ESPNOW_LR_DOUBT_MS, it has no LR, has
+         * lost it, or is close enough not to need it, and is unmarked (lrDoubtsLoop) - and if it has,
+         * its frames at LR will mark it again. Unmarking at once logged an off-and-on pair for every
+         * probe, and could answer at 1M in between. */
+        if (!rateIsLR(r.rate) && isLR(r.from)) {
+          bool doubted = false;
+          for (const LRDoubt& d : lrDoubts) {
+            doubted = doubted || (d.address == r.from);
+          }
+          if (!doubted) {
+            lrDoubts.push_back({r.from, millis()});
+          }
+        }
+#endif
         const System_Advert own = ownAdvert(ADVERT_ANSWER);
         /* Not while hopping channels ourselves, and not to the relay we are actually going up through.
          * With routes, cost alone stops a loop: a node below always costs more than the one above, so
@@ -522,12 +670,15 @@ void System_ESPNow::handleAdvert(const Rx& r, const System_Advert& a) {
             pending = pending || (p.to == r.from);
           }
           if (!pending) {
-            answers.push_back({r.from, millis() + (unsigned long)random(SYSTEM_ESPNOW_ANSWER_JITTER_MS + 1)});
+            answers.push_back({r.from, millis() + (unsigned long)random(SYSTEM_ESPNOW_ANSWER_JITTER_MS + 1), r.at});
           }
         }
         break;
       }
       case ADVERT_ANSWER:
+#ifdef SYSTEM_WIFI_LR_WANT
+        markLR(r.from, a.flags & SYSTEM_ADVERT_FLAG_LR);
+#endif
         if (searching) {
           bool seen = false;
           for (System_AdvertHeard& h : heard) {
@@ -539,9 +690,15 @@ void System_ESPNow::handleAdvert(const Rx& r, const System_Advert& a) {
           if (!seen) {
             heard.push_back({r.from, a, r.rssi, r.channel});
           }
+        } else {
+          Serial.print(F("ESP-NOW: answer from ")); Serial.print(r.from, HEX); Serial.print(F(" came ")); 
+          Serial.print(r.at - searchEndedAt); Serial.println(F("ms after the search ended"));
         }
         break;
       case ADVERT_ROUTE:
+#ifdef SYSTEM_WIFI_LR_WANT
+        markLR(r.from, a.flags & SYSTEM_ADVERT_FLAG_LR);
+#endif
         if (relayValid && (r.from == relay) && !(a.flags & SYSTEM_ADVERT_FLAG_RELAYING)) {
           // Our relay is not taking us - switched off, or refused a frame of ours. See refuse().
           Serial.print(F("ESP-NOW: relay ")); Serial.print(relay, HEX); Serial.println(F(" is not relaying for us, dropping it"));
@@ -567,7 +724,10 @@ void System_ESPNow::answersLoop(const unsigned long now) {
       const std::vector<uint8_t> bytes = advertEncode(a);
       const bool ok = sendTo(it->to, bytes.data(), bytes.size());
       Serial.print(F("ESP-NOW: answered probe from ")); Serial.print(it->to, HEX);
-      Serial.print(F(" cost ")); Serial.print(a.cost); Serial.println(ok ? F("") : F(" - no ack"));
+      Serial.print(F(" cost ")); Serial.print(a.cost);
+      // The prober listens for SYSTEM_ESPNOW_PROBE_WINDOW_MS: an answer later than that is wasted
+      Serial.print(F(" after ")); Serial.print(millis() - it->heardAt); Serial.print(F("ms"));
+      Serial.println(ok ? F("") : F(" - no ack"));
       dropPeerUnlessKnown(it->to);
       it = answers.erase(it);
     } else {
@@ -652,11 +812,21 @@ void System_ESPNow::probeOn(const uint8_t channel, const unsigned long now) {
   probe.projectHash = advertOwnProjectHash();
   const std::vector<uint8_t> bytes = advertEncode(probe);
   sendTo(broadcastAddress, bytes.data(), bytes.size()); // Not acked; a lost one just finds nothing
+#ifdef SYSTEM_WIFI_LR_WANT
+  // Again at LR, for a relay only reachable that way - after the ordinary one, see ADVERT_PROBE
+  broadcastLR = setPeerRate(broadcastAddress, true);
+  if (broadcastLR) {
+    sendTo(broadcastAddress, bytes.data(), bytes.size());
+    setPeerRate(broadcastAddress, false);
+    broadcastLR = false;
+  }
+#endif
   windowStart = now;
 }
 
 void System_ESPNow::finishSearch(const unsigned long now) {
   searching = false;
+  searchEndedAt = millis();
   // A node below us that goes up through us does not answer (handleAdvert); one that has another way
   // up does, at a cost that only beats ours if it really is the better way
   const int best = advertChooseRelay(heard, advertOwnProjectHash(), ownCostWithoutUs());

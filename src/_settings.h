@@ -399,5 +399,14 @@
   #endif
 #endif
 
+// 802.11 LR (docs/NETWORK_ROUTING_PHASE2_PLAN.md) is only used by ESP-NOW, and the ESP32-C2 has none
+#ifdef SYSTEM_WIFI_LR_WANT
+  #ifndef SYSTEM_ESPNOW_WANT
+    #error "SYSTEM_WIFI_LR_WANT only changes how ESP-NOW sends - it needs SYSTEM_ESPNOW_WANT"
+  #endif
+  #if defined(CONFIG_IDF_TARGET_ESP32C2) && CONFIG_IDF_TARGET_ESP32C2
+    #error "SYSTEM_WIFI_LR_WANT: the ESP32-C2 has no 802.11 LR"
+  #endif
+#endif
 
 #endif // _SETTINGS_H
