@@ -469,7 +469,24 @@ bool System_ESPNow::sendTo(const uint64_t address, const uint8_t* const data, co
       ok = (xSemaphoreTake(sendDone, pdMS_TO_TICKS(wait)) == pdTRUE) && sendOk;
     }
   }
+  if (relayValid && (address == relay) && !radioBusy()) { // Busy: it would have failed anyway, so says nothing of the link
+    relayStatsCheck();
+    relayAcks = (uint16_t)((relayAcks << 1) | (ok ? 1 : 0));
+    if (relaySends < SYSTEM_ESPNOW_LINK_SENDS) {
+      relaySends++;
+    }
+  }
   return ok;
+}
+
+// The relay's link figures are for the relay they were counted against; start again on a new one
+void System_ESPNow::relayStatsCheck() {
+  if (relayStatsOf != relay) {
+    relayStatsOf = relay;
+    relayAcks = 0;
+    relaySends = 0;
+    relayHeardAt = 0;
+  }
 }
 
 bool System_ESPNow::sendFrame(const uint64_t address, const String& topicPath, const String& payload, const bool retain, const int qos) {
@@ -584,6 +601,18 @@ System_Advert System_ESPNow::ownAdvert(const System_Advert_Kind kind) {
 // ====== Receive - main task ======
 
 void System_ESPNow::handle(const Rx& r) {
+  if (relayValid && (r.from == relay)) { // For display - see relayAcks
+    relayStatsCheck();
+    relayRssi = r.rssi;
+    relayHeardAt = r.at;
+    #ifdef SYSTEM_WIFI_LR_WANT
+      relayHeardLR = rateIsLR(r.rate);
+    #endif
+  }
+  Child* heard = childAt(r.from);
+  if (heard) {
+    heard->rssi = r.rssi;
+  }
 #ifdef SYSTEM_WIFI_LR_WANT
   // Whatever it is, a frame that came at LR is from a node with LR. What says it does not is below:
   // a probe at the ordinary rate, or an answer or route without SYSTEM_ADVERT_FLAG_LR

@@ -377,7 +377,7 @@ Frugal-IoT/
 │   │                       #   hcsr04, a01nyub, pm, sds011, hm3301, sensor [base class]…)
 │   ├── actuator/          # LED, digital output, OLED, LCD (actuator.h is the base class)
 │   └── control/           # Logic blocks (hysteresis, logger, logger_fs, blinken, carousel,
-│                           #   oled, oled_loramesher, httppost, gsheets, control.h [base class]…)
+│                           #   oled, oled_loramesher, oled_network, httppost, gsheets, control.h [base class]…)
 ├── examples/              # One subdirectory per example application
 │   ├── sht/             # Temperature + humidity with optional OLED
 │   ├── loadcell/          # HX711 weight scale, with a local menu - buttons, OLED/LCD/portal
@@ -391,6 +391,7 @@ Frugal-IoT/
 │   ├── datalogger/        # LittleFS data logging
 │   ├── ensaht/            # ENS160 air quality + AHT21
 │   ├── espnow/            # ESP-NOW relay, and a deep-sleeping node below it with no WiFi
+│   ├── network/           # Range test: a gateway in place, a node carried away; Control_Oled_Network
 │   ├── gps/               # GPS location via NMEA serial module + OLED
 │   ├── gsheets/           # Google Sheets integration
 │   ├── ultrasonic/        # Ultrasonic distance - any of the three drivers, by build flag

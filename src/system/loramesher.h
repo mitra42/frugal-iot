@@ -99,6 +99,7 @@ class System_LoraMesher : public System_Base {
     std::mutex gatewayLock;
     String gatewayNodeid;
     void statusLines(Print* out, bool full) override;
+    bool isGateway(); // Public for Control_Oled_Network
 
   protected:
     unsigned long lostMQTTat = 0;
@@ -106,7 +107,6 @@ class System_LoraMesher : public System_Base {
     void setup() override;
     void loop() override;
     void periodically() override;
-    bool isGateway();
     bool okToSleep(unsigned long ms, uint16_t how) override;
     void createReceiveMessages();
     void PromoteToNetworkManager();

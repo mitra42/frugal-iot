@@ -98,6 +98,9 @@
  * (2026-12-08); not checked on an ESP32 or S2. Not the WIFI_PHY_RATE_LORA_* values, which are 0x29/0x2A */
 #define SYSTEM_ESPNOW_RX_RATE_LR_250K 0x19
 #define SYSTEM_ESPNOW_RX_RATE_LR_500K 0x1A
+#ifndef SYSTEM_ESPNOW_LINK_SENDS
+  #define SYSTEM_ESPNOW_LINK_SENDS 10         // Sends to the relay that relayAcks counts over (at most 16)
+#endif
 #ifndef SYSTEM_ESPNOW_RX_MAX
   #define SYSTEM_ESPNOW_RX_MAX 16             // Frames received but not yet handled; the oldest go first
 #endif
@@ -147,6 +150,13 @@ class System_ESPNow : public System_Base {
     uint8_t relayChannel = 0;
     uint8_t fails = 0;                    // Sends to it in a row with no ack
     unsigned long firstFailAt = 0;        // When that run began
+    // How the link to it is doing, for a display (Control_Oled_Network). Reset when the relay changes.
+    uint16_t relayAcks = 0;               // The last relaySends sends to it, newest in bit 0, 1 = acked
+    uint8_t relaySends = 0;               // How many of those bits count, up to SYSTEM_ESPNOW_LINK_SENDS
+    uint64_t relayStatsOf = 0;            // The relay these are for
+    int8_t relayRssi = 0;                 // The last frame heard from it
+    bool relayHeardLR = false;            // ... came at an LR rate
+    unsigned long relayHeardAt = 0;       // ... at millis(); 0 = never
     /* Answer probes and take nodes below? espnow/relay sets it, persisted; unset, it is on under
      * Power_Loop only - the other modes pause or stop WiFi, and a relay would miss its nodes' frames
      * (decision 3). Read each time, as configure_power() comes after this is constructed. */
@@ -161,6 +171,7 @@ class System_ESPNow : public System_Base {
       unsigned long lastHeard;
       bool unreachable = false;           // The last send to it got no ack - asleep, or gone
       unsigned long failedAt = 0;
+      int8_t rssi = 0;                    // Of the last frame heard from it - for display
     };
     std::vector<Child> children;
     Child* childAt(uint64_t address);     // nullptr if not one
@@ -181,6 +192,7 @@ class System_ESPNow : public System_Base {
 
   protected:
     bool started = false;
+    void relayStatsCheck();               // Reset relayAcks and the rest if the relay has changed
     bool protocolSet = false;             // The station bitmap is as built - see setStationProtocol()
     unsigned long protocolTriedAt = 0;
     void setStationProtocol();            // LR in or out of the station bitmap, as built
