@@ -1,7 +1,8 @@
 # Networking Phase 3 - multi-hop across mixed links - detailed plan
 
-Status: **plan, decisions taken 2026-12-09** (Mitra's answers are under "Decisions" at the end and
-are applied in each section). Nothing implemented. It builds on Phases 0-2
+Status: **decisions taken 2026-12-09** (Mitra's answers are under "Decisions" at the end and are
+applied in each section). **Step 1 (identity binding) done** on branch `network-routing-phase3`,
+2026-12-09: tested on a C3 and on hardware - see the results under section 6. It builds on Phases 0-2
 ([NETWORK_ROUTING_PLAN.md](NETWORK_ROUTING_PLAN.md)) and on uplink-async
 ([UPLINK_ASYNC_PLAN.md](UPLINK_ASYNC_PLAN.md)), all merged to `main`.
 
@@ -238,6 +239,11 @@ B would only pick A if A's route is cheaper than B's own, and B on the same WiFi
 MQTT has cost 1, against A's 1 + 1. B picks A only when its own MQTT is failing and A's is not -
 and then going through A is right, not a loop.
 
+**mDNS then needs no special casing** (Mitra, 2026-12-09). A frame POSTed from B to A with qos 0-2
+is upstream, and A sends it up its own uplink (LoRa); one with `<` is downstream, and A passes it to
+its modules and to whoever subscribed - exactly as on ESP-NOW and LoRa, so mDNS relays like any
+link. Route cost stops loops, as everywhere else.
+
 Up and down then work as for any router. C's reading: ESP-NOW up to B, mDNS up to A, LoRa up to the
 gateway. L's reading: LoRa up to A, looped back at A, matched to B's subscription held in A's
 child router, mDNS down to B, ESP-NOW down to C if C subscribed.
@@ -253,6 +259,23 @@ child router, mDNS down to B, ESP-NOW down to C if C subscribed.
   matters more than for the side channel, as every message goes that way. `System_Uplink`'s
   in-flight mechanism (uplink-async) allows an asynchronous send later; synchronous first.
 - **ESP32 only**, as mDNS is.
+
+## 5a. A relay without LoRa cannot publish what it relays
+
+Found reading `frugal-iot-server` (2026-12-09), not yet seen on hardware. The broker lets a node's
+account publish only its own subtree, unless the node enrolled with `lora:true`, which puts it in
+`<org>-gateways`, allowed to publish anywhere in the organization (`groupsForNode` in
+`lib/dynsec-plan.js`). The firmware sends `lora:true` only for a build with `SYSTEM_LORAMESHER_WANT`
+(`System_MQTT` enrolment, `mqtt.cpp`). So a relay with ESP-NOW and MQTT but no LoRa - a C3 or S2
+relaying for nodes below it - has everything it relays dropped by the broker, silently at QoS 1.
+Phase 1's relays were all LoRa builds, so it has not shown. The mDNS uplink (5) has the same gap:
+the peer publishes B's messages under its own account.
+
+**Proposed:** send the flag for any build that can relay - `SYSTEM_LORAMESHER_WANT`,
+`SYSTEM_ESPNOW_WANT`, or `SYSTEM_MDNS_WANT` once the mDNS uplink exists. The server's field is
+called `lora`, so either keep the name (it means "may relay") or add `relay` on the server and
+accept both. A node already enrolled without it keeps its old groups until it re-enrols; check
+whether the server updates groups on a re-enrolment (`syncNode`).
 
 ## 6. Hardware checks
 
@@ -273,6 +296,32 @@ Each on the bench first, then spread out:
 5. **The mDNS uplink with a node below.** As 4, with C on ESP-NOW below B: C's readings reach the
    broker through B, A and G.
 
+### Results, step 1 (identity binding), 2026-12-09
+
+Boards: A (`esp32-e04075`, `heltec_gateway_espnow`, MQTT, ESP-NOW relaying switched off so nothing
+could go round it), B (`esp32-b8d329`) and D (`esp32-60f075`) as `heltec_node_espnow` - LoRa nodes
+relaying on ESP-NOW - and the C3 (`esp32-3c7ab8`, `c3_pico_espnow`, ESP-NOW only). So the shared
+router was A's LoRa router.
+
+- **Unit tests:** `test_router`, 40/40 on a C3, with the new `test_node_moves`.
+- **A node moving at A, seen in A's log:** after A restarted, D briefly went up through B on ESP-NOW
+  (its LoRa had no gateway for a moment) and then back to its own LoRa, three times in a minute.
+  A logged `esp32-60f075 moved from address D3B8 to F060` and back, and relayed D every time. The
+  old rule would have refused D for 2 h after the first.
+- **The C3 moving, D to B:** with D unplugged, the C3 came up through B, and the dashboard showed its
+  `frugal_iot/uplink` = `ESP-NOW esp32-b8d329` and its readings. A was not on serial, so its log
+  was not seen.
+- **D stalled once** for over an hour (17:08-18:34): LoRa beacons to A but no data frames. Its state
+  was lost to a power cycle; a 30-minute capture afterwards showed no repeat. Unexplained - a
+  suspect is LoRaMesher's own transmit queue not draining ("LoRaMesher confirms on queueing" in
+  MESSAGE_ROUTING.md).
+- **LoRa throughput** is what limits a relayed chain: one data frame per ~14 s per node, shared
+  between its own messages and those it relays. Coalescing keeps the queue bounded; a relayed
+  reading can wait minutes after a restart.
+- **Not a delivery problem:** the logger keeps only significant changes, so a steady reading (the
+  C3's battery) shows in `get_series` every few minutes though sent every 10 s. The dashboard
+  console is the check.
+
 ## Decisions
 
 1. **Identity binding:** b (last claimant wins, recommended), a (drop the check), or keep it as is?
@@ -292,6 +341,8 @@ Each on the bench first, then spread out:
 6. **Cost of an mDNS hop** (new, with 5): 1, as MQTT on the same WiFi? Then B through A (a LoRa
    node, 10 + its gateway's 1) costs 12, so an ESP-NOW relay with its own MQTT (3), if B can reach
    one, is preferred - a relay with internet beats a peer going out over LoRa. That seems right.
+7. **Relay enrolment** (new, 5a): send `lora:true` for any relaying build, keeping the server's
+   field name, or add a `relay` field on the server?
 
 Disagree about mDNS - a mDNS peer does not necessarily have another uplink (think LoRaMesher node on a WiFi that has no uplink, but where nodes are out of range of ESP-NOW)
    So the mDNS uplink is in this phase - section 5.

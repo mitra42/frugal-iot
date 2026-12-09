@@ -46,7 +46,7 @@ Read before changing anything - most of the router already exists, inside `Syste
 |---|---|---|
 | Uplink choice | `System_Message::queuedMessage()` / `queuedSubscribe()` in `message.cpp` | Hard-coded: MQTT if connected, else LoRaMesher. This becomes a list |
 | Subscription table | `System_LoraMesher::meshSubscriptions` | (topic, LoRa address). Duplicates suppressed. **Never pruned**, no unsubscribe |
-| Identity binding | `System_LoraMesher::relayPermitted()` / `meshIdentities` | Checks org/project prefix; first address to claim a node id keeps it. `set/` to other nodes allowed |
+| Identity binding | `System_LoraMesher::relayPermitted()` / `meshIdentities` | Checks org/project prefix; first address to claim a node id keeps it (Phase 3: the last one does). `set/` to other nodes allowed |
 | Resubscribe recovery | `resubscribeRequested`, `resubscribePending` | Node resends on gateway change; gateway asks a node it has no subscriptions for when it sees its discovery packet |
 | Downstream queue | `downstream`, `queueDownstream()`, `sendDownstreamQueued()` | Latest value per (destination, topic) wins; bounded; retried from `loop()` |
 | Downstream match | `System_LoraMesher::dispatch()` | Every dispatched message matched against subscriptions (`match_topic`, wildcards) |

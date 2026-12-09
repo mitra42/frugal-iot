@@ -80,9 +80,10 @@ class System_Router {
     // A node sends a message up: check it, and pass it on
     void upstreamFrom(uint64_t from, const String& topicPath, const String& payload, bool retain, int qos);
     /* May this address have this topic relayed for it? Checks the organization/project prefix, and
-     * binds the node id to the address that first claimed it. One address may claim several node ids
-     * (a relay speaks for the nodes below it), but a node id belongs to one address until that address
-     * is forgotten. Reports and returns false when it may not. Public so the tests can ask directly.
+     * that it is not this node's own id come back round a loop, and records the node id as this
+     * address's. One address may claim several node ids (a relay speaks for the nodes below it), and
+     * a node id belongs to the last address to claim it - a node that changes relay moves with it.
+     * Reports and returns false when it may not. Public so the tests can ask directly.
      */
     bool relayPermitted(uint64_t from, const String& topicPath, const String& payload = String());
     bool subscribePermitted(const String& topicPath); // Within org/project? Reports if not
@@ -91,8 +92,8 @@ class System_Router {
     void dispatch(System_Message& msg);   // Match a message against subscriptions - queue it down
     void loop();                          // Ask for resubscriptions, tell nodes our cost, send what is queued
     /* A node has gone (mDNS: its peer stopped answering). Drops its subscriptions, and anything queued
-     * for it or waiting to ask it to resubscribe, and releases the node ids it claimed, so another
-     * address can claim them - a node below a relay that has gone will turn up through another. Its record stays, so a message already in flight
+     * for it or waiting to ask it to resubscribe, and releases the node ids it claimed. Its record
+     * stays, so a message already in flight
      * with fromNode pointing at it is still safe, and a node that comes back gets its old record.
      * Main task (it touches the downstream queue). */
     void forgetNode(uint64_t address);

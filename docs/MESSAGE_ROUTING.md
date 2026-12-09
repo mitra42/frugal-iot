@@ -79,7 +79,7 @@ The most general come first. A rule lower down overrides those it names.
 | 3 | Downstream messages go to every module on the node, including its routers and peer links | `System_Messages::queueIncoming` (MQTT, LoRaMesher, mDNS, captive portal, serial) and `queueLoopback` → `dispatchIncomingQueued` → `System_Message::dispatch` → `System_Frugal::dispatch` → each `System_Group::dispatch` |
 | 4 | A router or peer link passes a message to every node that subscribed to it, except the node it came from (split horizon) | `System_Router::dispatch` (`match_topic`, skips `msg.fromNode`); queued and coalesced in `queueDownstream` |
 | 5 | A message is never passed to a peer over the link it arrived on: the peer is assumed to have had it from that link directly. *Overrides 4* | See "Differences": mDNS passes on only this node's own messages (`System_MDNS::dispatch` checks `isLoopback()`), which is stricter |
-| 6 | Messages from a node below, on any link, are relayed upstream (rule 1), after checking that they are in this org/project and that no other address has claimed the node id. One address may claim several - a relay speaks for the nodes below it - and forgetting the address releases them | `System_Router::upstreamFrom` → `relayPermitted` → `System_Messages::send(..., fromNode)`. LoRaMesher and ESP-NOW; not mDNS: see "Differences" |
+| 6 | Messages from a node below, on any link, are relayed upstream (rule 1), after checking that they are in this org/project and are not this node's own id come back round a loop. The node id is recorded as the sending address's: one address may claim several - a relay speaks for the nodes below it - and a node id belongs to the last address to claim it, so a node that changes relay is relayed at once through the new one. Forgetting the address releases them | `System_Router::upstreamFrom` → `relayPermitted` → `System_Messages::send(..., fromNode)`. LoRaMesher and ESP-NOW; not mDNS: see "Differences" |
 | 7 | A setting read from the file system is applied to its own module straight away. It is sent upstream (rule 1) only if it differs from the compiled default. *Overrides 3: own module only* | `System_Base::readConfigFromFS` (flag `MsgFromFS`); the module's `set/` handler echoes only on a change (`System_Message::maybeEcho`), and at boot "changed" means "not the default" |
 | 8 | A sensor reading is sent (rules 1 and 2) only when it changes. A wired output also sends it as a `set/` to its target | `OUTfloat::set` etc. (`changed()`) → `System_Messages::send`; `OUT::sendWired` |
 | 9 | A `set/` that changes a module's value is saved to the file system, unless it came from there. Readings arriving on a wired input are not saved | `System_Message::maybeWriteToFS` (skips `MsgFromFS`), via `maybeWriteToFSandEcho` in modules' `set/` handlers |
@@ -163,8 +163,7 @@ off, and a node refuses to sleep in the middle of a search.
     only thing that goes back up is a module's echo of a changed value, on a different topic.
   - **Split horizon and arrival link:** a message never goes back to the node it came from (rule 4),
     nor to a peer over the link it arrived on (rule 5).
-  - **Identity binding:** a node id belongs to the first address that claimed it, until that
-    address is forgotten (rule 6). An address may hold several: a relay's own, and its nodes'.
+  - **Own id refused:** a router refuses its own node id coming back up from below (rule 6).
 - **Duplicates are accepted.** A tree makes them rare, and almost all messages are states, where a
   repeat is harmless. See "Duplicates" in NETWORK_ROUTING_PLAN.md.
 - **Retain and QoS:**
@@ -202,9 +201,83 @@ Items to resolve: either the rule changes, or the code does.
   ahead of the relay's own readings. Startup echoes are not capped either, only sent after readings.
 - **Dropping subscriptions (rule 28).**
   - ESP-NOW drops a node after 30 minutes without hearing from it, LoRa after 2 hours (longer, for
-    nodes that sleep an hour or more). Dropping releases its identity binding too (rule 6), so a
-    node that moves to another relay is refused until then (accepted, Mitra 2026-12-07). A node
-    that comes back is asked for its subscriptions with its first message (rule 27), but a `set/`
+    nodes that sleep an hour or more). Until then a node that has moved to another relay still has
+    its subscriptions at the old one, so downstream messages may reach it both ways (accepted, Mitra
+    2026-12-09: a repeat is harmless, and resubscribing on every move would cost more, on LoRa
+    especially). A node that comes back is asked for its subscriptions with its first message (rule 27), but a `set/`
     sent while it was dropped is not kept for it.
   - Rewiring an input doesn't unsubscribe its old topic (TODO in `IN::wireFrom`).
   - There is no unsubscribe message on any link.
+
+## Packet formats
+
+What goes over each link. `system/frame.h`, `system/advert.h` and `system/mdns.cpp` are the code.
+
+### The frame: ESP-NOW and LoRaMesher
+
+One message as bytes, the same on both links (`frameEncode()` / `frameDecode()`):
+
+```
+<qos><retain><topic>:<payload>\0
+```
+
+- **qos**: one ASCII digit, `0` `1` `2` as for MQTT, for a frame going **up**; or `QOS_DOWNSTREAM`
+  (12, so the byte is `<`) for a frame going **down**. This is the frame's direction. A receiver
+  accepts a `<` frame only from its own relay or gateway (rule 37); anything else is upstream from a
+  node below.
+- **retain**: one ASCII digit, `0` or `1`.
+- **topic**: the full topic path, `dev/lotus/esp-1234/sht/temperature`.
+- **payload**: everything after the first `:`, to the NUL.
+
+Example, a retained reading going up at QoS 1: `11dev/lotus/esp-1234/sht/temperature:21.5`.
+
+A frame from outside the node is not trusted: shorter than 3 bytes, or longer than the link's
+maximum, it is dropped; a missing NUL or `:` is tolerated (the whole body is then the topic).
+
+Three topics are control frames, not messages:
+
+| Topic | Direction | Payload |
+|---|---|---|
+| `subscribe` | up | The topic subscribed to |
+| `resubscribe` | down | Empty: "send me your subscriptions again" (rule 27) |
+| `route` | down | `<cost> <hops> <nodeid>` of the router's own route (rule 39) |
+
+Nodes on older firmware need not understand an extended format - a mesh is all old or all new - so
+the frame can grow (a flags field for signing, topic compression) without a version byte.
+
+### The advertisement: ESP-NOW only
+
+Binary, for finding a relay. It shares the link with frames and starts with `FIOT`, which no frame
+does (a frame starts with a digit or `<`), so the first byte tells them apart (`advertIs()`).
+
+```
+probe        F I O T  version  kind  hash[4]                                10 bytes
+answer/route F I O T  version  kind  hash[4]  cost hops capacity flags channel  15 bytes
+```
+
+- **kind**: `P` probe (broadcast by a node looking for a relay), `A` answer (a relay's unicast
+  reply), `R` route (a relay telling nodes below that its cost changed).
+- **hash**: FNV-1a, 32 bit, of the sender's `org/project`, little-endian - so a node only takes a
+  relay in its own project.
+- **cost**, **hops**: the sender's own route (255 = none); **capacity**: nodes it can still take
+  (0 = full); **channel**: the WiFi channel it is on (0 = not known).
+- **flags**: bit 0 relaying is on; bit 1 the sender has 802.11 LR.
+
+### mDNS: an HTTP POST
+
+To `SYSTEM_MDNS_ENDPOINT` (`/`) on the peer, form-encoded, with the sender's node id in the
+`X-Frugal-Device` header:
+
+```
+name=<topic>&value=<payload>
+```
+
+`name=subscribe` (value: the topic) and `name=resubscribe` are the control messages. There is no
+qos, retain or direction, so a peer takes everything as downstream. For the mDNS uplink
+(`docs/NETWORK_ROUTING_PHASE3_PLAN.md`, section 5) the POST is to carry the frame instead, so mDNS
+has direction, qos and retain as the other links do.
+
+### MQTT
+
+The topic and payload as they are, with MQTT's own qos and retain. No frame, and not JSON.
+

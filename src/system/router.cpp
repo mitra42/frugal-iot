@@ -50,24 +50,26 @@ bool System_Router::hasSubscriptionFrom(Node* const node) {
  * 1. Is the topic in THIS node's own organization and project? Without this, anything in range on
  *    the link could have its topics republished anywhere this node's own broker account can reach -
  *    which is the whole organization.
- * 2. For a topic in a node's OWN subtree, does the node id match the address that first claimed it?
- *    Node ids come off the link and are self-asserted, so without a binding one transmitter can
- *    publish as another node - forging its readings, or overwriting its retained values.
+ * 2. For a topic in a node's OWN subtree: is it this node's own id coming back? That is a relay loop.
+ *    Otherwise it is permitted, and the address is recorded as speaking for that node id.
  *
  * Why here and not in an ACL: a gateway republishes what it hears onto MQTT under its OWN broker
  * account, so the broker cannot tell a relayed reading from an invented one - it has to trust the
  * gateway. That makes the gateway the only place a relayed topic can be checked at all. See
  * SECURITY-REVIEW.md S7.
  *
- * Trust on first sight: the first address to claim a node id keeps it, so a later transmitter cannot
- * take over an existing node's topics. It does not stop one that is first, which is accepted
- * residual risk - a rogue node inside the organization is not the threat this is for.
+ * Last claimant wins: a node id claimed by a second address moves to it. Until Phase 3 the first
+ * address kept it until forgotten (30 min on ESP-NOW, 2 h on LoRa), to stop one transmitter forging
+ * another node's readings - but every node that changed relay was then refused here for that long,
+ * its readings lost, and moving on cost is what the routing is for. The check stopped only a forger
+ * that was not first, so it bought little (docs/NETWORK_ROUTING_PHASE3_PLAN.md, section 1, decided
+ * by Mitra 2026-12-09). The binding is now for /status and routing, not a security control; forging
+ * wants signing (SEC-5). The old address keeps its subscriptions until it times out, so a moved node
+ * may get downstream messages twice meanwhile - accepted, as a repeat is harmless.
  *
- * A "set/" topic is exempt from the second check, deliberately: one node commanding another is what
- * a control driving an actuator elsewhere needs, and it is what the broker allows over MQTT too
- * (publishClientSend <org>/+/+/set/#). So this closes forging another node's READINGS and leaves
- * commanding it alone - which is the same line the broker draws. It does not create a binding
- * either: a node whose first packet is a "set/" for somebody else must not thereby become them.
+ * A "set/" topic records no binding: one node commanding another is what a control driving an
+ * actuator elsewhere needs, so a node whose first packet is a "set/" for somebody else must not
+ * thereby be recorded as them.
  *
  * Deliberately NOT checked: that the sender is a node we have heard of. A node's first packet is how
  * we learn it exists, and refusing unknown nodes would mean no node could ever join.
@@ -109,9 +111,10 @@ bool System_Router::relayPermitted(const uint64_t from, const String& topicPath,
       Serial.print(F(" - a relay loop? ")); Serial.println(topicPath);
     } else {
       // One address may speak for several node ids - a relay sends up for the nodes below it as well
-      // as itself - but each node id for only one address. Until hardware check 3 (a C3 on ESP-NOW
-      // below a LoRa node) this was one id per address, as a LoRa node was assumed to be a leaf: the
-      // relay's own first message bound its address, and everything it relayed was refused.
+      // as itself - but each node id for only one address, the last to claim it. Until hardware
+      // check 3 (a C3 on ESP-NOW below a LoRa node) this was one id per address, as a LoRa node was
+      // assumed to be a leaf: the relay's own first message bound its address, and everything it
+      // relayed was refused.
       std::lock_guard<std::mutex> guard(routerLock);
       Node* self = nodeAt(from);
       self->lastHeard = millis(); // Here as well as upstreamFrom, so a node id is never bound with an old lastHeard for expireNodes to find
@@ -121,13 +124,18 @@ bool System_Router::relayPermitted(const uint64_t from, const String& topicPath,
           claimant = &node;
         }
       }
-      if (self->speaksFor(nodeid)) {
-        permitted = true;
-      } else if (claimant) {
-        Serial.print(routerName); Serial.print(F(" refusing: ")); Serial.print(nodeid);
-        Serial.print(F(" already belongs to address ")); Serial.println(claimant->address, HEX);
-      } else {
-        permitted = true; // First sight: this address speaks for that node
+      permitted = true;
+      if (!self->speaksFor(nodeid)) {
+        if (claimant) { // The node has moved: it now comes up through this address
+          if (claimant->nodeid == nodeid) {
+            claimant->nodeid = String();
+          } else {
+            claimant->relayed.erase(std::remove(claimant->relayed.begin(), claimant->relayed.end(), nodeid), claimant->relayed.end());
+          }
+          Serial.print(routerName); Serial.print(F(": ")); Serial.print(nodeid);
+          Serial.print(F(" moved from address ")); Serial.print(claimant->address, HEX);
+          Serial.print(F(" to ")); Serial.println(from, HEX);
+        }
         if (self->nodeid.length()) {
           self->relayed.push_back(nodeid);
           Serial.print(routerName); Serial.print(F(": address ")); Serial.print(from, HEX);
@@ -242,9 +250,9 @@ void System_Router::forgetNode(const uint64_t address) { // Main task
   }
   downstream.remove_if([node](const Downstream& m) { return m.node == node; });
   node->routeTold = String(); // If it comes back, tell it again
-  // Release its node ids. The nodes below a relay that has gone will come up through another
-  // address, and would be refused while this one still held them. A node that comes back claims
-  // its own again with its first message. Main task, as relayPermitted reads them on any task -
+  // Release its node ids, so /status stops listing them. A node that has moved has already been
+  // taken by its new address (relayPermitted); one that comes back claims its own again with its
+  // first message. Main task, as relayPermitted reads them on any task -
   // so under the lock.
   {
     std::lock_guard<std::mutex> guard(routerLock);
@@ -304,7 +312,7 @@ void System_Router::expireNodes(const unsigned long timeoutMs) { // Main task
     // later than now, and now - lastHeard cannot wrap round (it did once, in ESP-NOW's expiry)
     const unsigned long now = millis();
     for (Node& node : nodes) {
-      const bool live = hasSubscriptionFrom(&node) || node.nodeid.length();
+      const bool live = hasSubscriptionFrom(&node) || node.nodeid.length() || !node.relayed.empty();
       if (live && ((now - node.lastHeard) >= timeoutMs)) {
         silent.push_front(node.address);
       }

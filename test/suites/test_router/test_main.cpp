@@ -32,8 +32,8 @@ const uint64_t addrF = 0xF6;  // test_resubscribe_on_discovery only
 const uint64_t addrG = 0x67;  // test_forget_node only
 const uint64_t addrH = 0x78;  // test_own_nodeid_refused only
 const uint64_t addrI = 0x89;  // test_route_told_to_nodes only
-const uint64_t addrJ = 0x9A;  // test_relay_released_on_forget only - a relay
-const uint64_t addrK = 0xAB;  // test_relay_released_on_forget only - the relay a node below moves to
+const uint64_t addrJ = 0x9A;  // test_node_moves and test_relay_released_on_forget - a relay
+const uint64_t addrK = 0xAB;  // test_node_moves only - the relay a node below moves to
 const uint64_t addrL = 0xBC;  // test_resubscribe_on_any_message only
 const uint64_t addrM = 0xCD;  // test_expire_nodes only - runs last, as it forgets every node
 const String nodeA = "esp32-aaaaaa";
@@ -110,28 +110,56 @@ void test_split_horizon() {
 }
 
 void test_identity_binding() {
-  // D claims to be A, which 0xA1 already is
-  TEST_ASSERT_FALSE(router->relayPermitted(addrD, topicOf(nodeA, "sht/temperature")));
-  router->upstreamFrom(addrD, topicOf(nodeA, "sht/forged"), "99", true, 1);
-  pump();
-  TEST_ASSERT_FALSE(outgoingHas(topicOf(nodeA, "sht/forged")));
-  // Commanding another node is open, and binds nothing - D can still become itself afterwards
+  // Commanding another node is open, and records nothing - D can still become itself afterwards
   TEST_ASSERT_TRUE(router->relayPermitted(addrD, topicOf(nodeB, "set/led/on")));
   TEST_ASSERT_TRUE(router->relayPermitted(addrD, discoveryTopic(), "esp32-dddddd"));
   TEST_ASSERT_TRUE(router->relayPermitted(addrD, topicOf("esp32-dddddd", "sht/temperature")));
-  // D may also speak for a node nobody has claimed - one below it, if D is a relay - and that node
-  // is then D's: A cannot claim it, nor D claim A
+  // D may also speak for another node - one below it, if D is a relay
   TEST_ASSERT_TRUE(router->relayPermitted(addrD, topicOf("esp32-d0d0d0", "sht/temperature")));
-  TEST_ASSERT_TRUE(router->relayPermitted(addrD, discoveryTopic(), "esp32-d0d0d0"));
-  TEST_ASSERT_FALSE(router->relayPermitted(addrA, topicOf("esp32-d0d0d0", "sht/temperature")));
-  TEST_ASSERT_FALSE(router->relayPermitted(addrD, topicOf(nodeA, "sht/temperature")));
+  router->subscribeFrom(addrD, topicOf("esp32-dddddd", "set/#"));
+  StringPrint out;
+  router->statusLines(&out, "linkfake");
+  TEST_ASSERT_CONTAINS("linkfake/below esp32-dddddd D4\n", out.text);
+  TEST_ASSERT_CONTAINS("linkfake/below esp32-d0d0d0 D4\n", out.text);
   // No node in the topic at all
   TEST_ASSERT_FALSE(router->relayPermitted(addrD, discoveryTopic(), ""));
 }
 
-// A relay speaks for the nodes below it as well as itself (hardware check 3: a C3 on ESP-NOW below
-// a LoRa node, whose gateway refused everything it relayed). When the relay is forgotten, the node
-// below can come up through another address; the relay claims its own id again when it returns.
+// Last claimant wins (docs/NETWORK_ROUTING_PHASE3_PLAN.md, section 1): a node that changes relay is
+// relayed at once through the new one. Until Phase 3 it was refused until the old relay was forgotten.
+void test_node_moves() {
+  const String relay = "esp32-jjjjjj";
+  const String below = "esp32-j0j0j0";
+  const String relayK = "esp32-kkkkkk";
+  router->upstreamFrom(addrJ, topicOf(relay, "sht/temperature"), "20", false, 0);
+  router->upstreamFrom(addrJ, topicOf(below, "sht/temperature"), "21", false, 0);
+  router->upstreamFrom(addrK, topicOf(relayK, "sht/temperature"), "22", false, 0);
+  pump();
+  TEST_ASSERT_TRUE(outgoingHas(topicOf(below, "sht/temperature")));
+  router->subscribeFrom(addrJ, topicOf(relay, "set/#"));
+  router->subscribeFrom(addrK, topicOf(relayK, "set/#"));
+  // The node below moves from J to K: relayed, and listed under K, not J
+  clearOutgoing();
+  router->upstreamFrom(addrK, topicOf(below, "sht/humidity"), "50", false, 0);
+  pump();
+  TEST_ASSERT_TRUE(outgoingHas(topicOf(below, "sht/humidity")));
+  StringPrint out;
+  router->statusLines(&out, "linkfake");
+  TEST_ASSERT_CONTAINS("linkfake/below esp32-j0j0j0 AB\n", out.text);
+  TEST_ASSERT_FALSE(out.text.indexOf("linkfake/below esp32-j0j0j0 9A\n") >= 0);
+  TEST_ASSERT_CONTAINS("linkfake/below esp32-jjjjjj 9A\n", out.text); // J is still itself
+  // And back again
+  TEST_ASSERT_TRUE(router->relayPermitted(addrJ, topicOf(below, "sht/temperature")));
+  // A relay itself moving - its own id, not one it relays - to K, with J's address left with none
+  TEST_ASSERT_TRUE(router->relayPermitted(addrK, topicOf(relay, "sht/temperature")));
+  StringPrint out2;
+  router->statusLines(&out2, "linkfake");
+  TEST_ASSERT_CONTAINS("linkfake/below esp32-jjjjjj AB\n", out2.text);
+  router->forgetNode(addrJ); // Leave nothing for the tests after
+  router->forgetNode(addrK);
+}
+
+// Forgetting a relay releases the node ids it spoke for; it claims its own again when it returns.
 void test_relay_released_on_forget() {
   const String relay = "esp32-jjjjjj";
   const String below = "esp32-j0j0j0";
@@ -141,7 +169,6 @@ void test_relay_released_on_forget() {
   pump();
   TEST_ASSERT_TRUE(outgoingHas(topicOf(relay, "sht/temperature")));
   TEST_ASSERT_TRUE(outgoingHas(topicOf(below, "sht/temperature")));
-  TEST_ASSERT_FALSE(router->relayPermitted(addrK, topicOf(below, "sht/temperature"))); // J's
   router->subscribeFrom(addrJ, topicOf(relay, "set/#"));
   router->subscribeFrom(addrJ, topicOf(below, "set/#"));
   StringPrint out;
@@ -149,8 +176,9 @@ void test_relay_released_on_forget() {
   TEST_ASSERT_CONTAINS("linkfake/below esp32-jjjjjj 9A\n", out.text);
   TEST_ASSERT_CONTAINS("linkfake/below esp32-j0j0j0 9A\n", out.text);
   router->forgetNode(addrJ);
-  TEST_ASSERT_TRUE(router->relayPermitted(addrK, topicOf(below, "sht/temperature")));  // moved to K
-  TEST_ASSERT_FALSE(router->relayPermitted(addrJ, topicOf(below, "sht/temperature"))); // now K's
+  StringPrint out2;
+  router->statusLines(&out2, "linkfake");
+  TEST_ASSERT_FALSE(out2.text.indexOf("9A") >= 0);
   TEST_ASSERT_TRUE(router->relayPermitted(addrJ, topicOf(relay, "sht/temperature")));  // J is back
 }
 
@@ -836,25 +864,30 @@ void test_route_told_to_nodes() {
   uplinksDown(millis());
 }
 
-// A node not heard from for the timeout is forgotten: its subscriptions, and its node ids, which
-// another address may then claim. One heard from since is kept. LoRaMesher calls this, as it has no
-// other way to tell a node has gone. Last: it forgets every node the other tests made.
+// A node not heard from for the timeout is forgotten: its subscriptions, and its node ids. One heard
+// from since is kept. LoRaMesher calls this, as it has no other way to tell a node has gone. Last: it
+// forgets every node the other tests made.
 void test_expire_nodes() {
   const String nodeM = "esp32-mmmmmm";
   const String sub = topicOf(nodeM, "set/#");
   router->subscribeFrom(addrM, sub);
   router->upstreamFrom(addrM, topicOf(nodeM, "sht/temperature"), "20", false, 0);
   router->expireNodes(60000);
-  TEST_ASSERT_FALSE(router->relayPermitted(addrA, topicOf(nodeM, "sht/temperature"))); // Still M's
+  StringPrint out;
+  router->statusLines(&out, "linkfake");
+  TEST_ASSERT_CONTAINS("linkfake/below esp32-mmmmmm CD\n", out.text); // Still there
+  TEST_ASSERT_TRUE(router->nodesBelow() > 1);
   delay(50);
   router->upstreamFrom(addrM, topicOf(nodeM, "sht/temperature"), "21", false, 0); // M heard again
   delay(50);
   router->expireNodes(80); // Every other node is older than this; M is not
-  TEST_ASSERT_FALSE(router->relayPermitted(addrA, topicOf(nodeM, "sht/temperature")));
-  TEST_ASSERT_TRUE(router->relayPermitted(addrM, topicOf(nodeA, "sht/temperature"))); // A forgotten - M (a relay) may claim it
+  StringPrint out2;
+  router->statusLines(&out2, "linkfake");
+  TEST_ASSERT_CONTAINS("linkfake/below esp32-mmmmmm CD\n", out2.text);
+  TEST_ASSERT_EQUAL(1, router->nodesBelow()); // Only M left
   delay(100);
   router->expireNodes(80);
-  TEST_ASSERT_TRUE(router->relayPermitted(addrA, topicOf(nodeM, "sht/temperature"))); // M forgotten
+  TEST_ASSERT_EQUAL(0, router->nodesBelow()); // M forgotten
   router->accept = true;
   injectPath(topicOf(nodeM, "set/led/on"), "1");
   pump();
@@ -884,6 +917,7 @@ void setup() {
   RUN_TEST(test_local_reading_goes_down);
   RUN_TEST(test_split_horizon);
   RUN_TEST(test_identity_binding);
+  RUN_TEST(test_node_moves);
   RUN_TEST(test_relay_released_on_forget);
   RUN_TEST(test_discovery_not_coalesced);
   RUN_TEST(test_priority_order);
