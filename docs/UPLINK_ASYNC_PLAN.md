@@ -1,6 +1,6 @@
 # Asynchronous uplinks, and a priority queue - plan
 
-Status: **steps 0-5 done**, 2026-12-09, on `uplink-async`. Left: the hardware checks below. The
+Status: **done** 2026-12-09, on `uplink-async`: steps 0-5 and hardware checks 1-5. The
 interim fix (below) was tried on `network-routing-lr` and left out of its merge; it is step 0 here.
 
 ## Why
@@ -266,6 +266,8 @@ adds an uplink:
 
 1. **The gateway relay** (Heltec B node, D gateway, as 2026-12-08): the node takes the gateway at
    once, and the gateway's answer time stays well under 200 ms while it publishes a burst.
+   **Passed 2026-12-09 in step 4**, with the C3 as the prober in place of B: 17-71 ms, the boot
+   burst included, and it took D every time.
 2. **MQTT dropped mid-burst** (`~set\tmqtt/hostname\tnoroute.invalid` on the gateway's serial):
    what was in flight goes out over LoRa or ESP-NOW, nothing stranded; it comes back when MQTT
    does.
@@ -286,7 +288,27 @@ adds an uplink:
    message after every two readings - two urgent topics - so description, route, discovery, name and
    the LED echoes all reached the broker within 5 minutes, in queue order.
 4. **A `Power_Deep` leaf**: does not sleep with a message in flight; wake time not longer than now.
+   **Passed 2026-12-09**: the C3 (`esp32-3c7ab8`) on `c3_pico` with `-D SYSTEM_TEST_POWER_DEEP` (60 s
+   cycle, 20 s awake) - MQTT in the task, no ESP-NOW. Every wake is a real deep-sleep wake with the
+   session kept: WiFi and MQTT up 8-9 s in, the 8-10 queued messages published within ~5 s, asleep
+   at exactly 20 s, nothing left unsent (9 cycles). With `power/wake` set to 10 s, so that sleep fell
+   due mid-burst, MQTT refused it (`okToSleep`, queued or in flight) and the node slept as the last
+   one was confirmed: 12-14 s awake, nothing unsent (6 cycles). Set back to 20 s after.
+   Capturing a C3 across deep sleep: reopen its USB port with DTR and RTS left asserted - lowering
+   them as the port reappears resets the chip (`rst:0x15`), and every "wake" is then a reset, held
+   3 minutes by the captive portal.
 5. **ESP8266** (`d1_mini`): builds, and behaves as before.
+   **Passed 2026-12-09** on a D1 Mini Pro (`esp8266-d7ff92`, `d1_mini_pro`): joined WiFi, enrolled,
+   connected; MQTT in `loop()` as before - the longest pass ~380 ms, one QoS 1 publish
+   (`SYSTEM_FRUGAL_LOOP_DEBUG`) - and in 5 minutes 60 queued, 60 published, none failed, no backlog.
+   `uploadfs` to it failed (esptool `C400`, a flash write error, ~5 minutes into its 14 MB filesystem
+   image) and left it unbootable (`ets_main.c`) until the firmware was flashed again; the WiFi
+   credential went in over serial instead (`~set wifi/<ssid> <password>`).
+
+Found alongside check 4, fixed: on a deep-sleep wake `System_Power::setup()` called `recover()`
+before `readConfigFromFS()`, so a `power/wake` or `power/mode` set over MQTT or the portal was not yet
+applied when `recover()` ran, and its "Waking for" reported the compiled-in wake. The config is now
+read first. Builds on C3 and ESP8266; not yet seen on a board.
 
 ## Done when
 

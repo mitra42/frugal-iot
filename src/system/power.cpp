@@ -355,6 +355,12 @@ void System_Power::pre_setup() {
   #endif
 }
 void System_Power::setup() {
+  // Config first: recover() and LightWifi_setup() use mode, and recover() reports wake_ms - which,
+  // read after, was the compiled-in value on every wake whatever power/wake had been set to
+  readConfigFromFS(); // Reads config (mode, wake, cycle) and passes to our dispatch
+  #ifdef SYSTEM_POWER_DEBUG
+    Serial.printf("Setup %s: %lu of %lu\n", name.c_str(), wake_ms, cycle_ms);
+  #endif
   if (wokeFromDeepSleep()) {
     // Only a deep sleep reboots - recovering from other modes doesn't run setup() at all.
     Serial.println(F("Power: Waking from deep"));
@@ -367,12 +373,6 @@ void System_Power::setup() {
       if (mode & DelaySleepBit) { // We'll use conditions to auto enter sleep (doesnt work yet)
         LightWifi_setup();
       }
-    #endif
-  }
-  {
-    readConfigFromFS(); // Reads config (mode, wake, cycle) and passes to our dispatch
-    #ifdef SYSTEM_POWER_DEBUG
-      Serial.printf("Setup %s: %lu of %lu\n", name.c_str(), wake_ms, cycle_ms); 
     #endif
   }
   // esp_log_level_set("*", ESP_LOG_DEBUG); // Optional aggressive debugging! 
