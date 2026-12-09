@@ -290,8 +290,16 @@ class PlatformIOConverter:
         uppercased. It has to reach every translation unit, so it cannot be a #define in the
         sketch: on ESP32 it goes in build_opt.h beside the .ino (as -DNAME), on ESP8266 at the
         top of <sketch>.ino.globals.h.
+
+        Not when that is a board's own name, which some cores define bare: the Heltec boards'
+        build.defines end in -D{build.board}, so on a Heltec V3 HELTEC_WIFI_LORA_32_V3 is always
+        defined. As [env:heltec_wifi_lora_32_V3]'s selector it would then be defined beside
+        HELTEC_WIFI_LORA_32_V32 whenever that env was asked for, and the "at most one" #error fires
+        (found 2026-12-11, examples/loramesher). Such a name gets _ENV added.
         """
-        return re.sub(r'[^A-Za-z0-9_]', '_', env_name).upper()
+        selector = re.sub(r'[^A-Za-z0-9_]', '_', env_name).upper()
+        board_names = {macro[len("ARDUINO_"):].upper() for macro in self.board_defines.values()}
+        return (selector + "_ENV") if (selector in board_names) else selector
 
     def process_env_sections(self) -> List[Tuple[str, Dict[str, List[str]]]]:
         """Every [env:xxx] section in file order, and the two per-env facts the header needs:

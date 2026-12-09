@@ -515,13 +515,16 @@ void System_LoraMesher::processReceivedPacket(loramesher::AddressType source, co
     if (topicPath == "subscribe") { // Always upstream
       router->subscribeFrom(source, payload);
     } else if (downstream) {
-      // Only from our own gateway (MESSAGE_ROUTING.md rule 37). Any other node could otherwise send
-      // us a set/ marked downstream, or a "route" that changes our cost. Also drops what an old
-      // gateway still has queued for us after we have moved to another, and anything that comes
-      // before we know our gateway - it resends once we subscribe to it.
-      if (source != gatewayNodeAddress) {
-        Serial.printf("LoRaMesher ignoring downstream from %04X, not our gateway %04X: %s\n",
-          source, gatewayNodeAddress, topicPath.c_str());
+      // Control frames only from our own gateway (MESSAGE_ROUTING.md rule 37): a "route" from any
+      // other node would change our cost, and so which uplink we use. Data from anyone - it only goes
+      // down, so cannot loop, and is no more than any node could send us anyway (until signing).
+      const bool control = (topicPath == "resubscribe") || (topicPath == "route");
+      if (control && (source != gatewayNodeAddress)) {
+        // Ignored
+        #ifdef SYSTEM_ROUTER_DEBUG
+          Serial.printf("LoRaMesher ignoring %s from %04X, not our gateway %04X\n",
+            topicPath.c_str(), source, gatewayNodeAddress);
+        #endif
       } else if (topicPath == "resubscribe") {
         resubscribeRequested = true; // Acted on in loop(), on the main task
       } else if (topicPath == "route") {

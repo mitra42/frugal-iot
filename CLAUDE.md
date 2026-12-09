@@ -295,6 +295,11 @@ anything that is not `[A-Za-z0-9_]` turned into `_`:
 #if defined(S2_MINI_4X)
 ```
 
+**A selector that is a board's own name gets `_ENV` added**, so `[env:heltec_wifi_lora_32_V3]`'s is
+`HELTEC_WIFI_LORA_32_V3_ENV`. The Heltec boards' `build.defines` end in `-D{build.board}`, so the
+bare name is always defined on that board, and asking for the V3.2 env set off the "at most one"
+`#error` (found 2026-12-11). `get_env_selector()` checks against the `board_defines` table.
+
 Selecting a non-default env is then **one `#define`**, added at the top of the generated file
 above the first `// [env:` block. It replaced a scheme where the non-default env was emitted
 inside `#if 0` and choosing it meant editing two `#if` lines.
@@ -851,6 +856,7 @@ carries whatever `dispatch()` handles and keeps in a member:
 | `wifi` | nothing — credentials live in `/wifi/<ssid>`, not in a member | `ssid`, `bars`, `status` |
 | `espnow` | `relay` if set; `below <nodeid> <address>` per live node below | `relaying`, `uplink` (relay, cost, hops, channel), `children`, `lr` (peers sent to at LR, with `SYSTEM_WIFI_LR_WANT`) |
 | `loramesher` | `below <nodeid> <address>` per live node below | `gateway` (nodeid, address, cost, hops) |
+| `mdns` | `below <nodeid> <address>` per node going up through this one | `peers` (how many), `uplink` (the peer gone up through, cost, hops) |
 
 The header's `uplink` line is `System_Messages::ownUplink()` - the active uplink and what is at its
 other end (relay or gateway nodeid, or the broker) - with its cost and hops; the same three go up as
@@ -2635,8 +2641,8 @@ publishes `frugal_iot/uplink` (`ownUplink()`: link name and parent), `cost` and 
 `/status` and the portal show the same.
 
 **A router tells its nodes below its route** - `"<cost> <hops> <nodeid>"`, from `System_Router::loop()`
-when `subscribesUpstream` is true - whenever that changes, and to a node first heard from
-(`routeTold`). LoRaMesher sends it as a `route` frame; ESP-NOW as a route advert
+whenever that changes, and to a node first heard from (`routeTold`). LoRaMesher and mDNS send it as a
+`route` frame; ESP-NOW as a route advert
 (`system/advert.h`). A node below on older firmware reads only the cost, through `toInt()`.
 
 **ESP-NOW** (`system/espnow.h`; "How it works" in the Phase 1 plan). A node with no relay, and nothing
@@ -2784,14 +2790,16 @@ message queued.
 - **A subscription is checked for org/project only** (`subscribePermitted()`). It used to go through
   `relayPermitted()`, which took the node id from the topic - the node being *listened to* - and so
   refused, or bound the wrong address for, a wired input on one node reading another node's sensor.
-- **mDNS forwards only what this node sends.** `System_MDNS::dispatch()` passes loopbacks only to its
-  router, never a message from the broker or another peer, which in most topologies reached the peer
-  directly. Its router has `subscribesUpstream` false, as a peer has its own way to the broker; a peer's
-  address is an FNV-1a hash of its nodeid; `onPeerLost()` calls `forgetNode()`. `publishToPeer()`
-  (a `set/` straight to its node) and `subscribeViaMdns()` stay as a side channel.
+- **mDNS is one router, like the others** (`System_Router_MDNS`; rules 5 and 24 in
+  `docs/MESSAGE_ROUTING.md`). A subscription goes to every peer as a `subscribe` frame; a new peer
+  is sent them all and a `resubscribe`. One made for a peer is marked `MsgFromMDNS`, never sent to
+  peers, and not sent up a WiFi uplink (`overWiFi()`: MQTT, mDNS) unless that peer goes up through us. `passesOn()` holds back what came over WiFi (MQTT or mDNS),
+  except from MQTT to a node going up through us; `below()` - a claimed node id - is what counts as
+  going up through us, for `/status` and `okToSleep()`. A peer's address is an FNV-1a hash of its
+  nodeid; `onPeerLost()` calls `forgetNode()`. Everything on mDNS is a frame, one acknowledged UDP datagram each (`sendDatagram`, `packetReceived`).
 
 **Lock order.** A link may call `subscribeFrom()`/`upstreamFrom()` from its own task (LoRaMesher's
-`App_LoRa_Recv`, the AsyncTCP task for mDNS). `routerLock` is taken inside `System_Messages`'
+`App_LoRa_Recv`, the async_udp task for mDNS). `routerLock` is taken inside `System_Messages`'
 `listsLock` (dispatch runs under it), so it is **never held while calling into
 `frugal_iot.messages`**. The downstream queue is main task only and not locked.
 

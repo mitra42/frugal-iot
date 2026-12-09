@@ -242,7 +242,6 @@ hello	KEYWORD2
 holdOutput	KEYWORD2
 holdable	KEYWORD2
 html_entities	KEYWORD2
-httpPost	KEYWORD2
 in_network	KEYWORD2
 infrequently	KEYWORD2
 init	KEYWORD2
@@ -282,7 +281,8 @@ mkdir	KEYWORD2
 module	KEYWORD2
 ms5803CRC4	KEYWORD2
 noteAuthFailure	KEYWORD2
-notifyPeersOfSubscription	KEYWORD2
+subscribeToPeers	KEYWORD2
+subscribePeer	KEYWORD2
 now	KEYWORD2
 ok	KEYWORD2
 okToSleep	KEYWORD2
@@ -315,7 +315,6 @@ probe4x	KEYWORD2
 processReceivedPacket	KEYWORD2
 provision	KEYWORD2
 publish	KEYWORD2
-publishToPeer	KEYWORD2
 publishToSubscribers	KEYWORD2
 queueDownstream	KEYWORD2
 queueFromCaptive	KEYWORD2

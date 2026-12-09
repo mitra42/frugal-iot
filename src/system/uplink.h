@@ -29,6 +29,9 @@
 #ifndef SYSTEM_COST_LORAMESHER
   #define SYSTEM_COST_LORAMESHER 10
 #endif
+#ifndef SYSTEM_COST_MDNS
+  #define SYSTEM_COST_MDNS 1        // To a peer on the same WiFi - a LAN hop, as MQTT's
+#endif
 
 #ifndef SYSTEM_UPLINK_CONFIRM_MS
   #define SYSTEM_UPLINK_CONFIRM_MS 10000 // confirmTimeoutMs() default: unconfirmed this long, a message goes back
@@ -64,6 +67,7 @@ class System_Uplink {
      * knows. Defined in message.cpp, which has System_Message. */
     virtual System_Send send(System_Message& m, uint32_t& id);
     virtual uint8_t room() { return 1; } // How many more it can take now. Asked before each send()
+    virtual bool overWiFi() { return false; } // MQTT and mDNS: a peer's subscription is not sent up it (rule 5)
     virtual unsigned long confirmTimeoutMs() { return SYSTEM_UPLINK_CONFIRM_MS; } // Then it goes back
     // Route cost from this node to the broker through this uplink, or SYSTEM_ROUTE_NONE. May change
     // at any time, e.g. when what is behind it changes; System_Messages asks each loop().

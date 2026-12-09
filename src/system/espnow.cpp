@@ -637,9 +637,14 @@ void System_ESPNow::handle(const Rx& r) {
     if (frameDecode(r.data, maxLen, topicPath, payload, retain, qos, downstream)) { // Reports if not
       const bool fromRelay = relayValid && (r.from == relay);
       if (downstream) {
-        if (!fromRelay) {
-          Serial.print(F("ESP-NOW: ignoring downstream from ")); Serial.print(r.from, HEX);
-          Serial.print(F(", not our relay: ")); Serial.println(topicPath);
+        // Control frames only from our relay (MESSAGE_ROUTING.md rule 37); data from anyone - it only
+        // goes down, so cannot loop. (A "route" comes as an advert on ESP-NOW - see handleAdvert.)
+        if ((topicPath == "resubscribe") && !fromRelay) {
+          // Not answered
+          #ifdef SYSTEM_ROUTER_DEBUG
+            Serial.print(F("ESP-NOW: ignoring resubscribe from ")); Serial.print(r.from, HEX);
+            Serial.println(F(", not our relay"));
+          #endif
         } else if (topicPath == "resubscribe") {
           Serial.println(F("ESP-NOW: relay asked for subscriptions, resending"));
           frugal_iot.messages->reQueueSubscriptions();
@@ -649,8 +654,10 @@ void System_ESPNow::handle(const Rx& r) {
       } else if (fromRelay) {
         // Our relay is sending up through us, while we go up through it: a loop of two. Drop it, so
         // we search again - and our own cost, now gone, reaches it in a "route" frame.
-        Serial.print(F("ESP-NOW: relay ")); Serial.print(relay, HEX);
-        Serial.println(F(" is sending up through us - a loop, dropping it"));
+        #ifdef SYSTEM_ROUTER_DEBUG
+          Serial.print(F("ESP-NOW: relay ")); Serial.print(relay, HEX);
+          Serial.println(F(" is sending up through us - a loop, dropping it"));
+        #endif
         relayValid = false;
         relayCost = SYSTEM_ROUTE_NONE;
         nextSearchAt = millis() + searchBackoff;

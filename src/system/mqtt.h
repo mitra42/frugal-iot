@@ -86,6 +86,7 @@ class System_Uplink_MQTT : public System_Uplink {
     #endif
     uint8_t cost() override { return SYSTEM_COST_MQTT; } // GSM, later, will be another MQTT uplink with its own cost
     const char* uplinkName() override { return "MQTT"; }
+    bool overWiFi() override { return true; }
     String parent() override; // The broker's host name
   protected:
     System_MQTT* mqtt;

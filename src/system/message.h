@@ -54,11 +54,7 @@ enum System_Priority : uint8_t {
 #define MsgIsLoopback 0x80        // Outgoing message, but looped back in case any wired topics listening
 #ifdef SYSTEM_MDNS_WANT
   #define MsgFromMDNS 0x100
-  #define MsgMdnsDelivered 0x200 // Outgoing: mDNS peer delivery (publishToPeer, or notifyPeersOfSubscription)
-                                 // has already succeeded for the current payload - set in attemptMdns(),
-                                 // cleared in sendRemote() when the payload changes. Until it's set,
-                                 // attemptMdns() keeps retrying every loop() (independent of whether
-                                 // MQTT/LoRaMesher have accepted the message yet).
+  #define MsgMdnsDelivered 0x200 // Outgoing subscription: sent to every mDNS peer, or held to retry - see attemptMdns()
 #endif
 
 class System_Messages; // to allow forward reference
@@ -73,7 +69,7 @@ class System_Message { // Only used for outgoing queued messages
     const String topicPath;
     String payload;    // Retained payload
     System_Message(const String& topicPath, const String& payload, const bool retain, const int qos, const uint16_t flags);
-    System_Message(const String& topicPath); // For subscriptions
+    System_Message(const String& topicPath, uint16_t flags = 0); // For subscriptions
     //~System_Message();
     // Only currently relevant/accurate on incoming
     bool isThisNode(); // True if message topic matches the 'org/project/node/'
@@ -85,6 +81,11 @@ class System_Message { // Only used for outgoing queued messages
     bool isSubscription();
     bool isFromCaptive();
     bool isFromSerial();
+    bool isFromMQTT();
+    #ifdef SYSTEM_MDNS_WANT
+      bool isFromMDNS();
+      bool isMdnsDelivered(); // A subscription sent to every mDNS peer, or held to retry - see attemptMdns()
+    #endif
     bool isFromFS();
     bool isLoopback(); // Sent by this node (its own, or relayed up from a node below), looped back
     void maybeWriteToFS(bool appendValue = false);
@@ -104,13 +105,7 @@ class System_Message { // Only used for outgoing queued messages
     bool send();
     void dispatch();
     #ifdef SYSTEM_MDNS_WANT
-      // Attempt mDNS peer delivery for this message: notifyPeersOfSubscription for a
-      // subscription message, or publishToPeer for a data
-      // message's current payload. Retries every loop() until it succeeds
-      // (MsgMdnsDelivered), independently of MQTT/LoRaMesher - called from
-      // sendOutgoingQueued() for every queued message, each tick, regardless of
-      // queue position. Purely a side channel: its result does not affect whether
-      // the active uplink considers this message sent.
+      // A subscription to every mDNS peer, from sendOutgoingQueued() - see message.cpp
       void attemptMdns();
     #endif
   private:
@@ -125,7 +120,7 @@ class System_Messages : public System_Base {
   public:
     String topicPrefix;  // Also used by OTA
     System_Messages();
-    void subscribe(const String topicPath);
+    void subscribe(const String topicPath, uint16_t flags = 0); // flags: MsgFromMDNS for a peer's - see message.cpp
     // This will be re-overloaded as send, but keeping separate as deal with some mem leaks
     void send(const String topicPath, const String payload, bool retain, uint8_t qos, System_Priority priority = PRIORITY_URGENT); // send and loopback
     // The same, for a router relaying up a message from a node below: the loopback remembers the node
@@ -149,9 +144,8 @@ class System_Messages : public System_Base {
     void queueLoopback(const String &topicPath, const String &payload, System_RouterNode* fromNode = nullptr);
     void sendRemote(const String topicPath, const String payload, bool retain, uint8_t qos, uint16_t flags, System_Priority priority = PRIORITY_URGENT); // Only remote send, no loopback
     #ifdef SYSTEM_MDNS_WANT
-      // Send HTTP subscribe POSTs to a newly-discovered mDNS peer for every
-      // locally-registered subscription whose topic path starts with that peer's prefix.
-      void subscribeViaMdns(const String& peerNodeId, IPAddress ip, uint16_t port);
+      // All our subscriptions to one mDNS peer - see message.cpp
+      void subscribeViaMdns(const String& peerNodeId);
     #endif
     // Public so the tests in test/ can see what a module published: with no broker connected
     // nothing leaves this queue, and sendRemote() keeps only the latest payload per topic.

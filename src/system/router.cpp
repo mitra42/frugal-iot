@@ -11,9 +11,8 @@
 #include "system/message.h"
 #include "misc.h"            // match_topic
 
-System_Router::System_Router(const char* routerName, const bool subscribesUpstream)
-: routerName(routerName),
-  subscribesUpstream(subscribesUpstream)
+System_Router::System_Router(const char* routerName)
+: routerName(routerName)
 { }
 
 // Caller holds routerLock
@@ -132,9 +131,11 @@ bool System_Router::relayPermitted(const uint64_t from, const String& topicPath,
           } else {
             claimant->relayed.erase(std::remove(claimant->relayed.begin(), claimant->relayed.end(), nodeid), claimant->relayed.end());
           }
-          Serial.print(routerName); Serial.print(F(": ")); Serial.print(nodeid);
-          Serial.print(F(" moved from address ")); Serial.print(claimant->address, HEX);
-          Serial.print(F(" to ")); Serial.println(from, HEX);
+          #ifdef SYSTEM_ROUTER_DEBUG
+            Serial.print(routerName); Serial.print(F(": ")); Serial.print(nodeid);
+            Serial.print(F(" moved from address ")); Serial.print(claimant->address, HEX);
+            Serial.print(F(" to ")); Serial.println(from, HEX);
+          #endif
         }
         if (self->nodeid.length()) {
           self->relayed.push_back(nodeid);
@@ -191,9 +192,7 @@ void System_Router::subscribeFrom(const uint64_t from, const String& topicPath) 
         subscriptions.push_front({topicPath, node});
       }
     }
-    if (subscribesUpstream) {
-      frugal_iot.messages->subscribe(topicPath);
-    }
+    frugal_iot.messages->subscribe(topicPath, subscribeFlags);
   }
 }
 
@@ -234,7 +233,7 @@ void System_Router::upstreamFrom(const uint64_t from, const String& topicPath, c
 void System_Router::dispatch(System_Message& msg) { // Main task, inside System_Messages' lock
   std::lock_guard<std::mutex> guard(routerLock);
   for (const Subscription& sub : subscriptions) {
-    if ((sub.node != msg.fromNode) && match_topic(msg.topicPath, sub.topicPath)) { // + and # wildcards
+    if ((sub.node != msg.fromNode) && match_topic(msg.topicPath, sub.topicPath) && passesOn(msg, sub.node)) { // + and # wildcards
       queueDownstream(sub.node, msg.topicPath, msg.payload); // Sent from loop()
     }
   }
@@ -270,26 +269,22 @@ void System_Router::forgetNode(const uint64_t address) { // Main task
  * and also sent on a change. A node on older firmware reads it with toInt(), which stops at the first
  * space, so it still gets the cost. Sent at once on a change,
  * which is what lets a node below drop a route that has gone before we could pick it as ours - see
- * decision 2 in docs/NETWORK_ROUTING_PHASE1_PLAN.md. Tree links only: a peer has its own uplink.
+ * decision 2 in docs/NETWORK_ROUTING_PHASE1_PLAN.md. On mDNS a peer that does not go up through us
+ * is told too, and ignores it (rule 37).
  * Only to nodes with a subscription - every live node has at least its set/# - so a node that has
  * gone (forgetNode) is not sent to forever.
  */
 void System_Router::loop() { // Main task
   std::forward_list<Node*> toAsk;
   std::forward_list<Node*> toTell;
-  String route; // Before the lock - see router.h
-  if (subscribesUpstream) {
-    route = String(frugal_iot.messages->ownCost()) + ' ' + String(frugal_iot.messages->ownHops()) + ' ' + frugal_iot.nodeid;
-  }
+  const String route = routeAdvert(); // Before the lock - see router.h
   {
     std::lock_guard<std::mutex> guard(routerLock);
     toAsk.swap(resubscribePending);
-    if (subscribesUpstream) {
-      for (Node& node : nodes) {
-        if ((node.routeTold != route) && hasSubscriptionFrom(&node)) {
-          node.routeTold = route;
-          toTell.push_front(&node);
-        }
+    for (Node& node : nodes) {
+      if ((node.routeTold != route) && hasSubscriptionFrom(&node)) {
+        node.routeTold = route;
+        toTell.push_front(&node);
       }
     }
   }
@@ -302,6 +297,10 @@ void System_Router::loop() { // Main task
     queueDownstream(node, "route", route);
   }
   sendDownstreamQueued();
+}
+
+String System_Router::routeAdvert() { // Main task
+  return String(frugal_iot.messages->ownCost()) + ' ' + String(frugal_iot.messages->ownHops()) + ' ' + frugal_iot.nodeid;
 }
 
 void System_Router::expireNodes(const unsigned long timeoutMs) { // Main task
@@ -326,7 +325,7 @@ void System_Router::expireNodes(const unsigned long timeoutMs) { // Main task
 void System_Router::statusLines(Print* const out, const char* const moduleId) { // Main task
   std::lock_guard<std::mutex> guard(routerLock);
   for (Node& node : nodes) {
-    if (hasSubscriptionFrom(&node)) {
+    if (below(node)) {
       out->print(moduleId); out->print(F("/below "));
       out->print(node.nodeid.length() ? node.nodeid : String(F("?")));
       out->print(' ');
@@ -344,7 +343,7 @@ size_t System_Router::nodesBelow() { // Main task
   std::lock_guard<std::mutex> guard(routerLock);
   size_t n = 0;
   for (Node& node : nodes) {
-    if (hasSubscriptionFrom(&node)) {
+    if (below(node)) {
       n += 1 + node.relayed.size();
     }
   }

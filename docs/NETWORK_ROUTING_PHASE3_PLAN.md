@@ -2,7 +2,11 @@
 
 Status: **decisions taken 2026-12-09** (Mitra's answers are under "Decisions" at the end and are
 applied in each section). **Step 1 (identity binding) done** on branch `network-routing-phase3`,
-2026-12-09: tested on a C3 and on hardware - see the results under section 6. It builds on Phases 0-2
+2026-12-09: tested on a C3 and on hardware - see the results under section 6. **Step 2 (mDNS uplink)
+done** on the same branch, 2026-12-10: tested on hardware (C3 - mDNS - Heltec - LoRa - gateway) and
+the on-board tests (56/58; the two `test_battery` failures are the C3 having a battery fitted) - see
+"As built" under section 5 and the results under section 6. **mDNS became one router** the same day
+(decision 9, "One router" under section 5) - tested on hardware (C3 - mDNS - D - LoRa - gateway); the on-board suites compile but were not run. It builds on Phases 0-2
 ([NETWORK_ROUTING_PLAN.md](NETWORK_ROUTING_PLAN.md)) and on uplink-async
 ([UPLINK_ASYNC_PLAN.md](UPLINK_ASYNC_PLAN.md)), all merged to `main`.
 
@@ -196,7 +200,8 @@ WiFi has no internet, and C is on ESP-NOW below B. L is a LoRa node below A.
 **The frame carries the direction** on ESP-NOW and LoRa. Both use the one frame format,
 `system/frame.h`: `<qos><retain><topic>:<payload>\0`, where qos is `QOS_DOWNSTREAM` (12, sent as
 `<`) for a frame going down and an ordinary 0-2 going up. A receiver takes a `<` frame as downstream
-only from its own relay or gateway (rule 37), and anything else as upstream from a node below.
+from anyone - only the control frames `route` and `resubscribe` must come from its own relay or
+gateway (rule 37, as decided under 8) - and anything else as upstream from a node below.
 Inside a node the direction is which queue a message is in: `outgoing` (to the active uplink) is
 upstream; `incoming`, including loopbacks, is downstream.
 
@@ -226,7 +231,8 @@ outside, or go up from them, is stuck, including anything to or from L.
 - **B's upstream messages and subscriptions go to the peer marked upstream.** Simplest is to POST
   the frame itself (`frameEncode()`), so mDNS carries direction, qos and retain the same way the
   other links do; otherwise a form field saying so. These POSTs are the "you are my route" signal:
-  no handshake. A then applies rule 37 as the other links do: `<` accepted only from its own uplink.
+  no handshake. B then applies rule 37 as the other links do: `route` and `resubscribe` accepted
+  only from its own uplink.
 - **The peer has a second, child router** on mDNS, with `subscribesUpstream` set: what B sends up
   goes on up through the peer's uplink (LoRa for A), and messages for B and C - from the broker,
   from LoRa, or from A's own modules - come back down through it, like any router.
@@ -248,6 +254,159 @@ Up and down then work as for any router. C's reading: ESP-NOW up to B, mDNS up t
 gateway. L's reading: LoRa up to A, looped back at A, matched to B's subscription held in A's
 child router, mDNS down to B, ESP-NOW down to C if C subscribed.
 
+### As built (2026-12-09)
+
+`system/mdns.h`/`.cpp`; `System_Frugal` adds the uplink after ESP-NOW's.
+
+- **TXT record**: `cost` and `hops`, set from `loop()` when they change. It is the child router's
+  `routeAdvert()`, which says 255 while our active uplink is mDNS - the same value the child router
+  sends its nodes in "route". A peer on older firmware has no `cost`, so is never chosen.
+- **Choosing the peer** (`chooseUpstreamPeer`, after each query): the cheapest with a route; the
+  current one is kept unless another is strictly cheaper. While in use its cost follows its "route"
+  frames; while not, its TXT record. A switch of peer while mDNS is the active uplink resends all
+  subscriptions, as a new gateway does. Whether to use mDNS at all is `chooseUplink()`'s, as ever.
+- **`System_Uplink_MDNS`**: connected only while that peer has a route - no LCD case over mDNS, where
+  the side channel does that job. After `SYSTEM_MDNS_FAILS` (3) failed POSTs in a row the peer is
+  dropped, and not chosen again until a query shows its route.
+- **Receiving**: the POST handler (AsyncTCP task) only queues `name=frame`; `loop()` decodes. Down:
+  `route` and `resubscribe` only from the uplink peer (rule 37), data from any peer to
+  `queueIncoming(MsgFromMDNS)`. Up
+  from the uplink peer while we use it: a loop of two, so it is dropped, as ESP-NOW does. Any other up:
+  the child router, `subscribeFrom` or `upstreamFrom`, addressed by `addressOf(nodeid)`.
+- **`System_Router_MDNS_Child`** (named "mDNS relay"): every message is dispatched to it; nodes
+  silent for `SYSTEM_MDNS_CHILD_TIMEOUT_MS` (30 min) expire, and a lost peer is forgotten at once.
+  While it has nodes, `okToSleep()` refuses any sleep that turns the WiFi off.
+- **Side channel**: `publishToPeer` and `notifyPeersOfSubscription` skip the uplink peer while it is
+  in use, and report it delivered so `attemptMdns()` does not retry. A peer's `resubscribe` POST is
+  not answered on the side channel then either. Nor is a subscription to a peer's own topics sent to
+  it on the side channel when that peer goes up through us - it is the relay subscribing upstream for
+  the peer (`System_Router::isBelow`; seen on hardware, step 2's first run).
+- `/status?full`: `mdns/peers`, `mdns/uplink`; `mdns/below ...` per node going up through us.
+
+### One router (decision 9, 2026-12-10)
+
+Replaces the two routers and the side channel in "As built" above; that section is kept as the
+history of what was tested on hardware first.
+
+- **`System_Router_MDNS`** is the only mDNS router, subscribing upstream like any other (so the
+  router's `subscribesUpstream` flag is gone). `System_Router_MDNS_Child`, `publishToPeer`,
+  `notifyPeersOfSubscription`, `addPeerSubscription`, `sideChannelSkips`, `isBelow` and
+  `SYSTEM_MDNS_CHILD_TIMEOUT_MS` are gone; so are the `name=<topic>`, `name=subscribe` and
+  `name=resubscribe` POSTs. Everything on mDNS is a frame.
+- **Subscriptions go to every peer** (rule 24): `attemptMdns()` now handles only subscriptions, via
+  `subscribeToPeers()`. A newly found peer is sent all our subscriptions (`subscribeViaMdns`, no
+  longer filtered to that peer's topics) and a `resubscribe` frame; a `resubscribe` from any peer is
+  answered the same way (rule 37). `onNewPeer` runs after the peer list is updated, as `sendFrame`
+  looks the peer up there.
+- **The WiFi rule** (rule 5) is `System_Router_MDNS::passesOn()`, a new virtual on `System_Router`
+  called from `dispatch()`: nothing from a peer over mDNS (`MsgFromMDNS`, or relayed up from one of
+  ours - `fromNode` is one of this router's nodes) goes out over mDNS; nothing from MQTT does either,
+  except to a node that goes up through us (exception 1).
+- **"Goes up through us"** is `below()`, the other new virtual: a node that has claimed a node id
+  (rule 6). On LoRa and ESP-NOW it stays "holds a subscription". It drives `/status`'s
+  `mdns/below` lines and `okToSleep()` (exception 2: an LCD that only subscribed does not keep the
+  WiFi awake).
+- **A node that leaves without saying** - goes from our mDNS uplink to its own MQTT - still holds its
+  claims, which would keep our WiFi awake for good now that there is no 30-minute expiry. So a peer
+  whose TXT record advertises a route has its claims released (`releaseClaims`), keeping its
+  subscriptions: a node going up through mDNS always advertises 255.
+- **A `subscribe` from the uplink peer is no longer a loop of two**: subscriptions now go to every
+  peer, so only an upward data frame from it is.
+- **Rule 5 covers subscriptions too**, found on hardware (C3 - mDNS - D, 2026-12-10). Without it
+  each peer's subscriptions came back to it - D's own `set/#` from the C3, by its uplink and by
+  `subscribeToPeers` - and each then POSTed the other its internal `set/` loopbacks. A subscription
+  made for a peer is marked `MsgFromMDNS` (the router's `subscribeFlags`) and not sent over mDNS
+  again: not by `attemptMdns`, `subscribeViaMdns` or `System_Uplink_MDNS::send`. A copy made for
+  ourselves or a node below is not covered by it (`System_Messages::subscribe`). After it, over
+  4 minutes, D sent the C3 only its `set/#` subscription and the gateway's uptime the C3 is wired to.
+- **Nor up a WiFi uplink** (Mitra, 2026-12-10): a peer's subscription is not sent up MQTT or mDNS
+  (`System_Uplink::overWiFi()`), as the peer is on that WiFi and sent it there itself - unless the
+  peer goes up through us (`heldForBelow`). It is taken as delivered, so a switch to LoRa or ESP-NOW
+  re-queues it and it goes up there; and a peer newly going up through us re-queues them, so they go
+  up our MQTT too. Without this every MQTT node subscribed on the broker to every peer's
+  subscriptions.
+- **Not twice to the uplink peer:** a subscription every peer has (`MsgMdnsDelivered`) is not sent
+  again by `System_Uplink_MDNS`, our uplink peer being one of them.
+- **Answering at the asker's address** (Mitra, 2026-12-10). A frame from a node we do not know makes
+  it a peer at the address the frame came from (`heardFrom`), so a `resubscribe` is answered even
+  before our own query has found the asker. Finding a peer was briefly made to only ask, to drop the
+  duplicate below - but a peer that did not notice us restart then kept our OLD subscriptions: the
+  C3, reflashed with a new wire to D's uptime, never got it from D over mDNS (check 1, first run).
+  So a new peer is sent ours as well as asked.
+- **A failed subscription POST is retried** (2026-12-11). It was retried only while the subscription
+  was still in `outgoing`, so once the uplink had taken it a peer that missed it went without until
+  it next asked. Now a failed POST is kept, per peer, in `System_MDNS::unsent` and tried again each
+  `periodically()` until it gets through or the peer is lost; a new peer starts with an empty list,
+  as it is sent everything anyway. A peer that fails once in a pass is not tried again in it, as each
+  try can wait the whole POST timeout. It also ends retrying every `loop()` - at up to 500 ms a try -
+  while a peer does not answer.
+- **Costs, not exceptions:** a peer that only subscribed is sent `route` frames it ignores; when two
+  peers find each other at once, each sends its subscriptions twice.
+- **Tests:** on-board suites 56/58 on the C3 (`test_battery`'s 2 as before). Hardware, 2026-12-10:
+  after D restarted, each side sent its subscriptions twice and nothing else; D then sent the C3 only
+  the uptime it is wired to. After "finding a peer only asks", with the C3 restarted: one
+  `resubscribe` from the C3, one answer from D, and the uptime still reached the C3 (17 frames in
+  200 s) from what D held - which is what hid the bug above.
+
+### Results, check 5 (a node below the mDNS link), 2026-12-10
+
+Supermini (`esp32-184be1`, `supermini_espnow`: ESP-NOW only, no broker, wired to A's uptime) - ESP-NOW
+- C3 (`c3_pico_mdns_espnow`: no broker, mDNS, relaying on ESP-NOW) - mDNS - D (`heltec_node_mdns`, on
+USB power, so not on serial) - LoRa - A (`heltec_gateway`) - broker. Four links, three kinds.
+
+- The supermini found the C3 as its relay (cost 12, its own 14, hops 4) at its second search, 30 s in.
+- **Up:** the C3 relayed 62 of its messages to D in 6 minutes, readings, discovery and its `set/`s.
+- **Down:** its subscription to A's uptime went supermini - C3 - D (one `subscribe` frame each hop);
+  A's uptime came back LoRa - D - C3 (21 frames) - ESP-NOW, and the supermini's control followed it
+  from 18:40:24 on, switching every 30-60 s for the rest of the run.
+- **POST timing** (now printed under `SYSTEM_MDNS_DEBUG`): 141 POSTs, none failed, median 216 ms,
+  90th percentile 236 ms, 36-279 ms. Size makes little difference; it is the new TCP connection and
+  the round trips, probably waiting on the peer's WiFi power saving. So each mDNS message holds up the
+  main loop about a fifth of a second - see "UDP" below.
+
+### Results, check 5 again over UDP, 2026-12-11
+
+The same chain - supermini `esp32-184be1` on ESP-NOW below the C3, the C3 up through D over mDNS, D on
+LoRa to A - with frames as UDP datagrams (step 2 of the list above) and the retry of failed
+subscription sends (step 1). D and C3 on serial, 17 minutes across three captures.
+
+- **First run failed, from my mistake:** the service had moved to `_frugaliot._udp` but
+  `advertiseRoute()` still set the TXT record on `tcp` ("Service doesn't exist"), so D advertised no
+  route and the C3 had no uplink. With nothing better, the C3 took the supermini as its ESP-NOW relay
+  at cost 255. Fixed; worth knowing that a cost-255 ESP-NOW relay is taken when there is nothing else.
+- **Fixed run:** the C3 went up through D at cost 12. Up: 60 of the supermini's readings in 5 minutes
+  through the C3 to D, and on over LoRa. Down: A's uptime from D to the C3 (19 in 5 minutes) and a
+  `set/` for the supermini. At the broker: the supermini's `controlhysteresis/out` (07:20:28) and
+  `ledbuiltin/on` (07:20:55). The control publishes only when its input changes, so A's uptime
+  reached it.
+- **Send time:** 107 acknowledged sends, median 6 ms, p90 9 ms, max 18 ms - against 216 ms median
+  over HTTP. No ack was missed while both peers were up.
+- **While a peer restarts:** D sent the rebooting C3 a `route` 32 times in 6 seconds, each waiting the
+  whole 200 ms - the router's down queue retries every `loop()`. It was the same over HTTP at 500 ms,
+  so not new, and stopped when the C3 came back. A backoff in `sendDown` would remove it; not done.
+- **Not exercised:** a subscription whose send failed and was retried from `unsent` - no subscription
+  send failed in these runs.
+
+### Results, one router on the real broker, 2026-12-10
+
+C3 (`esp32-3c7ab8`, `c3_pico_mdns_mqtt`) and D (`esp32-60f075`, `heltec_mdns_mqtt`), both on the
+broker and mDNS, each wired to the other's uptime, MQTT debug on; A on USB power as the LoRa gateway.
+
+- **Check 2, exception 1:** the C3's MQTT failing for real (refused re-enrolment, 409) - it went up
+  through D at cost 2; its readings reached the broker through D (D, wired to them, got them back
+  over MQTT); D sent it what came from the broker for it (A's uptime, its own `set/` echoes). After
+  `frugal-iot-resetnode` the C3 enrolled, went to MQTT 30 s later (`SYSTEM_UPLINK_SWITCH_MS`), and D
+  released it at its next query ("has a route of its own now").
+- **Check 1, rule 5:** with both on MQTT, each sent the other its uptime over mDNS (22-23 frames in
+  4 min) as well as getting it over MQTT. The C3's `set/ledbuiltin/on` from the broker reached D:
+  passed on to the C3 while it went up through D, not once in 6 arrivals after the release.
+  Neither subscribed on MQTT for a peer's subscription (C3: its `set/#` and D's uptime only).
+- **Seen, as designed:** A still sends D over LoRa what D subscribed to when it was A's LoRa node,
+  and D passes that on (LoRa is not WiFi) - the stale path of decision 2, gone after 2 h. And D keeps
+  the MQTT subscription it made for the C3 while it went up through D, so goes on receiving the
+  C3's `set/` and discarding it until it restarts - there is no unsubscribe (rule 28). Downstream from a LoRa or ESP-NOW uplink also goes to a peer that has the same
+  message over MQTT - rule 5 covers only what came over WiFi.
+
 ### Questions this leaves (for the implementation)
 
 - **The TXT record changes with the route**, and mDNS caches records; how fast B sees A lose its
@@ -255,7 +414,18 @@ child router, mDNS down to B, ESP-NOW down to C if C subscribed.
   once, as ESP-NOW does after `SYSTEM_ESPNOW_FAILS`.
 - **Identity binding** applies on the child router too: A's child router binds B's node id to B's
   address (a hash of B's node id, `addressOf()`), and a node below B goes up as relayed by B.
-- **The send is synchronous** (`httpPost`, 500 ms timeout) on the main task. For an uplink that
+- **UDP instead of HTTP** (Mitra, 2026-12-10): mDNS only finds the peers; HTTP was used because the
+  captive portal's server was already listening. Each POST is a TCP connection, ~200 bytes of
+  headers, a percent-encoded body and a reply - 8-10 packets, ~216 ms measured. The frame as one UDP
+  datagram to the peer's address would be one packet, with an acknowledgement of our own for upstream
+  (as ESP-NOW's), so the uplink still knows a message got through. That would also make the send
+  fast enough that the blocking below mostly goes away. **Done 2026-12-11**, with every frame acked,
+  not only upstream ones, so every caller keeps the meaning a failed POST had (one rule, not two).
+  `sendDatagram` waits up to `SYSTEM_MDNS_ACK_MS` (200). The service is now `_frugaliot._udp` on
+  `SYSTEM_MDNS_PORT` (4242), and `SYSTEM_MDNS_MAXFRAME` went from 4096 to 1400 to fit one
+  unfragmented datagram, as ESP-NOW v2's 1470 already limits frames. See MESSAGE_ROUTING.md, "mDNS:
+  a UDP datagram per frame".
+- **The send is synchronous** (`sendDatagram`, up to 200 ms for its ack; was `httpPost`, 500 ms) on the main task. For an uplink that
   matters more than for the side channel, as every message goes that way. `System_Uplink`'s
   in-flight mechanism (uplink-async) allows an asynchronous send later; synchronous first.
 - **ESP32 only**, as mDNS is.
@@ -271,11 +441,33 @@ relaying for nodes below it - has everything it relays dropped by the broker, si
 Phase 1's relays were all LoRa builds, so it has not shown. The mDNS uplink (5) has the same gap:
 the peer publishes B's messages under its own account.
 
-**Proposed:** send the flag for any build that can relay - `SYSTEM_LORAMESHER_WANT`,
+**Done** (decision 7, 2026-12-10): `lora:true` for any build with `SYSTEM_LORAMESHER_WANT`,
+`SYSTEM_ESPNOW_WANT` or `SYSTEM_MDNS_WANT` - which, as `SYSTEM_ESPNOW_WANT` is in most examples'
+`build_flags_library`, is nearly every ESP32 build, so nearly every node may publish anywhere in its
+organization. That is why it is to be revisited with signing. The server updates `lora` on a
+re-enrolment (`enrol.js`, `ON CONFLICT ... DO UPDATE`), but a node only re-enrols when it has no
+credential, so a node enrolled before this keeps its groups until it is reset (`resetnode`).
+
+Was proposed: send the flag for any build that can relay - `SYSTEM_LORAMESHER_WANT`,
 `SYSTEM_ESPNOW_WANT`, or `SYSTEM_MDNS_WANT` once the mDNS uplink exists. The server's field is
 called `lora`, so either keep the name (it means "may relay") or add `relay` on the server and
 accept both. A node already enrolled without it keeps its old groups until it re-enrols; check
 whether the server updates groups on a re-enrolment (`syncNode`).
+
+## 5b. A LoRa node does not choose its gateway by cost
+
+Found 2026-12-10, discussing rule 37; not yet seen on hardware, and pre-dates this phase. Every other
+link learns the cost of each alternative before choosing: ESP-NOW from the cost in each relay's
+answer advert, mDNS from each peer's TXT record, and `chooseUplink()` compares the uplinks. LoRa
+does not. LoRaMesher picks the gateway, by its own routing (the role, and hop count), and the node
+learns that gateway's cost only afterwards, from its `route` frame. With two LoRa gateways - one
+with internet, one going out some longer way (through mDNS, say) - a node can sit on the costlier.
+
+The `route` frame is not the place to fix it: it is accepted only from the node's own gateway (rule
+37), as it tells a node about the cost behind its current parent, and taken from anyone else would
+put a stale or wrong number on the uplink in use. The fix is in how the gateway is chosen - for
+example the gateway putting its cost in LoRaMesher's own beacon or role, so a node can compare.
+Open; harmless while a mesh has one gateway.
 
 ## 6. Hardware checks
 
@@ -294,7 +486,65 @@ Each on the bench first, then spread out:
    broker through A and G, and a `set/` from the dashboard reaches B. Internet back: B returns to
    MQTT, and A stops relaying for it once B's node times out there.
 5. **The mDNS uplink with a node below.** As 4, with C on ESP-NOW below B: C's readings reach the
-   broker through B, A and G.
+   broker through B, A and G. **Done 2026-12-10** - see the results below.
+
+### To do: LoRaMesher 2.0.0 (Jaimie, 2026-12-11)
+
+- **2.0.0 is merged into LoRaMesher `main`**, which `platformio.ini` follows unpinned. Jaimie says the
+  wire protocol has changed and the API almost not. Every build so far (2026-12-11) has 1.0.0 in
+  `.pio/libdeps`; the first build to reinstall the library gets 2.0.0. So update deliberately - every
+  LoRa env together, as nodes on 1.0.0 and 2.0.0 cannot talk - fix whatever API change there is, and
+  retest LoRaMesher: gateway and node, the mDNS uplink through a LoRa node (check 5), and
+  `Power_Lora` with light sleep.
+- **Issue #153 (timing drift in light sleep):** Jaimie has asked us to check we no longer see it.
+  Test with `heltec_node_sleep` on 2.0.0 - the env that showed the drift - and answer on the issue.
+  Our PR #154 against the old `main` may now be moot.
+
+### Before merging: remove or gate the debugging code (Mitra, 2026-12-11)
+
+At the end of the phase, every print and measurement added for the hardware checks is either
+deleted or put under a debug flag. **Done 2026-12-11**: the routing messages added on this branch
+that printed in every build are under `SYSTEM_ROUTER_DEBUG` (Mitra's choice - easy to switch on when
+the information is wanted): a node moving address, a peer gaining a route of its own, the mDNS uplink
+peer chosen, its cost changing or it being dropped, a peer asking for our subscriptions, an ESP-NOW
+loop dropped, and ESP-NOW and LoRaMesher control frames ignored. The POST timing went with
+`httpPost`; `sendDatagram`'s timing is all under `SYSTEM_MDNS_DEBUG`. Left ungated: "mDNS: failed to
+listen for frames", an error. Check `git diff main -- src` again for anything added after this.
+
+### Results, step 2 (mDNS uplink), 2026-12-10
+
+A (`esp32-e04075`, `heltec_gateway`: WiFi and the broker), D (`esp32-60f075`, `heltec_node_mdns`: LoRa
+node, no broker, mDNS), the C3 (`esp32-3c7ab8`, `c3_pico_peer`: no broker, mDNS, wired to A's
+uptime). D and the C3 on the same WiFi; the C3's credentials were set over serial config
+(`~set wifi/<ssid>`), so its enrolment was left alone.
+
+- D: `Uplink: none -> LoRaMesher cost 11`, and `mDNS: advertising route 11 2` in its TXT record.
+- The C3 found D, chose it (`mDNS: uplink peer esp32-60f075 cost 11`, `Uplink: none -> mDNS cost
+  12`, hops 3), and POSTed its subscriptions and readings as frames, all answered 200.
+- D's child router ("mDNS relay") bound the C3's id to its address, subscribed upstream for it and
+  forwarded its readings, which D sent to A over LoRa. D told the C3 its route (`<0route:11 2 ...`).
+- Down: A's uptime (the C3's wired input) and a `set/ledbuiltin/on` came over LoRa to D and were
+  POSTed to the C3 as `<` frames, and accepted.
+- Found: D also sent the C3 a side-channel subscribe for the C3's own `set/#` - fixed, see "As built"
+  (`sideChannelSkips`, on every side-channel path).
+- Then the rule 37 change (decision 8): flashed to D and the C3, the chain still works.
+- Found: D held **three** copies of the C3's `set/#` subscription. `System_Messages::subscribe()`
+  checked only subscriptions already sent, so each time a router was asked again before LoRa had sent
+  the first, another copy was queued - and each costs a LoRa frame. Fixed: it checks the queue and
+  in-flight too. Affects every relay, not only mDNS.
+- Seen, left alone: a node below that restarts is forgotten by the child router at once (its peer
+  goes from the query), but the subscriptions made upstream for it stay in System_Messages (decision
+  2: timeouts). When it comes back as a new peer, before it has subscribed through us again, the side
+  channel sends it those - its own `set/#`. Its peer router then POSTed its internal `set/` loopbacks
+  to us, which our child router echoed back down - for as long as it stayed below us. Fixed by the
+  peer router's `sendDown` honouring `sideChannelSkips` as well, so the rule holds on every side-channel
+  path. What is left is one redundant subscribe POST when a node below restarts.
+- Found: about one mDNS query in 18 came back without a peer that was there, and a single miss lost
+  the peer - so the C3 dropped its mDNS uplink and took it back at the next query, resending its
+  subscriptions, every few minutes. Pre-existing for the side channel, where it mattered less. Fixed:
+  a peer is lost only after `SYSTEM_MDNS_MISSES` (3) queries in a row miss it, keeping its address
+  and route meanwhile; a peer really gone still drops the uplink sooner, after `SYSTEM_MDNS_FAILS`
+  failed POSTs.
 
 ### Results, step 1 (identity binding), 2026-12-09
 
@@ -341,8 +591,37 @@ router was A's LoRa router.
 6. **Cost of an mDNS hop** (new, with 5): 1, as MQTT on the same WiFi? Then B through A (a LoRa
    node, 10 + its gateway's 1) costs 12, so an ESP-NOW relay with its own MQTT (3), if B can reach
    one, is preferred - a relay with internet beats a peer going out over LoRa. That seems right.
+   Answer (2026-12-10): yes, cost = 1. `SYSTEM_COST_MDNS` in `uplink.h`.
 7. **Relay enrolment** (new, 5a): send `lora:true` for any relaying build, keeping the server's
    field name, or add a `relay` field on the server?
+   Answer (2026-12-10): yes, `lora:true` for any relaying build - **to revisit when we address
+   signing** (SEC-5). Done in `mqtt.cpp`.
+8. **Downstream from any peer, not only the uplink peer?** (Mitra, 2026-12-10, flagged for
+   reconsideration.) As built, a frame marked `<` is accepted only from the peer we go up through
+   (rule 37). The common mDNS case is different: an LCD node A subscribes to sensor node B's
+   readings, and B sends them to A directly, both perhaps with working WiFi uplinks of their own.
+   That is downstream too, from a peer that is not A's uplink. Today it works because it does not
+   use frames: it is the side channel, `name=<topic>&value=<payload>`, which any peer may send and
+   which is always taken as downstream. Rule 37 applies only to `name=frame`.
+   If the side channel moved to frames as well - one format on mDNS - rule 37 would need widening
+   for mDNS: a `<` from a peer accepted for a topic this node subscribed to at that peer (the
+   peer router's subscriptions, rule 25), as well as anything from the uplink peer. Not decided.
+   Answer (2026-12-10): accept `<` data frames from anyone, on **every** link, not just mDNS; keep
+   only `route` and `resubscribe` to the node's own uplink. A `route` from anyone else would change
+   our cost and so our choice of uplink - a real harm. For data there is none: it only goes down, so
+   cannot loop; duplicates cost only bandwidth; and anyone can already send downstream on the side
+   channel (and on any link, until signing). Mitra's general rule: **minimize rules** - no exception
+   without a good reason, as each one makes a mixed network harder to reason about. Done in
+   `espnow.cpp`, `loramesher.cpp` and `mdns.cpp`.
+
+9. **One router on mDNS** (Mitra, 2026-12-10). A `subscribe` means "send me what matches, and tell
+   your uplink to do the same", on every link; `resubscribe` means "send me all your subscriptions,
+   your own and those below you", from a peer too. Peers exchange subscriptions both ways. Loops are
+   avoided by split horizon and by not passing on over mDNS anything that came over WiFi. Two
+   exceptions agreed: that WiFi rule does not apply to a node going up through us (it has no direct
+   link), and only such nodes keep the WiFi awake. Answer: "go ahead with one router and both
+   exceptions", and simplify MESSAGE_ROUTING.md to match - rule 25 removed, 24 rewritten, 5 rewritten,
+   three "Differences" resolved. Built - see "One router" under section 5.
 
 Disagree about mDNS - a mDNS peer does not necessarily have another uplink (think LoRaMesher node on a WiFi that has no uplink, but where nodes are out of range of ESP-NOW)
    So the mDNS uplink is in this phase - section 5.

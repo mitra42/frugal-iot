@@ -18,6 +18,9 @@
  * App_LoRa_Recv does). routerLock guards everything both sides touch. It is taken inside
  * System_Messages' lock (dispatch() runs under it), so it must NEVER be held while calling into
  * frugal_iot.messages - that would take the two locks in the other order.
+ *
+ * -D SYSTEM_ROUTER_DEBUG prints routing changes on every link: a node moving address, a peer gaining a
+ * route of its own, the mDNS uplink peer chosen or dropped, a loop dropped, a control frame ignored.
  */
 #ifndef SYSTEM_ROUTER_H
 #define SYSTEM_ROUTER_H
@@ -68,10 +71,7 @@ struct System_RouterNode {
 class System_Router {
   public:
     using Node = System_RouterNode;
-    // subscribesUpstream: whether a node's subscription is also made upstream on its behalf. True for a
-    // tree link (LoRa), whose nodes reach the broker only through this one; false for a peer link
-    // (mDNS), whose peers have their own way to the broker.
-    explicit System_Router(const char* routerName, bool subscribesUpstream = true);
+    explicit System_Router(const char* routerName);
     virtual ~System_Router() = default;
 
     // == From the link's receive path - any task
@@ -110,8 +110,18 @@ class System_Router {
   protected:
     // Send one message down to a node. False if it could not go now - it stays queued and is retried.
     virtual bool sendDown(Node* node, const String& topicPath, const String& payload) = 0;
+    /* The "route" frame's payload, "<cost> <hops> <nodeid>" - see loop(). This node's own route by
+     * default; a link may offer less, as mDNS does not pass on a route learned over mDNS. Main task. */
+    virtual String routeAdvert();
+    /* Does a message matching this node's subscription go to it? Always, but back to the node it came
+     * up from (split horizon, in dispatch()). mDNS also holds back what came over WiFi. Caller holds
+     * routerLock. */
+    virtual bool passesOn(System_Message& msg, Node* node) { return true; }
+    /* Is this node below us, for statusLines() and nodesBelow()? On a tree link every node holding a
+     * subscription is. On mDNS a peer subscribes without being below. Caller holds routerLock. */
+    virtual bool below(Node& node) { return hasSubscriptionFrom(&node); }
     const char* routerName;  // for messages, e.g. "LoRaMesher"
-    const bool subscribesUpstream;
+    uint16_t subscribeFlags = 0; // On the subscriptions made upstream for its nodes: MsgFromMDNS on mDNS - see System_Messages::subscribe
     // Guards nodes, subscriptions and resubscribePending. See the note at the top about lock order.
     std::mutex routerLock;
     std::forward_list<Node> nodes;  // forward_list: elements never move, so a Node* stays valid

@@ -269,10 +269,13 @@ void System_MQTT::enrolIfNeeded() {
               + F("\",\"project\":\"") + frugal_iot.project
               + F("\",\"nodeid\":\"") + frugal_iot.nodeid
               + F("\",\"enrolment_secret\":\"") + enrolSecret()
-              #ifdef SYSTEM_LORAMESHER_WANT
+              #if defined(SYSTEM_LORAMESHER_WANT) || defined(SYSTEM_ESPNOW_WANT) || defined(SYSTEM_MDNS_WANT)
                 // Declared by the BUILD, not by whether it happens to be acting as a gateway: any
                 // node that sees WiFi can promote itself at runtime, so the broader publish a
                 // gateway needs is granted by capability instead. See SECURITY-REVIEW.md S7.
+                // The server calls it "lora", but it means "may relay": an ESP-NOW relay or an mDNS
+                // peer publishes the nodes below it under its own account just as a LoRa gateway does
+                // (docs/NETWORK_ROUTING_PHASE3_PLAN.md, 5a and decision 7 - to revisit with signing).
                 + F("\",\"lora\":true}")
               #else
                 + F("\",\"lora\":false}")

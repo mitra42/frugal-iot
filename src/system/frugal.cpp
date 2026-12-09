@@ -272,6 +272,7 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
   #endif
   #ifdef SYSTEM_MDNS_WANT
     system->add(mdns);  // setup() adds its STA route to captive's server
+    messages->addUplink(mdns->uplink); // Up through a peer on the same WiFi - see mdns.h
   #endif // SYSTEM_MDNS_WANT
   add(system);
 }

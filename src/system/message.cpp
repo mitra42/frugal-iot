@@ -35,8 +35,8 @@ System_Message::System_Message(const String& topicPath, const String& payload, c
 : topicPath(topicPath), payload(payload), retain(retain), qos(qos), flags_(flags) {}
 
 // Called implicitly from outgoing.emplace in System_Messages::subscribe
-System_Message::System_Message(const String& topicPath) // For subscriptions only
-: System_Message(topicPath, String(), false, 0, MsgIsSubscription) {}
+System_Message::System_Message(const String& topicPath, const uint16_t flags) // For subscriptions only
+: System_Message(topicPath, String(), false, 0, MsgIsSubscription | flags) {}
 
 #ifdef ESP32
   #define LOCK_LISTS std::lock_guard<std::recursive_mutex> listsGuard(listsLock)
@@ -104,18 +104,36 @@ String System_Messages::path(const char* id,  const char* const leaf, const char
 // ============ UPSTREAM ====== MODULES -> (queue -> LoRaMesher) -> queue -> MQTT -> Broker 
 
 // Upstream: module => queued
-void System_Messages::subscribe(const String topicPath) {
+void System_Messages::subscribe(const String topicPath, const uint16_t flags) { // flags: MsgFromMDNS, or 0
   LOCK_LISTS;
-  for(System_Message& sub: subscriptions) {
-    if (sub.topicPath == topicPath) {
-      return; // Dont resubscribe
-    }
+  /* Dont resubscribe - whether it has been sent, is queued, or is on its way. Not only the sent ones:
+   * on a slow uplink (LoRa, ~14 s a frame) a router asked again for a node's subscriptions before the
+   * first went queued a copy each time, and every copy went up (seen on the mDNS uplink check).
+   * A copy made for an mDNS peer does not cover one of our own, or one for a node below: those go to
+   * the peers as well (rule 24), and that one does not (rule 5). */
+  #ifdef SYSTEM_MDNS_WANT
+    const uint16_t peerOnly = MsgFromMDNS;
+  #else
+    const uint16_t peerOnly = 0;
+  #endif
+  auto covers = [&](System_Message& m) {
+    return m.isSubscription() && (m.topicPath == topicPath) && (!(m.flags_ & peerOnly) || (flags & peerOnly));
+  };
+  bool known = false;
+  for (System_Message& sub : subscriptions) {
+    known = known || covers(sub);
+  }
+  for (System_Message& m : outgoing) {
+    known = known || covers(m);
+  }
+  for (InFlight& f : inFlight) {
+    known = known || covers(f.message);
   }
   // Send subscription upstream UNLESS its a purely local !set subscription, in which case it can only be created 
   // locally and will be reflected by Messages loopback without a subscription. 
-  if ( ! topicPath.startsWith(frugal_iot.messages->topicPrefix) 
-       || topicPath.substring(frugal_iot.messages->topicPrefix.length()).startsWith("set/")) {
-    outgoing.emplace(insertAt(PRIORITY_URGENT), topicPath); // Implicit new Message (subscription)
+  if (!known && (! topicPath.startsWith(frugal_iot.messages->topicPrefix) 
+       || topicPath.substring(frugal_iot.messages->topicPrefix.length()).startsWith("set/"))) {
+    outgoing.emplace(insertAt(PRIORITY_URGENT), topicPath, flags); // Implicit new Message (subscription)
   }
 }
 
@@ -135,11 +153,6 @@ void System_Messages::sendRemote(const String topicPath, const String payload, b
     System_Message& sm = *it;
     #ifdef SYSTEM_MESSAGE_DEBUG
       Serial.print(F("Updating queued ")); Serial.print(topicPath); Serial.print(" "); Serial.print(sm.payload); Serial.print("->"); Serial.println(payload);
-    #endif
-    #ifdef SYSTEM_MDNS_WANT
-      if (sm.payload != payload) {
-        sm.flags_ &= ~MsgMdnsDelivered; // Value actually changed - allow mDNS peer delivery to run again
-      }
     #endif
     sm.payload = payload;
     // A more urgent sender moves it up - e.g. a reading replacing a startup echo of the same
@@ -201,7 +214,7 @@ void System_Messages::send(const String topicPath, const String payload, bool re
   queueLoopback(topicPath, payload, fromNode);
 }
 
-// Upstream queued => the active uplink (+ mDNS peers, independently, in parallel)
+// Upstream queued => the active uplink (+ subscriptions to mDNS peers, independently, in parallel)
 // Queued messages are offered in order, so one the uplink can't take yet (SEND_NOT_NOW) doesn't
 // block later ones behind it, nor mDNS delivery. One the uplink takes is gone from outgoing:
 // delivered (SEND_DONE), or into inFlight until confirmed (SEND_IN_FLIGHT) - docs/UPLINK_ASYNC_PLAN.md.
@@ -209,7 +222,7 @@ void System_Messages::send(const String topicPath, const String payload, bool re
 // ONE per tick: an MQTT QoS 1 publish waits for the broker's ack, ~500ms here, and sending the whole
 // queue in one tick held loop() up for seconds - long enough that a gateway's ESP-NOW answers missed
 // every prober's window (docs/UPLINK_ASYNC_PLAN.md step 0). One that confirms later (SEND_IN_FLIGHT -
-// MQTT on ESP32) returns at once, so takes as many as its room() allows. mDNS gets every message each tick.
+// MQTT on ESP32) returns at once, so takes as many as its room() allows. mDNS peers get every subscription each tick.
 void System_Messages::sendOutgoingQueued() {
   // The countdown - see urgentBeforeNext in message.h
   uint16_t urgentQueued = 0;
@@ -232,13 +245,24 @@ void System_Messages::sendOutgoingQueued() {
     System_Message& m = *it;
     #ifdef SYSTEM_MDNS_WANT
       if (frugal_iot.mdns) {
-        m.attemptMdns(); // Side channel only - doesn't affect whether m is popped below
+        m.attemptMdns(); // A subscription to every peer - doesn't affect whether m is popped below
       }
     #endif
     const bool urgent = (m.priority == PRIORITY_URGENT);
     const bool itsTurn = !(urgent && countdownArmed && (urgentBeforeNext == 0)); // Else a non-urgent one's
     System_Send result = SEND_NOT_NOW;
-    if (!sentOne && itsTurn && active && active->room()) { // Otherwise its turn upstream is a later tick
+    #ifdef SYSTEM_MDNS_WANT
+      // Rule 5: a peer's subscription does not go up over WiFi - the peer is on it, and did that itself -
+      // unless the peer goes up through us. Taken as delivered, so it goes up a switch to LoRa or ESP-NOW.
+      const bool notOverWiFi = active && active->overWiFi() && m.isSubscription() && m.isFromMDNS()
+        && frugal_iot.mdns && !frugal_iot.mdns->router->heldForBelow(m.topicPath);
+    #else
+      const bool notOverWiFi = false;
+    #endif
+    if (notOverWiFi) {
+      result = SEND_DONE;
+      delivered(m);
+    } else if (!sentOne && itsTurn && active && active->room()) { // Otherwise its turn upstream is a later tick
       uint32_t id = 0;
       result = active->send(m, id);
       if (result == SEND_IN_FLIGHT) {
@@ -256,7 +280,7 @@ void System_Messages::sendOutgoingQueued() {
       } else {
         urgentBeforeNext = urgentQueued; // Re-armed with the urgent ones waiting now
       }
-      sentOne = sentOne || (result == SEND_DONE);
+      sentOne = sentOne || ((result == SEND_DONE) && !notOverWiFi);
       it = outgoing.erase(it); // Note this should delete m and free up the memory
     }
   }
@@ -330,22 +354,12 @@ void System_Messages::checkInFlight(const unsigned long now) {
   }
 }
 #ifdef SYSTEM_MDNS_WANT
-// mDNS peer delivery - retried every loop() until it succeeds (MsgMdnsDelivered),
-// independently of MQTT/LoRaMesher below. For a subscription message, notifies the
-// matching peer directly (not gated on MQTT/LoRaMesher accepting the subscription).
-// For a data message, publishToPeer routes set/ commands to the target device by
-// nodeId. Peers that subscribed to a topic are System_Router_MDNS's business (see mdns.h).
+// A subscription goes to every mDNS peer as well as up the active uplink - see system/mdns.h - unless
+// it was made for a peer, which sent it to every peer itself (rule 5). Tried every loop() until the WiFi
+// is up; then MsgMdnsDelivered, and a peer whose POST failed gets it from System_MDNS's unsent list.
 void System_Message::attemptMdns() {
-  if (!(flags_ & MsgMdnsDelivered)) {
-    bool delivered;
-    if (isSubscription()) {
-      delivered = frugal_iot.mdns->notifyPeersOfSubscription(topicPath);
-    } else {
-      delivered = frugal_iot.mdns->publishToPeer(topicPath, payload, retain, qos);
-    }
-    if (delivered) {
-      flags_ |= MsgMdnsDelivered;
-    }
+  if (isSubscription() && !(flags_ & (MsgMdnsDelivered | MsgFromMDNS)) && frugal_iot.mdns->subscribeToPeers(topicPath)) {
+    flags_ |= MsgMdnsDelivered;
   }
 }
 #endif
@@ -530,6 +544,11 @@ bool System_Message::isSubscription() { return flags_ & MsgIsSubscription; }
 bool System_Message::isFromCaptive() { return flags_ & MsgFromCaptive; } 
 bool System_Message::isFromFS() { return flags_ & MsgFromFS; }
 bool System_Message::isFromSerial() { return flags_ & MsgFromSerial; }
+bool System_Message::isFromMQTT() { return flags_ & MsgFromMQTT; }
+#ifdef SYSTEM_MDNS_WANT
+  bool System_Message::isFromMDNS() { return flags_ & MsgFromMDNS; }
+  bool System_Message::isMdnsDelivered() { return flags_ & MsgMdnsDelivered; }
+#endif
 bool System_Message::isLoopback() { return flags_ & MsgIsLoopback; }
 
 
@@ -607,31 +626,18 @@ void System_Messages::queueLoopback(const String &topicPath, const String &paylo
 }
 
 #ifdef SYSTEM_MDNS_WANT
-// Called by System_MDNS::onNewPeer() when a new peer is discovered.
-// Iterates the local subscription list and sends an HTTP subscribe POST to the
-// peer for every topic whose path starts with that peer's org/project/nodeId/ prefix.
-void System_Messages::subscribeViaMdns(const String& peerNodeId, IPAddress ip, uint16_t port) {
+// Every subscription of ours - our own, and those made for nodes below us, not for peers - to one peer, which has
+// just been found or has asked (a "resubscribe" frame). See System_MDNS::onNewPeer(). Main task.
+void System_Messages::subscribeViaMdns(const String& peerNodeId) {
   LOCK_LISTS;
-  String peerPrefix = frugal_iot.org + "/" + frugal_iot.project + "/" + peerNodeId + "/";
-  bool anySent = false;
   // Both lists: a subscription only moves from outgoing to subscriptions once an uplink has taken it,
   // so with no broker - the case mDNS is most needed for - every subscription is still in outgoing.
-  // Looking only at subscriptions, a peer that came back after a restart was never told again.
-  auto sendIfForPeer = [&](System_Message& sub) {
-    if (sub.isSubscription() && sub.topicPath.startsWith(peerPrefix)) {
-      #ifdef SYSTEM_MDNS_DEBUG
-        Serial.print(F("mDNS: subscribing to ")); Serial.println(sub.topicPath);
-      #endif
-      frugal_iot.mdns->httpPost(ip, port, "subscribe", sub.topicPath);
-      anySent = true;
+  auto sendTo = [&](System_Message& sub) {
+    if (sub.isSubscription() && !sub.isFromMDNS()) {
+      frugal_iot.mdns->subscribePeer(peerNodeId, sub.topicPath);
     }
   };
-  for (System_Message& sub : subscriptions) { sendIfForPeer(sub); }
-  for (System_Message& m : outgoing) { sendIfForPeer(m); }
-  #ifdef SYSTEM_MDNS_DEBUG
-    if (!anySent) {
-      Serial.print(F("mDNS: no local subscriptions match peer ")); Serial.println(peerNodeId);
-    }
-  #endif
+  for (System_Message& sub : subscriptions) { sendTo(sub); }
+  for (System_Message& m : outgoing) { sendTo(m); }
 }
 #endif // SYSTEM_MDNS_WANT
