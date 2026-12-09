@@ -42,6 +42,32 @@ Examples use node `esp-1234` in project `lotus` of org `dev`.
 Example topology, used below: `broker - LoRa - A - mDNS - B - ESP-NOW - C`. A and B share a WiFi that
 has lost its internet; A is a LoRa node; C is an ESP-NOW child of B.
 
+## The communication paths, and when each is used
+
+A node has one **uplink** at a time - the lowest route cost of those it has - and may also be a
+router for nodes below it on any of its links. mDNS is the exception: a side channel alongside
+whatever uplink is in use. The table is what the code does **now** (`main`, 2026-12-09), except the
+rows marked **Planned** or **Maybe**.
+
+| Path | Cost | Used for | When |
+|---|---|---|---|
+| **Loopback** | - | A message from one module to another on the same node | Always. It is also how a message relayed up from a node below reaches a subscriber on another node below, with no broker |
+| **MQTT over WiFi** | 1 | Uplink, straight to the broker | Whenever the node's WiFi is connected and the broker is reachable. Being the cheapest, nothing else is used as an uplink while it works |
+| **ESP-NOW** | 2 + the relay's | Uplink through a nearby relay; and relaying for nodes below | A node with no cheaper route searches for a relay (not in the first 20 s after boot, while MQTT may still come up), and drops it once it has a cheaper way up. Range of tens of metres. Suits `Power_Deep` leaves: no AP to join. A node relays if it is `Power_Loop`, or `espnow/relay` says so. ESP32 only, `SYSTEM_ESPNOW_WANT` |
+| **802.11 LR** | 2 (as ESP-NOW) | Not a separate path: ESP-NOW frames at the LR rate | With `SYSTEM_WIFI_LR_WANT` (off by default), to peers known to have LR. Reached a quarter to a half further than 1 Mbps on Heltec V3s, lossily |
+| **LoRaMesher** | 10 + the gateway's | Uplink through a LoRa gateway; and being the gateway for nodes below | Boards with a LoRa radio and the LoRaMesher build. Long range (hundreds of metres, more in the open), little bandwidth. A gateway is the node with a cheaper route |
+| **mDNS** (peer-to-peer) | - | Direct delivery between peers on the same WiFi, as HTTP POSTs | Alongside the uplink, not instead of it. Each message this node sends - its own, and those it relays up from below - is also POSTed to each peer that subscribed to it; a subscription to a peer's topics, or a `set/` to it, is POSTed to that peer. So a peer gets it at once, and without internet, e.g. an LCD node showing another's readings. What arrives from a peer also goes down to this node's own nodes below that subscribed. It does **not** go up: nothing received from a peer is passed on to the broker. Nor does it reach a peer's nodes below, as nothing says which peer they are below. ESP32 only, `SYSTEM_MDNS_WANT` |
+| **mDNS uplink** | peer's + 1 (proposed) | **Planned** (Phase 3): a peer on the same WiFi as an uplink | For a WiFi with no internet, where a peer has another route (say a LoRa node, A in the example above), and the nodes are not in ESP-NOW range of each other. See `NETWORK_ROUTING_PHASE3_PLAN.md`, section 5 |
+| **GSM** | - | **Planned** (Phase 4): an MQTT uplink over a cellular modem | Where there is no WiFi and no LoRa gateway in range. Waiting on hardware |
+| **BLE** | - | **Maybe** (Phase 5), only if a need turns up that the others leave | |
+| **Captive portal** (the node's AP) | - | A phone or laptop to the node: settings, `/status` | Always up. Not a path between nodes - relaying through the AP was dropped in Phase 1 |
+
+Now, mDNS and ESP-NOW are not alternatives to each other. ESP-NOW is only ever an uplink or a
+router, used by a node with no cheaper way up; two nodes on the same WiFi with MQTT do not use it
+between themselves. mDNS is used between such nodes regardless of ESP-NOW, whenever one subscribes
+to the other. With the planned mDNS uplink, the two do become alternatives as uplinks, chosen by
+cost like the rest.
+
 ## Message rules
 
 The most general come first. A rule lower down overrides those it names.

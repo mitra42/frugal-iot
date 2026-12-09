@@ -296,8 +296,11 @@ Detailed plans: [ARDUINO_4_PLAN.md](ARDUINO_4_PLAN.md) (before Phase 0, merges t
 [NETWORK_ROUTING_PHASE0_PLAN.md](NETWORK_ROUTING_PHASE0_PLAN.md) (merged to `main` 2026-12-06),
 [NETWORK_ROUTING_PHASE1_PLAN.md](NETWORK_ROUTING_PHASE1_PLAN.md) (merged to `main` 2026-12-07;
 WiFi AP relaying dropped, the mDNS uplink deferred), and
-[NETWORK_ROUTING_PHASE2_PLAN.md](NETWORK_ROUTING_PHASE2_PLAN.md) (802.11 LR, plan 2026-12-07:
-spike first, then decide).
+[NETWORK_ROUTING_PHASE2_PLAN.md](NETWORK_ROUTING_PHASE2_PLAN.md) (802.11 LR, merged to `main`
+2026-12-08: behind `SYSTEM_WIFI_LR_WANT`, off by default), and
+[NETWORK_ROUTING_PHASE3_PLAN.md](NETWORK_ROUTING_PHASE3_PLAN.md) (multi-hop, plan 2026-12-09).
+[UPLINK_ASYNC_PLAN.md](UPLINK_ASYNC_PLAN.md) (messages confirmed by their uplink, MQTT in its own
+task) came between Phases 2 and 3, merged to `main`.
 
 - **Alongside: Arduino-ESP32 4.0.0** (ESP-IDF 6.1), on its own branch `arduino-4`, merged to `main`
   when ready - which may wait on OneWireNg and LoRaMesher. Everything here builds on both cores.
@@ -319,9 +322,11 @@ spike first, then decide).
    0) stays as it is: only a node's own readings, and only to peers subscribed to that node.
 2. **802.11 LR** - exploratory, with ESP-NOW.
 3. **Multi-hop across mixed links** - hop counts end to end, loop prevention, path-change cleanup,
-   topology publishing and dashboard.
-4. **GSM** as an MQTT uplink.
-5. **BLE**, only if 1-3 leave a gap.
+   topology publishing and dashboard. And the **mDNS uplink** deferred from Phase 1 (Mitra,
+   2026-12-09). The identity binding becomes last claimant wins; path-change cleanup stays with
+   the timeouts, and a hop limit waits for a loop to be seen - see the Phase 3 plan.
+4. **GSM** as an MQTT uplink. Waiting on a SIM card for Mitra's GSM board (2026-12-09).
+5. **BLE**, only if 1-3 leave a gap - a maybe, only if it meets a need.
 
 ## Open questions
 

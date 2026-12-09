@@ -1,6 +1,8 @@
 # Networking Phase 2 - 802.11 LR with ESP-NOW - detailed plan
 
-Status: **plan, 2026-12-07.** Nothing implemented, and no decisions taken yet. It builds on Phase 1
+Status: **done, merged to `main`.** Planned 2026-12-07; decided and implemented 2026-12-08
+(step 2): LR behind the build flag `SYSTEM_WIFI_LR_WANT`, off by default, sent only to peers known to
+have it, 500K, cost 2. Bench results and three range walks are below. It builds on Phase 1
 (ESP-NOW, route cost, uplink choice), which is merged to `main`. The specification is
 [NETWORK_ROUTING_PLAN.md](NETWORK_ROUTING_PLAN.md), and the rules this must follow are in
 [MESSAGE_ROUTING.md](MESSAGE_ROUTING.md).
