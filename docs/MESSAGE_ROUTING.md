@@ -1,10 +1,9 @@
 # How messages are routed
 
-Status: **reference**, started 2026-12-06. This is how routing is meant to work. When existing or new
+Status: **reference**. This is how routing works and is meant to work, and why. When existing or new
 code differs from it, flag the difference: either it is an exception to add here, or the code needs
-changing. Rules name the code that implements them, checked against `main` at `9ca354f1`, and after
-Phase 1 (route cost and ESP-NOW) against `network-routing` at `69801b5c`. Where there's no code yet,
-or the code does something else, the rule points to "Differences".
+changing. Rules name the code that implements them. Where the code falls short of a rule, the rule
+points to "Known limits".
 
 Examples use node `esp-1234` in project `lotus` of org `dev`.
 
@@ -28,7 +27,8 @@ Examples use node `esp-1234` in project `lotus` of org `dev`.
 - **Link:** the medium a message travels over: WiFi, LoRa, ESP-NOW. MQTT and mDNS on the same WiFi
   are **one link**.
 - **Route cost:** what it costs to reach the broker from a node: the sum of the cost of each link on
-  the way (MQTT 1, ESP-NOW 2, LoRa 10), or 255 for no route.
+  the way (MQTT 1, mDNS 1, ESP-NOW 2, LoRa 10 per LoRa hop), or 255 for no route. `SYSTEM_COST_*` in
+  `system/uplink.h`.
 - **Relay:** on ESP-NOW, the node another node uses as its uplink. On LoRa the same role is the
   **gateway**.
 - **Uplink:** a node's way upstream, over one link. One is active at a time, the one with the lowest
@@ -45,8 +45,9 @@ has lost its internet; A is a LoRa node; C is an ESP-NOW child of B.
 ## The communication paths, and when each is used
 
 A node has one **uplink** at a time - the lowest route cost of those it has - and may also be a
-router for nodes below it on any of its links, and for peers that subscribe to it on mDNS. The table is what the code does **now** (`main`, 2026-12-09), except the
-rows marked **Planned** or **Maybe**.
+router for nodes below it on any of its links, and for peers that subscribe to it on mDNS. The table is
+what the code does, except the rows marked **Planned** or **Maybe**. "How each link works" below has
+the details.
 
 | Path | Cost | Used for | When |
 |---|---|---|---|
@@ -54,11 +55,11 @@ rows marked **Planned** or **Maybe**.
 | **MQTT over WiFi** | 1 | Uplink, straight to the broker | Whenever the node's WiFi is connected and the broker is reachable. Being the cheapest, nothing else is used as an uplink while it works |
 | **ESP-NOW** | 2 + the relay's | Uplink through a nearby relay; and relaying for nodes below | A node with no cheaper route searches for a relay (not in the first 20 s after boot, while MQTT may still come up), and drops it once it has a cheaper way up. Range of tens of metres. Suits `Power_Deep` leaves: no AP to join. A node relays if it is `Power_Loop`, or `espnow/relay` says so. ESP32 only, `SYSTEM_ESPNOW_WANT` |
 | **802.11 LR** | 2 (as ESP-NOW) | Not a separate path: ESP-NOW frames at the LR rate | With `SYSTEM_WIFI_LR_WANT` (off by default), to peers known to have LR. Reached a quarter to a half further than 1 Mbps on Heltec V3s, lossily |
-| **LoRaMesher** | 10 + the gateway's | Uplink through a LoRa gateway; and being the gateway for nodes below | Boards with a LoRa radio and the LoRaMesher build. Long range (hundreds of metres, more in the open), little bandwidth. A gateway is the node with a cheaper route |
-| **mDNS** | 1 + the peer's | Peers on the same WiFi, as UDP datagrams of frames, each acknowledged: each sends the others what they subscribed to, e.g. an LCD node showing another's readings without internet; and a peer as an uplink, relaying for the nodes that use it as theirs | Whenever the WiFi is connected. A peer offers its route in its mDNS TXT record (`cost`, `hops`) - never one it learned over mDNS - and a node with nothing cheaper goes up through the cheapest: for a WiFi with no internet, where a peer has another route (say a LoRa node, A in the example above), and the nodes are not in ESP-NOW range of each other. **Tested on hardware 2026-12-10** (Phase 3, branch `network-routing-phase3`, not yet merged). `System_Router_MDNS`, `System_Uplink_MDNS`; see `NETWORK_ROUTING_PHASE3_PLAN.md`, section 5. ESP32 only, `SYSTEM_MDNS_WANT` |
-| **GSM** | - | **Planned** (Phase 4): an MQTT uplink over a cellular modem | Where there is no WiFi and no LoRa gateway in range. Waiting on hardware |
-| **BLE** | - | **Maybe** (Phase 5), only if a need turns up that the others leave | |
-| **Captive portal** (the node's AP) | - | A phone or laptop to the node: settings, `/status` | Always up. Not a path between nodes - relaying through the AP was dropped in Phase 1 |
+| **LoRaMesher** | 10 per LoRa hop to the gateway + the gateway's | Uplink through a LoRa gateway; and being the gateway for nodes below | Boards with a LoRa radio and the LoRaMesher build. Long range (hundreds of metres, more in the open), little bandwidth. A gateway is a node on MQTT; LoRaMesher picks the nearest (hops and link quality), and every gateway's own cost is the same |
+| **mDNS** | 1 + the peer's | Peers on the same WiFi, as UDP datagrams of frames, each acknowledged: each sends the others what they subscribed to, e.g. an LCD node showing another's readings without internet; and a peer as an uplink, relaying for the nodes that use it as theirs | Whenever the WiFi is connected. A peer offers its route in its mDNS TXT record (`cost`, `hops`) - never one it learned over mDNS - and a node with nothing cheaper goes up through the cheapest: for a WiFi with no internet, where a peer has another route (say a LoRa node, A in the example above), and the nodes are not in ESP-NOW range of each other. `System_Router_MDNS`, `System_Uplink_MDNS`. ESP32 only, `SYSTEM_MDNS_WANT` |
+| **GSM** | 20 | **Planned**: an MQTT uplink over a cellular modem | Where there is no WiFi and no LoRa gateway in range. Waiting on hardware |
+| **BLE** | - | **Maybe**, only if a need turns up that the others leave | |
+| **Captive portal** (the node's AP) | - | A phone or laptop to the node: settings, `/status` | Always up. Not a path between nodes (see "Decisions") |
 
 mDNS and ESP-NOW are not alternatives between peers. Two nodes on the same WiFi with MQTT do not use
 ESP-NOW between themselves; they use mDNS whenever one subscribes to something the other has. As
@@ -97,8 +98,7 @@ The most general come first. A rule lower down overrides those it names.
 
 ## Route rules
 
-How a node picks its uplink, and what it tells the nodes below it. Phase 1 of the routing plan
-(`NETWORK_ROUTING_PHASE1_PLAN.md`) has the reasons.
+How a node picks its uplink, and what it tells the nodes below it. "Decisions" has the reasons.
 
 | No | Rule | Implemented in |
 |---|---|---|
@@ -110,7 +110,7 @@ How a node picks its uplink, and what it tells the nodes below it. Phase 1 of th
 | 35 | A relay answers a probe from any node of its project, unless it is not relaying, is full, is itself searching, or the probe is from the relay it is going up through. *With 34, this is what stops two nodes with no route choosing each other* | `System_ESPNow::handleAdvert` (`ADVERT_PROBE`) |
 | 36 | A node drops its relay when `SYSTEM_ESPNOW_FAILS` (5) sends in a row get no ack over at least `SYSTEM_ESPNOW_FAIL_MS` (3 s), when the relay starts sending up through it (a loop of two), when the relay says it is not relaying for it (rule 36a), or once it has a cheaper way up without it. It then searches again | `System_ESPNow::relayFailed`, `handle`, `handleAdvert` (`ADVERT_ROUTE`), `dropRelayIfNotNeeded` |
 | 36a | A relay that will not take a node's frame - not relaying, or full - tells it so, with a route advert whose relaying flag is clear. When relaying is switched off, it tells every node below and forgets them. *Needed because ESP-NOW acks a frame in the radio, so a refused node would otherwise see no failure* | `System_ESPNow::refuse`, `dropChildren` |
-| 37 | A `route` is acted on only from the node's own relay, gateway or uplink peer: from anyone else it would change the node's cost, and so its choice of uplink. `resubscribe` is answered for any node the node sends its subscriptions to: its relay or gateway, or on mDNS any peer (rule 24). Downstream data frames are accepted from anyone, on every link: they only go down, so cannot loop, and no node is kept from sending them anyway until messages are signed | `System_ESPNow::handle` (`fromRelay`; ESP-NOW's route is an advert, `handleAdvert`); `System_LoraMesher::processReceivedPacket` (`gatewayNodeAddress`); `System_MDNS::handleFrame`. Decision 8 in `NETWORK_ROUTING_PHASE3_PLAN.md` |
+| 37 | A `route` is acted on only from the node's own relay, gateway or uplink peer: from anyone else it would change the node's cost, and so its choice of uplink. `resubscribe` is answered for any node the node sends its subscriptions to: its relay or gateway, or on mDNS any peer (rule 24). Downstream data frames are accepted from anyone, on every link: they only go down, so cannot loop, and no node is kept from sending them anyway until messages are signed | `System_ESPNow::handle` (`fromRelay`; ESP-NOW's route is an advert, `handleAdvert`); `System_LoraMesher::processReceivedPacket` (`gatewayNodeAddress`); `System_MDNS::handleFrame`. See "Decisions": minimize rules |
 | 38 | A router refuses a topic that claims to be from its own node: such a message has been round a loop. *Adds to 6* | `System_Router::relayPermitted` |
 | 39 | A node publishes its active uplink, cost and hops (`frugal_iot/uplink`, `cost`, `hops`, retained) once it has an uplink, and again whenever they change | `System_Messages::publishRoute` |
 
@@ -163,7 +163,10 @@ that turns the WiFi off while a node goes up through it - not for a peer that on
   goes up only from those whose uplink is not the WiFi (rule 5) - so a peer on LoRa serves it, and a
   peer on MQTT does not subscribe to it a second time.
 - **Duplicates are accepted.** A tree makes them rare, and almost all messages are states, where a
-  repeat is harmless. See "Duplicates" in NETWORK_ROUTING_PLAN.md.
+  repeat is harmless. The exception is an event such as a button click, where a repeat is a second
+  click: it needs a sequence number at the application layer, not suppression in the network. Not
+  suppressed either: the gateway's own structural duplicate, a message that reaches a subscriber
+  both by loopback and as the broker's echo.
 - **Retain and QoS:**
   - readings and echoes: retained, QoS 1;
   - `set/` messages: not retained, QoS 1, so a sleeping node still gets them, but they don't replay
@@ -195,7 +198,7 @@ Items to resolve: either the rule changes, or the code does.
     especially). A node that comes back is asked for its subscriptions with its first message (rule 27), but a `set/`
     sent while it was dropped is not kept for it.
   - Rewiring an input doesn't unsubscribe its old topic (TODO in `IN::wireFrom`).
-  - There is no unsubscribe message on any link.
+  - There is no unsubscribe message on any link, by decision (2026-12-11): it is rarely needed, and what is left behind is duplicate states, dropped when the old relay forgets the node. See `NETWORK_ROUTING_PHASE3_PLAN.md`, section 2.
 
 ## Packet formats
 

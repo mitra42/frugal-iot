@@ -100,15 +100,11 @@ System_Router_ESPNow::System_Router_ESPNow(System_ESPNow* link)
 : System_Router("ESP-NOW"), link(link) {}
 
 /* Downstream: relay => node. "route" goes as an advertisement (advert.h), the rest as frames.
- * A node below that did not ack the last send is probably asleep (a Power_Deep leaf). Trying it on
- * every loop() would cost a failed send per queued message per pass, so it is left until it is heard
- * from - when it is awake, and listening for exactly these - or SYSTEM_ESPNOW_CHILD_RETRY_MS passes.
- */
+ * A node below that did not ack - probably asleep, a Power_Deep leaf - is rested by the router
+ * (sendDownstreamQueued) until it is heard from. */
 bool System_Router_ESPNow::sendDown(Node* const node, const String& topicPath, const String& payload) { // Main task
   bool sent = false;
-  System_ESPNow::Child* const child = link->childAt(node->address);
-  const bool resting = child && child->unreachable && ((millis() - child->failedAt) < SYSTEM_ESPNOW_CHILD_RETRY_MS);
-  if (!link->radioBusy() && !resting) {
+  if (!link->radioBusy()) {
     if (topicPath == "route") {
       System_Advert a = link->ownAdvert(ADVERT_ROUTE);
       const long c = payload.toInt();
@@ -117,12 +113,6 @@ bool System_Router_ESPNow::sendDown(Node* const node, const String& topicPath, c
       sent = link->sendTo(node->address, bytes.data(), bytes.size());
     } else {
       sent = link->sendFrame(node->address, topicPath, payload, false, QOS_DOWNSTREAM);
-    }
-    if (child) {
-      child->unreachable = !sent;
-      if (!sent) {
-        child->failedAt = millis();
-      }
     }
   }
   return sent;
@@ -300,7 +290,6 @@ bool System_ESPNow::heardFromChild(const uint64_t address) {
   bool ok = true;
   if (c) {
     c->lastHeard = millis();
-    c->unreachable = false; // Awake: whatever is queued for it goes on this pass - see sendDown
   } else if (!relaying() || (children.size() >= SYSTEM_ESPNOW_CHILDREN_MAX)) {
     Serial.print(F("ESP-NOW: not taking node ")); Serial.print(address, HEX);
     Serial.println(relaying() ? F(" - full") : F(" - not relaying"));

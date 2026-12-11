@@ -42,6 +42,11 @@ class System_Message;
 #ifndef SYSTEM_ROUTER_DOWNSTREAM_MAX
   #define SYSTEM_ROUTER_DOWNSTREAM_MAX 16
 #endif
+// After a failed send down to a node, wait this long before trying it again - or until it is heard from.
+// Was SYSTEM_ESPNOW_CHILD_RETRY_MS.
+#ifndef SYSTEM_ROUTER_DOWN_RETRY_MS
+  #define SYSTEM_ROUTER_DOWN_RETRY_MS 10000
+#endif
 
 /* One node below, as a router knows it. Created the first time an address is heard from; nodeid is
  * empty until the node claims one (see relayPermitted). Records are never erased while the router
@@ -65,6 +70,9 @@ struct System_RouterNode {
   // What was last told to this node in a "route" frame (see System_Router::loop), so a change is
   // sent once. Empty means "not told yet". Main task only.
   String routeTold;
+  // millis() of the last send down to it that failed, 0 if the last one got through - see
+  // sendDownstreamQueued. Main task only.
+  unsigned long downFailedAt = 0;
   System_RouterNode(uint64_t address) : address(address) { }
 };
 

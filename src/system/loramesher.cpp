@@ -360,13 +360,14 @@ void System_LoraMesher::PromoteToNetworkManager() {
   //}
 }
 bool System_Uplink_LoRaMesher::connected() { return link->connected(); }
-// No gateway, no route. Otherwise this link plus whatever the gateway said is behind it.
+// No gateway, no route. Otherwise each LoRa hop to the gateway, plus whatever the gateway said is behind it.
 uint8_t System_Uplink_LoRaMesher::cost() {
-  return link->connected() ? routeCost(SYSTEM_COST_LORAMESHER, link->gatewayCost) : SYSTEM_ROUTE_NONE;
+  const unsigned int mesh = (unsigned int)SYSTEM_COST_LORAMESHER * link->gatewayMeshHops;
+  return link->connected() ? routeCost((mesh < SYSTEM_ROUTE_NONE) ? mesh : SYSTEM_ROUTE_NONE, link->gatewayCost) : SYSTEM_ROUTE_NONE;
 }
 uint8_t System_Uplink_LoRaMesher::hops() {
-  const uint8_t h = link->gatewayHops;
-  return (h < 254) ? (h + 1) : 255;
+  const unsigned int h = (unsigned int)link->gatewayHops + link->gatewayMeshHops;
+  return (h < 255) ? h : 255;
 }
 String System_Uplink_LoRaMesher::parent() {
   std::lock_guard<std::mutex> guard(link->gatewayLock);
@@ -606,6 +607,8 @@ bool System_LoraMesher::findGatewayNode() {
   gateway = mesher->GetClosestGateway();
   if (gateway.has_value()) {
     auto newGatewayNodeAddress = gateway.value().destination;
+    const uint8_t meshHops = gateway.value().hop_count;
+    gatewayMeshHops = meshHops ? meshHops : 1;
 
       #ifdef SYSTEM_LORAMESHER_DEBUG
         if (gatewayNodeAddress != newGatewayNodeAddress) {
@@ -788,7 +791,7 @@ void System_LoraMesher::statusLines(Print* out, const bool full) {
         gw = gatewayNodeid + " " + gw;
       }
     }
-    statusLine(out, "gateway", gw + " cost " + String(gatewayCost) + " hops " + String(gatewayHops));
+    statusLine(out, "gateway", gw + " cost " + String(gatewayCost) + " hops " + String(gatewayHops) + " lora hops " + String(gatewayMeshHops));
   }
   router->statusLines(out, id);
 }

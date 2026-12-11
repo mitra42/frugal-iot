@@ -123,6 +123,19 @@ There is no unsubscribe anywhere in the system, so subscriptions are only ever r
 A repeat is harmless - messages are states, so it sets the same value again - but it costs
 bandwidth, which matters on LoRa.
 
+### Decision 2026-12-11: no unsubscribe
+
+Reviewed with Mitra. Unsubscribes are rare: a control's input rewired, or a route changing so that a
+relay no longer carries a node. What is left behind costs little:
+- A moved node gets duplicates from its old relay until that relay forgets it: 30 min on ESP-NOW,
+  2 h on LoRa. Messages are states, so a duplicate is harmless, but it costs LoRa airtime.
+- A rewired input keeps receiving its old topic until the node restarts, and ignores it.
+- The only case that never ends: the subscriptions a live relay passed up for a node that has since
+  moved stay at the gateway, which goes on sending that traffic down to the relay to be discarded.
+
+So no unsubscribe message on any link. If the last case ever shows up as wasted LoRa airtime, have
+upstream subscriptions expire unless refreshed, rather than add an unsubscribe.
+
 ### Options - the overall plan's open question "notification or liveness?"
 
 - **Liveness** (what there is now): wait for the timeouts. 30 min / 2 h of duplicates, and never for
@@ -383,9 +396,25 @@ subscription sends (step 1). D and C3 on serial, 17 minutes across three capture
   over HTTP. No ack was missed while both peers were up.
 - **While a peer restarts:** D sent the rebooting C3 a `route` 32 times in 6 seconds, each waiting the
   whole 200 ms - the router's down queue retries every `loop()`. It was the same over HTTP at 500 ms,
-  so not new, and stopped when the C3 came back. A backoff in `sendDown` would remove it; not done.
-- **Not exercised:** a subscription whose send failed and was retried from `unsent` - no subscription
-  send failed in these runs.
+  so not new, and stopped when the C3 came back. **Fixed 2026-12-11:** `sendDownstreamQueued` now leaves
+  a node whose send failed for `SYSTEM_ROUTER_DOWN_RETRY_MS` (10 s), or until it is heard from, and
+  the rest of that node's queue waits with it. That is the rest ESP-NOW already gave a sleeping leaf
+  (`SYSTEM_ESPNOW_CHILD_RETRY_MS`, now gone), moved into the router so all three links have it.
+  - **Rechecked** with F (`fiot03_node_mdns`, LoRa uplink) and the C3 (`c3_pico_peer`) up through it,
+    resetting the C3. F's first send failed 3 s after the reset (201 ms) and was not tried again until
+    13.1 s, when it got through. The C3's subscriptions arrived 0.5 s later. That is one failed send
+    where there had been 32.
+- **Not exercised here:** a subscription whose send failed and was retried from `unsent`, because
+  no subscription send failed in these runs. It was tested separately the same day (below).
+- **The `unsent` retry, 2026-12-11.** F ran a throwaway build that sent no ack for subscribe frames
+  for its first 90 s; the patch was not committed. The C3 (`c3_pico_peer`) was the subscriber, and
+  D was also on the LAN.
+  - The C3 found F 19 s after F booted. Its two subscriptions and its `resubscribe` got no ack.
+  - From then on the C3 tried F once every pass, about every 10 s: one try, then the rest of the
+    list skipped. That is 7 failures, 201 ms each.
+  - At 18:07:03, the first pass after the window, both subscriptions got through (ack in 7 and 8 ms),
+    and F's log shows both arriving.
+  - D did the same on its own: F dropped D's frames every 10 s, and D's subscription arrived at 18:07:02.
 
 ### Results, one router on the real broker, 2026-12-10
 
@@ -454,20 +483,30 @@ called `lora`, so either keep the name (it means "may relay") or add `relay` on 
 accept both. A node already enrolled without it keeps its old groups until it re-enrols; check
 whether the server updates groups on a re-enrolment (`syncNode`).
 
-## 5b. A LoRa node does not choose its gateway by cost
+## 5b. A LoRa node does not choose its gateway by cost - closed 2026-12-11
 
-Found 2026-12-10, discussing rule 37; not yet seen on hardware, and pre-dates this phase. Every other
-link learns the cost of each alternative before choosing: ESP-NOW from the cost in each relay's
-answer advert, mDNS from each peer's TXT record, and `chooseUplink()` compares the uplinks. LoRa
-does not. LoRaMesher picks the gateway, by its own routing (the role, and hop count), and the node
-learns that gateway's cost only afterwards, from its `route` frame. With two LoRa gateways - one
-with internet, one going out some longer way (through mDNS, say) - a node can sit on the costlier.
+The worry was that LoRaMesher picks the gateway and the node only learns its cost afterwards, so with
+two gateways a node could sit on the costlier one. Reviewed with Mitra, the two parts of the cost:
 
-The `route` frame is not the place to fix it: it is accepted only from the node's own gateway (rule
-37), as it tells a node about the cost behind its current parent, and taken from anyone else would
-put a stale or wrong number on the uplink in use. The fix is in how the gateway is chosen - for
-example the gateway putting its cost in LoRaMesher's own beacon or role, so a node can compare.
-Open; harmless while a mesh has one gateway.
+- **Distance on the mesh is known, and LoRaMesher already chooses by it.** `GetClosestGateway()`
+  takes the gateway with the lowest `CalculateRouteCost(hop_count, link_quality)`, and
+  `GetRoutingTable()` gives every node's hops, link quality, RSSI and SNR.
+- **The gateway's cost to the net is the same for every gateway.** A board takes the gateway role
+  only while it is on MQTT itself (`checkRole()`). A LoRa node going out through mDNS or ESP-NOW is
+  never a gateway, so the "longer way out" case cannot arise.
+- **Two gateways in one mesh are fine.** LoRaMesher has its own algorithm for picking one network
+  manager (Mitra).
+
+**Fixed, from the review:** our cost ignored distance on the mesh. A LoRa uplink was 10 + the
+gateway's cost whether the gateway was 1 hop away or 4, so a node far out looked as cheap as one
+beside the gateway when compared with ESP-NOW or mDNS. Now `findGatewayNode()` keeps the gateway's
+`hop_count` in `gatewayMeshHops`, and the uplink's cost is 10 per LoRa hop plus the gateway's cost;
+its hops are the LoRa hops plus the gateway's. `/status?full` shows `lora hops`. Checked on F (`fiot03_node_mdns`), one LoRa hop from A: cost 11 and hops 2, the same as
+before. No more than one hop was tried, as every bench board is in A's range.
+
+If a gateway ever needs to tell nodes its cost, the `capabilities` byte travels in LoRaMesher's own
+routing and has spare bits (only 0x01 GATEWAY and 0x40 reserved are defined). That would need
+Jaimie's agreement. Not needed today.
 
 ## 6. Hardware checks
 
@@ -562,6 +601,20 @@ peer chosen, its cost changing or it being dropped, a peer asking for our subscr
 loop dropped, and ESP-NOW and LoRaMesher control frames ignored. The POST timing went with
 `httpPost`; `sendDatagram`'s timing is all under `SYSTEM_MDNS_DEBUG`. Left ungated: "mDNS: failed to
 listen for frames", an error. Check `git diff main -- src` again for anything added after this.
+
+### To do at the end: clean up the design files (Mitra, 2026-12-11)
+
+The routing plans (`NETWORK_ROUTING_PLAN.md`, `NETWORK_ROUTING_PHASE1_PLAN.md` to
+`PHASE3_PLAN.md`) have built up test logs, dated results, options that were not chosen, and bugs
+found and fixed along the way. A future user or developer needs how it works and why, not that history.
+- **Move what is still true** into the lasting docs: `MESSAGE_ROUTING.md`, the library's
+  `CLAUDE.md`, and the wiki's Data-flow page. That means the design, the decisions with their
+  reasons, the limits, and the defines.
+- **Then shrink or delete the plans.** Keep a phase plan only for work still open, such as 5b and
+  unsubscribe.
+- **Cut the narrative from code comments too.** Drop "found 2026-12-xx on hardware" stories unless
+  they explain a non-obvious line.
+- **Ask Mitra before deleting a file.**
 
 ### Results, step 2 (mDNS uplink), 2026-12-10
 

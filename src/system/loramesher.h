@@ -96,6 +96,10 @@ class System_LoraMesher : public System_Base {
     // The rest of the "route" frame, for display: the gateway's hops and nodeid. Reset with gatewayCost.
     // hops is atomic, as gatewayCost; the String is guarded by gatewayLock. Public for the uplink.
     std::atomic<uint8_t> gatewayHops{1};
+    // LoRa hops from us to the gateway, 1 for a neighbour - from LoRaMesher's routing table, in
+    // findGatewayNode(). Each costs SYSTEM_COST_LORAMESHER, so a node far out on the mesh does not look
+    // as cheap as one beside the gateway when compared with ESP-NOW or mDNS. Public for the uplink.
+    std::atomic<uint8_t> gatewayMeshHops{1};
     std::mutex gatewayLock;
     String gatewayNodeid;
     void statusLines(Print* out, bool full) override;

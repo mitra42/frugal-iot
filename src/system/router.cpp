@@ -370,10 +370,23 @@ void System_Router::queueDownstream(Node* const node, const String& topicPath, c
   }
 }
 
-// Downstream: queued => link. Each gets a turn, so one unreachable node does not hold up the rest.
+/* Downstream: queued => link. Each node gets a turn, so one unreachable node does not hold up the rest.
+ * A node whose send fails is left for SYSTEM_ROUTER_DOWN_RETRY_MS, or until it is heard from - a
+ * sleeping leaf is listening just after it sends - and the rest of its queue waits with it. Trying it
+ * every loop() costs a failed send each time: each failed mDNS send waits the whole ack, and a
+ * restarting peer was sent 32 in 6 s. */
 void System_Router::sendDownstreamQueued() { // Main task
+  const unsigned long now = millis();
   for (auto it = downstream.begin(); it != downstream.end(); ) {
-    if (sendDown(it->node, it->topicPath, it->payload)) {
+    Node* const node = it->node;
+    const bool resting = node->downFailedAt && ((now - node->downFailedAt) < SYSTEM_ROUTER_DOWN_RETRY_MS)
+      && ((long)(node->lastHeard - node->downFailedAt) <= 0);
+    bool sent = false;
+    if (!resting) {
+      sent = sendDown(node, it->topicPath, it->payload);
+      node->downFailedAt = sent ? 0 : (now ? now : 1); // 0 means "not failing"
+    }
+    if (sent) {
       it = downstream.erase(it);
     } else {
       ++it;

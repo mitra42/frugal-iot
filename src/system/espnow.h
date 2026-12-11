@@ -79,9 +79,6 @@
 #ifndef SYSTEM_ESPNOW_CHILD_TIMEOUT_MS
   #define SYSTEM_ESPNOW_CHILD_TIMEOUT_MS 1800000 // A node below heard nothing from this long is forgotten (rule 28)
 #endif
-#ifndef SYSTEM_ESPNOW_CHILD_RETRY_MS
-  #define SYSTEM_ESPNOW_CHILD_RETRY_MS 10000  // After a failed send to a node below, wait this long - or until it is heard from
-#endif
 #ifndef SYSTEM_ESPNOW_SEND_TIMEOUT_MS
   #define SYSTEM_ESPNOW_SEND_TIMEOUT_MS 50    // Waiting for the send callback (ack, or retries used up)
 #endif
@@ -172,8 +169,6 @@ class System_ESPNow : public System_Base {
     struct Child {
       uint64_t address;
       unsigned long lastHeard;
-      bool unreachable = false;           // The last send to it got no ack - asleep, or gone
-      unsigned long failedAt = 0;
       int8_t rssi = 0;                    // Of the last frame heard from it - for display
     };
     std::vector<Child> children;

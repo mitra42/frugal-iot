@@ -855,7 +855,7 @@ carries whatever `dispatch()` handles and keeps in a member:
 | `captive` | `language_code` | |
 | `wifi` | nothing — credentials live in `/wifi/<ssid>`, not in a member | `ssid`, `bars`, `status` |
 | `espnow` | `relay` if set; `below <nodeid> <address>` per live node below | `relaying`, `uplink` (relay, cost, hops, channel), `children`, `lr` (peers sent to at LR, with `SYSTEM_WIFI_LR_WANT`) |
-| `loramesher` | `below <nodeid> <address>` per live node below | `gateway` (nodeid, address, cost, hops) |
+| `loramesher` | `below <nodeid> <address>` per live node below | `gateway` (nodeid, address, cost, hops, LoRa hops to it) |
 | `mdns` | `below <nodeid> <address>` per node going up through this one | `peers` (how many), `uplink` (the peer gone up through, cost, hops) |
 
 The header's `uplink` line is `System_Messages::ownUplink()` - the active uplink and what is at its
@@ -2620,12 +2620,13 @@ multiple inheritance here:
 | Link module (in `frugal_iot.system`) | Has an uplink (`system/uplink.h`) | Has a router (`system/router.h`) |
 |---|---|---|
 | `System_MQTT` | `System_Uplink_MQTT`, cost 1 | - |
-| `System_LoraMesher` | `System_Uplink_LoRaMesher`, cost 10 + the gateway's | `System_Router_LoRaMesher` - for the nodes below a gateway |
+| `System_LoraMesher` | `System_Uplink_LoRaMesher`, cost 10 per LoRa hop + the gateway's | `System_Router_LoRaMesher` - for the nodes below a gateway |
 | `System_ESPNow` (`SYSTEM_ESPNOW_WANT`, ESP32) | `System_Uplink_ESPNow`, cost 2 + the relay's | `System_Router_ESPNow` - for the nodes below a relay |
 | `System_MDNS` | - (could be one later) | `System_Router_MDNS` - for peers on the LAN |
 
 **Uplinks and route cost.** Each uplink's `cost()` is its link's cost (`SYSTEM_COST_MQTT` 1,
-`SYSTEM_COST_ESPNOW` 2, `SYSTEM_COST_LORAMESHER` 10) plus the cost of the route behind it, which the
+`SYSTEM_COST_ESPNOW` 2, `SYSTEM_COST_LORAMESHER` 10 per LoRa hop to the gateway, from LoRaMesher's
+routing table) plus the cost of the route behind it, which the
 relay or gateway tells it - or `SYSTEM_ROUTE_NONE` (255) for no route; `routeCost()` in
 `system/uplink.h` adds them, saturating. `System_Messages::chooseUplink()`, every `loop()`, makes
 the connected uplink with the lowest cost the active one (a tie goes to the one added first, with
