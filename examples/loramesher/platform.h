@@ -18,6 +18,8 @@
 // #define SYSTEM_POWER_DEBUG
 // #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "loramesher"
+#define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
+// #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
 #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia; Note there are country specific laws as to what this needs to be
 // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
 // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
@@ -47,11 +49,11 @@
   #define SENSOR_SHT_WANT // I2C Sensor
 #endif // LILYGO_T3_S3_SX127X_SHT
 
-#if (defined(HELTEC_WIFI_LORA_32_V3) + defined(HELTEC_WIFI_LORA_32_V32)) > 1
-  #error "HELTEC_WIFI_LORA_32_V3, HELTEC_WIFI_LORA_32_V32 are alternative settings for one board - define at most one"
+#if (defined(HELTEC_WIFI_LORA_32_V3_ENV) + defined(HELTEC_WIFI_LORA_32_V32)) > 1
+  #error "HELTEC_WIFI_LORA_32_V3_ENV, HELTEC_WIFI_LORA_32_V32 are alternative settings for one board - define at most one"
 #endif
 // [env:heltec_wifi_lora_32_V3] - Tools > Board: Heltec WiFi LoRa 32(V3). The default of 2 for this board
-#if (defined(ARDUINO_heltec_wifi_lora_32_V3) && !defined(HELTEC_WIFI_LORA_32_V32)) || defined(HELTEC_WIFI_LORA_32_V3)
+#if (defined(ARDUINO_heltec_wifi_lora_32_V3) && !defined(HELTEC_WIFI_LORA_32_V32)) || defined(HELTEC_WIFI_LORA_32_V3_ENV)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_OTA_SUFFIX "heltec_wifi_lora_32_v3"
 #endif // ARDUINO_heltec_wifi_lora_32_V3
