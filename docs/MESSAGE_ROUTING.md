@@ -80,8 +80,8 @@ The most general come first. A rule lower down overrides those it names.
 | 7 | A setting read from the file system is applied to its own module straight away. It is sent upstream (rule 1) only if it differs from the compiled default. *Overrides 3: own module only* | `System_Base::readConfigFromFS` (flag `MsgFromFS`); the module's `set/` handler echoes only on a change (`System_Message::maybeEcho`), and at boot "changed" means "not the default" |
 | 8 | A sensor reading is sent (rules 1 and 2) only when it changes. A wired output also sends it as a `set/` to its target | `OUTfloat::set` etc. (`changed()`) → `System_Messages::send`; `OUT::sendWired` |
 | 9 | A `set/` that changes a module's value is saved to the file system, unless it came from there. Readings arriving on a wired input are not saved | `System_Message::maybeWriteToFS` (skips `MsgFromFS`), via `maybeWriteToFSandEcho` in modules' `set/` handlers |
-| 10 | Upstream messages that are not urgent must not hold up sensor readings: startup descriptions, startup echoes (rule 7), periodic discovery | `System_Priority` (`system/message.h`): `outgoing` is kept in priority order - urgent, normal (echoes), background (descriptions, startup echoes) - passed to `send()` by the sender, urgent by default; a non-urgent one goes after the urgent ones queued before it, so they cannot starve it (`urgentBeforeNext`). `SYSTEM_DISCOVERY_QUEUE_MAX` (8) still pauses discovery, to bound memory. See "Differences" for relayed messages |
-| 11 | A message leaves the upstream queue only when its uplink confirms it. One not confirmed - failed, timed out, or its uplink switched away from or disconnected - goes back to the front of its priority for whichever uplink is active, unless a newer value of the topic has been queued meanwhile. A confirmation that arrives after that is ignored, so the message may go twice ("Duplicates are accepted") | `System_Messages::inFlight`: `System_Uplink::send` returns `SEND_DONE` (delivered already: ESP-NOW, LoRaMesher, mDNS, MQTT on ESP8266) or `SEND_IN_FLIGHT` (MQTT on ESP32, in its own task); `confirmed` → `applyConfirmations`, `checkInFlight` (`confirmTimeoutMs`) → `putBack`. See "Differences" for LoRaMesher |
+| 10 | Upstream messages that are not urgent must not hold up sensor readings: startup descriptions, startup echoes (rule 7), periodic discovery | `System_Priority` (`system/message.h`): `outgoing` is kept in priority order - urgent, normal (echoes), background (descriptions, startup echoes) - passed to `send()` by the sender, urgent by default; a non-urgent one goes after the urgent ones queued before it, so they cannot starve it (`urgentBeforeNext`). `SYSTEM_DISCOVERY_QUEUE_MAX` (8) still pauses discovery, to bound memory. See "Known limits" for relayed messages |
+| 11 | A message leaves the upstream queue only when its uplink confirms it. One not confirmed - failed, timed out, or its uplink switched away from or disconnected - goes back to the front of its priority for whichever uplink is active, unless a newer value of the topic has been queued meanwhile. A confirmation that arrives after that is ignored, so the message may go twice ("Duplicates are accepted") | `System_Messages::inFlight`: `System_Uplink::send` returns `SEND_DONE` (delivered already: ESP-NOW, LoRaMesher, mDNS, MQTT on ESP8266) or `SEND_IN_FLIGHT` (MQTT on ESP32, in its own task); `confirmed` → `applyConfirmations`, `checkInFlight` (`confirmTimeoutMs`) → `putBack`. See "Known limits" for LoRaMesher |
 
 ## Subscription rules
 
@@ -94,7 +94,7 @@ The most general come first. A rule lower down overrides those it names.
 | 24 | On mDNS a subscription goes to every peer, not only the uplink: the node's own, and those it makes for nodes below (rule 23). In the topology, B sends A its own `set/#` and C's, and A subscribes upstream for them over LoRa. A peer that only subscribes is told routes (rule 33) and ignores them (rule 37) | `System_Message::attemptMdns` → `System_MDNS::subscribeToPeers`, alongside the uplink; one a peer does not acknowledge is retried each cycle until it gets through or the peer is lost (`System_MDNS::unsent`); a repeat is dropped by `System_Router::subscribeFrom` and `System_Messages::subscribe` |
 | 26 | A node resends all its subscriptions when its active uplink changes, or may have lost them | `System_Messages::reQueueSubscriptions`, called by `chooseUplink` on a switch, by LoRaMesher on a gateway change, and by ESP-NOW on taking a relay or when the relay asks (`resubscribe`) |
 | 27 | A router or peer that may have lost a node's subscriptions asks for them again | Router: a node it holds no subscriptions for is asked to resubscribe by its first message, or any discovery packet (`System_Router::upstreamFrom`, `resubscribePending`). mDNS: a node sends each peer it finds - by its own query, or because the peer sent it a frame - all its subscriptions and a `resubscribe` (`System_MDNS::onNewPeer`, `heardFrom`), and answers a peer's `resubscribe` with all its subscriptions (`System_Messages::subscribeViaMdns`), at the address the request came from. Sending as well as asking is needed: a peer that did not notice this node restart holds its old subscriptions, which a reflash or rewire changes |
-| 28 | A router drops a node's subscriptions when the node has gone | `System_Router::forgetNode`, called for mDNS when a peer is lost, by ESP-NOW for a node below not heard from for `SYSTEM_ESPNOW_CHILD_TIMEOUT_MS` (30 min; `expireChildren`), and by LoRaMesher after `SYSTEM_LORAMESHER_NODE_TIMEOUT_MS` (2 hours; `System_Router::expireNodes`). See "Differences" for rewiring |
+| 28 | A router drops a node's subscriptions when the node has gone | `System_Router::forgetNode`, called for mDNS when a peer is lost, by ESP-NOW for a node below not heard from for `SYSTEM_ESPNOW_CHILD_TIMEOUT_MS` (30 min; `expireChildren`), and by LoRaMesher after `SYSTEM_LORAMESHER_NODE_TIMEOUT_MS` (2 hours; `System_Router::expireNodes`). See "Known limits" for rewiring |
 
 ## Route rules
 
@@ -143,7 +143,6 @@ that turns the WiFi off while a node goes up through it - not for a peer that on
   the same topic, upstream in `System_Messages::sendRemote` and downstream in
   `System_Router::queueDownstream`. This doesn't hold for a topic that several nodes send to, such as
   discovery (`dev/lotus`). There, only an exact repeat (same topic and same value) may be dropped.
-  See "Differences".
 - **Works with no broker.** The loopback (rule 2) and rule 4 deliver a node's own readings to wired
   inputs on the same node, on nodes below it and on peers, with no broker anywhere.
 - **Startup doesn't hold up readings:** rules 7 and 10.
@@ -173,32 +172,195 @@ that turns the WiFi off while a node goes up through it - not for a peer that on
     at every subscribe;
   - discovery: not retained.
 
-## Differences between this and the code
+## How each link works
 
-Items to resolve: either the rule changes, or the code does.
+### The structure
 
-- **One message upstream per pass on a synchronous uplink (rules 1 and 21).** `sendOutgoingQueued`
-  sends at most one message or subscription each time round `loop()` to an uplink that delivers
-  before returning - ESP-NOW, LoRaMesher, and MQTT on ESP8266 (subscriptions to mDNS peers are not held back). An MQTT
-  QoS 1 publish waits for the broker's acknowledgement, ~500 ms, and sending the whole queue at once
-  held `loop()` up for seconds - long enough that a gateway's ESP-NOW answers missed every prober.
-  MQTT on ESP32 runs in a task of its own and takes up to `SYSTEM_MQTT_INFLIGHT` (2) at once
-  (`docs/UPLINK_ASYNC_PLAN.md`).
-- **LoRaMesher confirms on queueing (rule 11).** A frame counts as delivered once it is in
-  LoRaMesher's own transmit queue, which does not say when, or whether, it went. Frames still there
-  when the uplink switches are lost; `SYSTEM_LORAMESHER_TXQUEUE_MAX` (2) bounds that.
-- **Relayed messages are urgent (rule 10).** A message relayed up from a node below goes up as
-  urgent whatever it is, as the frame does not carry its class - so a node's descriptions can be
-  ahead of the relay's own readings. Startup echoes are not capped either, only sent after readings.
-- **Dropping subscriptions (rule 28).**
-  - ESP-NOW drops a node after 30 minutes without hearing from it, LoRa after 2 hours (longer, for
-    nodes that sleep an hour or more). Until then a node that has moved to another relay still has
-    its subscriptions at the old one, so downstream messages may reach it both ways (accepted, Mitra
-    2026-12-09: a repeat is harmless, and resubscribing on every move would cost more, on LoRa
-    especially). A node that comes back is asked for its subscriptions with its first message (rule 27), but a `set/`
-    sent while it was dropped is not kept for it.
-  - Rewiring an input doesn't unsubscribe its old topic (TODO in `IN::wireFrom`).
-  - There is no unsubscribe message on any link, by decision (2026-12-11): it is rarely needed, and what is left behind is duplicate states, dropped when the old relay forgets the node. See `NETWORK_ROUTING_PHASE3_PLAN.md`, section 2.
+Each link is a `System_Base` module holding a `System_Uplink` (its way up), a `System_Router` (its
+side facing nodes below), or both - plain member classes, no multiple inheritance. Modules never call
+an uplink directly: everything goes through `System_Messages`, which owns the queues and picks the
+active uplink. A router keeps one `Node` record per link address, with the node ids it has claimed
+and its subscriptions; records are never freed while the router exists, only emptied by
+`forgetNode()`. A failed send down rests that node for `SYSTEM_ROUTER_DOWN_RETRY_MS` (10 s), or until
+it is heard from, with the rest of its queue waiting behind it, so a sleeping or rebooting node costs
+one failed send, not one per `loop()`. `SYSTEM_ROUTER_DOWNSTREAM_MAX` (16) bounds the queue down.
+
+`SYSTEM_ROUTER_DEBUG` prints routing events: a node moving address, a peer gaining a route of its own,
+the mDNS uplink peer chosen or dropped, a loop of two dropped, control frames ignored.
+
+### ESP-NOW
+
+- **Finding a relay** is a probe on each channel 1-13 in turn, listening `SYSTEM_ESPNOW_PROBE_WINDOW_MS`
+  (200 ms) on each - under 3 s a search. With the station connected only its channel is searched,
+  for `SYSTEM_ESPNOW_PROBE_WINDOW_ONE_MS` (2 s), which also covers an answerer with a slow `loop()`.
+  Relays answer after a random 0-`SYSTEM_ESPNOW_ANSWER_JITTER_MS` (50 ms), so answers do not collide.
+- **When:** not in the first `SYSTEM_ESPNOW_STARTUP_MS` (20 s) after boot, while MQTT may still come
+  up; then whenever rule 34 says so, every `SYSTEM_ESPNOW_RESEARCH_MS` (10 min) for a node with nodes
+  below and a route.
+- **Dropping a relay:** `SYSTEM_ESPNOW_FAILS` (5) unacked sends over at least `SYSTEM_ESPNOW_FAIL_MS`
+  (3 s), or rule 36. A send waits up to `SYSTEM_ESPNOW_SEND_TIMEOUT_MS` (50 ms) for the radio's ack.
+- **Capacity:** ESP-NOW v2 frames up to 1470 bytes; the driver allows 20 peers, and a relay takes
+  `SYSTEM_ESPNOW_CHILDREN_MAX` (10) nodes below. A full relay still answers a node already below it,
+  so a node that restarts or is reflashed gets its slot back instead of waiting 30 min for it to
+  expire.
+- **Power:** relaying defaults to `Power_Loop` nodes, as the other modes turn the radio off;
+  `espnow/relay` overrides. A `Power_Deep` leaf keeps its relay and channel in RTC memory and sends
+  to it at once on waking, without searching.
+- Nodes below expire after `SYSTEM_ESPNOW_CHILD_TIMEOUT_MS` (30 min) of silence.
+
+### 802.11 LR
+
+ESP-NOW frames at Espressif's long-range rate, `SYSTEM_ESPNOW_LR_RATE` (500 kbps), with
+`SYSTEM_WIFI_LR_WANT` (off by default). Not a separate link: the cost stays 2.
+
+- LR is set on the **station interface only**, never the AP (phones and laptops cannot join an LR
+  AP), and in every station protocol bitmap **at every boot**, as the bitmap persists in NVS.
+- Frames go at LR only to peers that advertise it (`SYSTEM_ADVERT_FLAG_LR`, flags bit 1); everyone
+  else is sent to at the ordinary rate, so a mixed network works. Probes go at both rates.
+- An LR send waits up to `SYSTEM_ESPNOW_SEND_TIMEOUT_LR_MS` (150 ms).
+- Not on the ESP32-C2, which has no LR.
+- Measured on Heltec V3s: 1 Mbps solid to 45 paces; LR 16-53% delivery at 60-75 paces and gone by 90 -
+  so about a quarter to a half further, lossily. 500K did as well as 250K, so the faster one is used.
+
+### LoRaMesher
+
+- A board is a LoRa **gateway** only while it is on MQTT itself (`checkRole()`), so every gateway's
+  own cost is the same (1). LoRaMesher picks the gateway, by `CalculateRouteCost(hops, link quality)`,
+  and picks one network manager when a mesh has several gateways; our cost then adds 10 per LoRa hop
+  to it (`gatewayMeshHops`).
+- A frame counts as sent once it is in LoRaMesher's own transmit queue, which holds at most
+  `SYSTEM_LORAMESHER_TXQUEUE_MAX` (2) of ours (see "Known limits").
+- Throughput is what limits a LoRa chain: about one data frame per ~14 s per node, shared between its
+  own messages and those it relays. Coalescing keeps the queue bounded; after a restart a relayed
+  reading can wait minutes.
+- Nodes below expire after `SYSTEM_LORAMESHER_NODE_TIMEOUT_MS` (2 h), for nodes that sleep long.
+- Measured on a walk: LoRa reached 360 paces where ESP-NOW reached 30, and a node that lost its
+  ESP-NOW relay was going up over LoRa about 17 s later.
+- LoRaMesher 1.0.0 and 2.0.0 have different wire protocols: every LoRa node in a mesh must be built
+  against the same one.
+
+### mDNS
+
+- **Finding peers:** an mDNS query for `_frugaliot._udp`; a peer's hostname is its node id. A peer is
+  lost only after `SYSTEM_MDNS_MISSES` (3) queries in a row miss it (about one query in 18 misses a peer
+  that is there), or after `SYSTEM_MDNS_FAILS` (3) unacknowledged sends.
+- **The TXT record** carries the node's route, `cost` and `hops`: 255 when it has none or goes up
+  through mDNS itself, so peers never route through each other in a circle. A peer on firmware with
+  no `cost` is never chosen. How fast a peer sees a route change is the ESP-IDF mDNS cache's
+  re-query time.
+- **Choosing the uplink peer:** the cheapest with a route; the current one is kept unless another is
+  strictly cheaper. A switch of peer while mDNS is the active uplink resends all subscriptions. While
+  in use, its cost follows its `route` frames. An upward data frame from the peer we go up through is
+  a loop of two, and is dropped.
+- **Subscriptions** go to every peer (rule 24). One a peer did not acknowledge is kept in
+  `System_MDNS::unsent` and retried each `periodically()`, one try per peer per pass, until it gets
+  through or the peer is lost.
+- Every frame is acknowledged within `SYSTEM_MDNS_ACK_MS` (200 ms) - median 6 ms on the bench, against
+  216 ms when frames were HTTP POSTs. `SYSTEM_MDNS_DEBUG` prints each send's time.
+- ESP32 only.
+
+### MQTT, and the upstream queue
+
+- **On ESP32 MQTT runs in a task of its own**, "mqtt" (`SYSTEM_MQTT_TASK`, unless
+  `SYSTEM_MQTT_SYNCHRONOUS`). The task owns the client: enrolment, connect and backoff, publish and
+  subscribe. `System_Uplink_MQTT::send()` hands it a job on a FreeRTOS queue `SYSTEM_MQTT_INFLIGHT` (2)
+  long - one being sent, one waiting - and returns `SEND_IN_FLIGHT`; the task confirms each.
+  `connected()` is a flag the task keeps, so nothing else touches the client.
+- The task waits `SYSTEM_MQTT_TIMEOUT_MS` (5 s) for a PUBACK; a synchronous build keeps
+  arduino-mqtt's 1 s, as there every millisecond stalls `loop()`.
+- **ESP8266** has no task and stays synchronous: one QoS 1 publish, ~500 ms, per `loop()`.
+- An unconfirmed message goes back after `SYSTEM_UPLINK_CONFIRM_MS` (10 s) (`confirmTimeoutMs()`).
+  `outgoingCount()` includes what is in flight, so discovery's backpressure and `okToSleep()` wait for
+  it.
+- **Priority** (`System_Priority`, rule 10): urgent - readings, wired `set/`s, subscriptions, `route`,
+  `frugal_iot/uplink`/`cost`/`hops`; normal - echoes of a `set/` received while running; background -
+  descriptions, periodic discovery, startup echoes. Urgent and non-urgent take turns, as a noisy
+  reading changes every cycle and on LoRa would otherwise fill the link alone.
+- `SYSTEM_FRUGAL_LOOP_DEBUG` prints the longest `loop()` pass and slowest module every 10 s.
+
+### Enrolment for relays
+
+The broker lets a node publish only its own subtree, unless it enrolled with `lora:true`, which puts
+it in `<org>-gateways`. A relay publishes what it relays under its own account, so the firmware sends
+`lora:true` for any build that can relay: `SYSTEM_LORAMESHER_WANT`, `SYSTEM_ESPNOW_WANT` or
+`SYSTEM_MDNS_WANT` (`mqtt.cpp`). That is nearly every ESP32 build, so nearly every node may publish
+anywhere in its organization - to revisit with signing. A node enrolled before this keeps its groups
+until it is reset (`resetnode`), as it re-enrols only when it has no credential.
+
+## Decisions
+
+Each with its reason. Options that were considered and rejected are not kept here.
+
+- **A tree, one uplink at a time.** Loops are avoided by structure, not detected afterwards.
+- **Hysteresis on switching (rule 32).** Without it a node near the edge of two links flaps between
+  them, resending its subscriptions each time.
+- **Relays found by probe and answer, not a vendor element in the AP's beacon.** The WiFi driver
+  hides any element with Espressif's OUI, and the project has no OUI of its own.
+- **No relaying through the AP.** An ESP32 has one station interface, the captive portal's DNS
+  answers everything, each AP is its own subnet, an AP takes few clients, and an AP cannot sleep.
+- **No ESP-NOW encryption.** Only 6 encrypted peers are allowed, and it would need a project-wide key
+  on every node. Forging is for signing (SEC-5).
+- **LR off by default, at 500K.** It helps only where both ends have it and the gain is lossy; 250K
+  went no further.
+- **Identity binding: last claimant wins (rule 6).** Binding a node id to the first address that
+  claimed it lost every message from a node that changed path, for up to 30 min on ESP-NOW or 2 h on
+  LoRa, to stop only one narrow forgery. Binding is for routing and `/status`, not security.
+- **No unsubscribe, path changes left to timeouts (rule 28).** Unsubscribes are rare (a rewired input,
+  a moved node), what is left behind is duplicate states, and a notification plus resubscribe on
+  every move would cost more LoRa airtime than it saves.
+- **No hop limit** until a loop is seen. Route cost stops loops; the chains in use are 2-4 hops.
+- **Minimize rules.** No exception without a concrete harm it prevents, as each one makes a mixed
+  network harder to reason about. So downstream data frames are accepted from anyone on every link
+  (rule 37); only `route` (which would change our cost) and `resubscribe` must come from our uplink.
+- **One router on mDNS.** A `subscribe` means the same on every link, peers included; rule 5 and
+  split horizon stop loops. Two exceptions: rule 5 does not hold back from a node that goes up
+  through us, and only such nodes keep our WiFi awake.
+- **mDNS costs 1**, as MQTT: a LAN hop. So a relay with its own internet beats a peer going out over
+  LoRa.
+- **mDNS frames as UDP datagrams, not HTTP POSTs.** mDNS only finds the peers; a POST was 8-10 packets
+  and a fifth of a second of blocked `loop()` per message.
+- **MQTT in a task, not ESP-IDF's esp-mqtt.** One MQTT implementation for both chips, and our own
+  in-flight list keeps priority and lets a message move to another uplink; esp-mqtt's outbox would
+  resend it after we had switched.
+- **The LoRa gateway is LoRaMesher's choice.** It already chooses by hops and link quality, and as only
+  MQTT-connected boards are gateways, their own costs are equal.
+
+## Known limits
+
+- **One message upstream per pass on a synchronous uplink (rules 1 and 21).** ESP-NOW, LoRaMesher, and
+  MQTT on ESP8266 or with `SYSTEM_MQTT_SYNCHRONOUS`, deliver before returning, so `sendOutgoingQueued`
+  sends one to them per `loop()` (subscriptions to mDNS peers are not held back). An ESP-NOW send still
+  holds the main task up to 50 ms (150 at LR).
+- **LoRaMesher confirms on queueing (rule 11).** LoRaMesher does not say when, or whether, a frame
+  went. Frames still in its queue when the uplink switches are lost - at most 2.
+- **Relayed messages are urgent (rule 10).** The frame does not carry the class, so a node's
+  descriptions can go ahead of its relay's own readings. Startup echoes are not capped either, only
+  sent after readings.
+- **Left behind on a path change (rule 28).** A node that moves keeps its subscriptions at the old
+  relay until that relay forgets it (30 min ESP-NOW, 2 h LoRa), so it may get downstream messages
+  twice. The subscriptions a live relay passed up for it stay at the gateway for good. A `set/` sent
+  while a node was dropped is not kept for it.
+- **Rewiring an input doesn't unsubscribe its old topic** (TODO in `IN::wireFrom`); it receives and
+  ignores it until the node restarts. Likewise an MQTT subscription a node made for a peer that went up
+  through it.
+- **Rule 5 covers only WiFi.** Downstream from a LoRa or ESP-NOW uplink also goes over mDNS to a peer
+  that has it over MQTT.
+- **A relay at cost 255** is taken when there is nothing else, as rule 31 allows.
+- **The OTA check** (an HTTPS request, ~3.7 s) still blocks the main task.
+
+## Future
+
+- **GSM:** an MQTT uplink over a cellular modem, cost 20. Waiting on hardware.
+- **BLE:** only if a need turns up that the other links leave.
+- **Signing** (SEC-5). Then revisit `lora:true` enrolment and identity binding.
+- **Upstream subscriptions that expire** unless refreshed, if the ones left at a gateway after a path
+  change show up as wasted LoRa airtime - rather than an unsubscribe.
+- **A hop limit** (`SYSTEM_ROUTER_MAX_HOPS`), if a loop is ever seen.
+- **Asynchronous ESP-NOW sends**, if a relay with many nodes below needs it; the OTA check could move
+  to the MQTT task, which already makes the other blocking HTTPS request (enrolment).
+
+The dashboard draws the network as a tree from each node's `frugal_iot/uplink` (`<link> <parent>`,
+`MQTT <broker>` or `none`), in `frugal-iot-client` (`network.js`).
 
 ## Packet formats
 
@@ -271,12 +433,6 @@ message is published twice, as MQTT's QoS 1 allows. The frame's closing NUL is l
 datagram has a length; a frame is at most `SYSTEM_MDNS_MAXFRAME` (1400) bytes, so the datagram is
 never fragmented. Anything else arriving on the port is ignored. A node advertises its own route in
 its mDNS TXT record as `cost` and `hops`, 255 when it has none or its route is through mDNS.
-
-Until 2026-12-11 a frame was an HTTP POST to the captive portal's server (`name=frame&value=<frame>`,
-sender in an `X-Frugal-Device` header). That took a TCP connection, about 200 bytes of headers and a
-percent-encoded body - 8-10 packets, 216 ms median on the bench - where a datagram and its ack are
-two packets and a few milliseconds. Nodes on the two are not compatible: each advertises a different
-service, so they do not find each other.
 
 ### MQTT
 

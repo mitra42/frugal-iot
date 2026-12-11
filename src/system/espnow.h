@@ -1,6 +1,6 @@
 /* Frugal-IoT - ESP-NOW: an uplink through a nearby relay, and a router for the nodes below this one
  *
- * See docs/NETWORK_ROUTING_PHASE1_PLAN.md ("How it works") and docs/MESSAGE_ROUTING.md.
+ * See "ESP-NOW" in docs/MESSAGE_ROUTING.md, and its rules 34-36a.
  *
  * Structure, as System_LoraMesher: System_ESPNow is the link module, the one object in the system
  * group. It owns the radio side - init, receive, send - and HAS an uplink (its way to the broker
@@ -18,7 +18,7 @@
  * keeps the WiFi task free to deliver the send callback that sendTo() waits for, which it could not
  * do if it were waiting for a lock the main task holds while sending.
  *
- * 802.11 LR (SYSTEM_WIFI_LR_WANT, off by default - docs/NETWORK_ROUTING_PHASE2_PLAN.md): the station
+ * 802.11 LR (SYSTEM_WIFI_LR_WANT, off by default - "802.11 LR" in docs/MESSAGE_ROUTING.md): the station
  * gets LR in its protocol bitmap, which costs nothing - an LR station still hears and sends ordinary
  * rates, and still joins a router - but an LR frame reaches only a receiver with LR on. So frames go
  * at SYSTEM_ESPNOW_LR_RATE only to a peer known to have it: heard at an LR rate, or advertising
@@ -95,7 +95,7 @@
   #define SYSTEM_ESPNOW_LR_PEERS_MAX 20       // Peers remembered as having LR; the oldest is forgotten
 #endif
 /* rx_ctrl->rate of a frame received at an LR rate. Measured on an ESP32-S3 and an ESP32-C3
- * (2026-12-08); not checked on an ESP32 or S2. Not the WIFI_PHY_RATE_LORA_* values, which are 0x29/0x2A */
+ * only; not checked on an ESP32 or S2. Not the WIFI_PHY_RATE_LORA_* values, which are 0x29/0x2A */
 #define SYSTEM_ESPNOW_RX_RATE_LR_250K 0x19
 #define SYSTEM_ESPNOW_RX_RATE_LR_500K 0x1A
 #ifndef SYSTEM_ESPNOW_LINK_SENDS
@@ -158,8 +158,8 @@ class System_ESPNow : public System_Base {
     bool relayHeardLR = false;            // ... came at an LR rate
     unsigned long relayHeardAt = 0;       // ... at millis(); 0 = never
     /* Answer probes and take nodes below? espnow/relay sets it, persisted; unset, it is on under
-     * Power_Loop only - the other modes pause or stop WiFi, and a relay would miss its nodes' frames
-     * (decision 3). Read each time, as configure_power() comes after this is constructed. */
+     * Power_Loop only - the other modes pause or stop WiFi, and a relay would miss its nodes' frames.
+     * Read each time, as configure_power() comes after this is constructed. */
     int8_t relaySetting = -1;             // -1 not set, 0 off, 1 on
     bool relaying();
     bool wasRelaying = false;             // relaying() at the last loop() - to notice it going off

@@ -1,6 +1,6 @@
 /* Frugal-IoT - System_Router: serving the nodes below this one, whatever link they are on
  *
- * See docs/NETWORK_ROUTING_PLAN.md and docs/NETWORK_ROUTING_PHASE0_PLAN.md.
+ * See docs/MESSAGE_ROUTING.md ("The structure", and rules 4-6 and 23-28).
  *
  * A node relays for the nodes below it - those that reach the broker through it. For them it has to:
  *  - check what they send up (relayPermitted), and pass it on with messages->send()

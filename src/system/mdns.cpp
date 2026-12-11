@@ -521,7 +521,7 @@ void System_MDNS::periodically() {
     }
 
     // Detect peers that have disappeared. Not on one query that misses it: on a quiet LAN about one
-    // query in 18 does (seen 2026-12-10), which dropped an mDNS uplink every few minutes. Kept as it
+    // query in 18 does, which dropped an mDNS uplink every few minutes. Kept as it
     // was, route and all, until SYSTEM_MDNS_MISSES in a row have.
     for (const auto& existing : _peers) {
       bool stillPresent = false;

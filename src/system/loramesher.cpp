@@ -422,9 +422,9 @@ void System_LoraMesher::setup() {
 // are updated slowly (minute?) so do not want to flap them. Also sleep can switch WiFi off. 
 // Best strategy probably to turn on quickly, but be slow to turn off only if MQTT doesn't come back
 // "Slow" is now 3 s, not a minute. LoRa nodes take a gateway to be on MQTT, so while one keeps the role
-// without MQTT they send to it at a cost it no longer has (rule 30). In hardware check 4 (2026-12-07) a
-// LoRa node went to a gateway that had lost MQTT, the gateway took that node as its ESP-NOW relay, and
-// the two made a loop until the role went 60 s later. MQTT glitches seen are about 1 s. The tables were
+// without MQTT they send to it at a cost it no longer has (rule 30): a LoRa node going to a gateway that
+// had lost MQTT, which took that node as its ESP-NOW relay, made a loop until the role went. MQTT
+// glitches seen are about 1 s. The tables were
 // quicker than feared: nodes lost the gateway the second it dropped the role, and had it back 13 s
 // after it took it again; their messages wait in outgoing meanwhile.
 #ifndef SYSTEM_LORAMESHER_MQTTWAIT

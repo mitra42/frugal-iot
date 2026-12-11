@@ -1,7 +1,6 @@
 /* Frugal-IoT - System_Router - see router.h
  *
- * Moved out of System_LoraMesher (system/loramesher.cpp) in Phase 0 of the networking work, so that
- * every link that relays shares one implementation.
+ * Shared by every link that relays, so there is one implementation.
  */
 #include "_settings.h"
 #ifdef ESP32
@@ -57,13 +56,10 @@ bool System_Router::hasSubscriptionFrom(Node* const node) {
  * gateway. That makes the gateway the only place a relayed topic can be checked at all. See
  * SECURITY-REVIEW.md S7.
  *
- * Last claimant wins: a node id claimed by a second address moves to it. Until Phase 3 the first
- * address kept it until forgotten (30 min on ESP-NOW, 2 h on LoRa), to stop one transmitter forging
- * another node's readings - but every node that changed relay was then refused here for that long,
- * its readings lost, and moving on cost is what the routing is for. The check stopped only a forger
- * that was not first, so it bought little (docs/NETWORK_ROUTING_PHASE3_PLAN.md, section 1, decided
- * by Mitra 2026-12-09). The binding is now for /status and routing, not a security control; forging
- * wants signing (SEC-5). The old address keeps its subscriptions until it times out, so a moved node
+ * Last claimant wins: a node id claimed by a second address moves to it. Keeping it with the first
+ * address until forgotten (30 min on ESP-NOW, 2 h on LoRa) refused every node that changed relay for
+ * that long, to stop only a forger that was not first ("Decisions" in docs/MESSAGE_ROUTING.md). The
+ * binding is for /status and routing, not a security control; forging wants signing (SEC-5). The old address keeps its subscriptions until it times out, so a moved node
  * may get downstream messages twice meanwhile - accepted, as a repeat is harmless.
  *
  * A "set/" topic records no binding: one node commanding another is what a control driving an
@@ -228,8 +224,8 @@ void System_Router::upstreamFrom(const uint64_t from, const String& topicPath, c
 // subscription held for a node below go down to it. A loopback is what makes this work with no
 // broker: a node's own publish, or one relayed up from another node below, reaches subscribers here.
 // Split horizon: never back down to the node it came up from. That covers the loopback; the broker's
-// echo of the same message carries no fromNode and still goes down - see "Duplicates" in
-// docs/NETWORK_ROUTING_PLAN.md for why that is left to the application.
+// echo of the same message carries no fromNode and still goes down - see "Duplicates are accepted"
+// in docs/MESSAGE_ROUTING.md for why that is left to the application.
 void System_Router::dispatch(System_Message& msg) { // Main task, inside System_Messages' lock
   std::lock_guard<std::mutex> guard(routerLock);
   for (const Subscription& sub : subscriptions) {
@@ -268,8 +264,8 @@ void System_Router::forgetNode(const uint64_t address) { // Main task
  * "<cost> <hops> <nodeid>": hops and our nodeid are for display (frugal_iot/hops, frugal_iot/uplink),
  * and also sent on a change. A node on older firmware reads it with toInt(), which stops at the first
  * space, so it still gets the cost. Sent at once on a change,
- * which is what lets a node below drop a route that has gone before we could pick it as ours - see
- * decision 2 in docs/NETWORK_ROUTING_PHASE1_PLAN.md. On mDNS a peer that does not go up through us
+ * which is what lets a node below drop a route that has gone before we could pick it as ours (rule
+ * 33 in docs/MESSAGE_ROUTING.md). On mDNS a peer that does not go up through us
  * is told too, and ignores it (rule 37).
  * Only to nodes with a subscription - every live node has at least its set/# - so a node that has
  * gone (forgetNode) is not sent to forever.

@@ -150,7 +150,7 @@ class System_Messages : public System_Base {
     // Public so the tests in test/ can see what a module published: with no broker connected
     // nothing leaves this queue, and sendRemote() keeps only the latest payload per topic.
     std::list<System_Message> outgoing;
-    /* What an uplink has taken (SEND_IN_FLIGHT) but not yet confirmed - docs/UPLINK_ASYNC_PLAN.md.
+    /* What an uplink has taken (SEND_IN_FLIGHT) but not yet confirmed - rule 11 of docs/MESSAGE_ROUTING.md.
      * Confirmed: gone. Failed, timed out, or its uplink no longer active or connected: back to the
      * front of its priority in outgoing, unless a newer value of the topic is queued, which wins.
      * Not coalesced: it is already on the wire. Public so the tests can see it. */
@@ -170,8 +170,7 @@ class System_Messages : public System_Base {
     // Ways towards the broker, in the order added - see system/uplink.h. Public so the tests can add a fake.
     std::vector<System_Uplink*> uplinks;
     void addUplink(System_Uplink* uplink);
-    /* Choose the active uplink - rule 1 of docs/MESSAGE_ROUTING.md, and "Uplink choice" in
-     * docs/NETWORK_ROUTING_PHASE1_PLAN.md. Called from loop() with millis(); public, with "now" as a
+    /* Choose the active uplink - rules 1 and 30-32 of docs/MESSAGE_ROUTING.md. Called from loop() with millis(); public, with "now" as a
      * parameter, so the tests can step time instead of waiting.
      */
     void chooseUplink(unsigned long now);

@@ -7,7 +7,7 @@ returns.
 
 What it found the first time (2026-12-08, two Heltec V3.2s, one at a window, along a suburban
 street): ESP-NOW with LR reached about 30 paces, LoRa about 360, through trees for the last 60.
-See `docs/NETWORK_ROUTING_PHASE2_PLAN.md`, walk 3.
+See `docs/MESSAGE_ROUTING.md` in the library.
 
 ## What you need
 

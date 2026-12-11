@@ -95,7 +95,7 @@ void test_local_reading_goes_down() {
 }
 
 // Never back down to the node it came up from - the loopback, that is. The broker's echo carries no
-// node, so it does go down: duplicates are the application's business (docs/NETWORK_ROUTING_PLAN.md)
+// node, so it does go down: duplicates are the application's business (docs/MESSAGE_ROUTING.md)
 void test_split_horizon() {
   const String t = topicOf(nodeA, "split/x");
   router->subscribeFrom(addrA, t);
@@ -125,8 +125,8 @@ void test_identity_binding() {
   TEST_ASSERT_FALSE(router->relayPermitted(addrD, discoveryTopic(), ""));
 }
 
-// Last claimant wins (docs/NETWORK_ROUTING_PHASE3_PLAN.md, section 1): a node that changes relay is
-// relayed at once through the new one. Until Phase 3 it was refused until the old relay was forgotten.
+// Last claimant wins (rule 6 in docs/MESSAGE_ROUTING.md): a node that changes relay is relayed at
+// once through the new one, not refused until the old relay is forgotten.
 void test_node_moves() {
   const String relay = "esp32-jjjjjj";
   const String below = "esp32-j0j0j0";
@@ -628,7 +628,7 @@ void test_priority_takes_turns() {
   clearOutgoing();
 }
 
-// == In flight (docs/UPLINK_ASYNC_PLAN.md, step 2): an uplink that confirms later
+// == In flight (rule 11 in docs/MESSAGE_ROUTING.md): an uplink that confirms later
 
 // The id the uplink gave a message in flight on this topic, or 0 if none is
 static uint32_t inFlightId(const String& topicPath) {

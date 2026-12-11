@@ -143,10 +143,10 @@ void System_Messages::sendRemote(const String topicPath, const String payload, b
   // Instead of pushing a new message, update the payload - of a queued MESSAGE on this topic, not a
   // queued subscription to it. Matching a subscription folded the value into it, and the value was
   // never sent: e.g. a gateway relaying a node's reading up before a subscription to that reading
-  // (from another node, or a wired input here) had gone. Found by test_router on network-routing.
+  // (from another node, or a wired input here) had gone.
   // The discovery topic, org/project, is shared by every node, with the nodeid as the payload, so
   // there only the same node's is replaced. Otherwise a relay's own discovery and a node's below it
-  // replaced each other, and only one got sent (seen on hardware check 3).
+  // replaced each other, and only one got sent.
   // (findQueued() is that match.)
   const auto it = findQueued(topicPath, payload);
   if (it != outgoing.end()) {
@@ -217,11 +217,11 @@ void System_Messages::send(const String topicPath, const String payload, bool re
 // Upstream queued => the active uplink (+ subscriptions to mDNS peers, independently, in parallel)
 // Queued messages are offered in order, so one the uplink can't take yet (SEND_NOT_NOW) doesn't
 // block later ones behind it, nor mDNS delivery. One the uplink takes is gone from outgoing:
-// delivered (SEND_DONE), or into inFlight until confirmed (SEND_IN_FLIGHT) - docs/UPLINK_ASYNC_PLAN.md.
+// delivered (SEND_DONE), or into inFlight until confirmed (SEND_IN_FLIGHT) - rule 11 of docs/MESSAGE_ROUTING.md.
 // An uplink that sends before returning (SEND_DONE - ESP-NOW, LoRaMesher, MQTT on ESP8266) gets only
 // ONE per tick: an MQTT QoS 1 publish waits for the broker's ack, ~500ms here, and sending the whole
 // queue in one tick held loop() up for seconds - long enough that a gateway's ESP-NOW answers missed
-// every prober's window (docs/UPLINK_ASYNC_PLAN.md step 0). One that confirms later (SEND_IN_FLIGHT -
+// every prober's window. One that confirms later (SEND_IN_FLIGHT -
 // MQTT on ESP32) returns at once, so takes as many as its room() allows. mDNS peers get every subscription each tick.
 void System_Messages::sendOutgoingQueued() {
   // The countdown - see urgentBeforeNext in message.h
@@ -369,8 +369,7 @@ void System_Messages::addUplink(System_Uplink* const uplink) {
   uplinks.push_back(uplink);
 }
 
-/* Choose the active uplink. Rule 1 of docs/MESSAGE_ROUTING.md; "Uplink choice" in
- * docs/NETWORK_ROUTING_PHASE1_PLAN.md.
+/* Choose the active uplink. Rules 1 and 30-32 of docs/MESSAGE_ROUTING.md.
  *  - Of the connected uplinks, the lowest cost(). SYSTEM_ROUTE_NONE loses to any route, but is used
  *    when nothing else is connected (the LCD case). A tie goes to the one added first.
  *  - Hysteresis: the active one is kept while it is usable, unless another has been cheaper for
@@ -378,7 +377,7 @@ void System_Messages::addUplink(System_Uplink* const uplink) {
  *    means switching at once.
  *  - Hold-down: when the active uplink loses its route, nothing costlier than the route lost is taken
  *    for SYSTEM_UPLINK_HOLDDOWN_MS. A node below us may still be advertising a route through us,
- *    which would cost more; by then it has heard we have none. See decision 2 in the plan.
+ *    which would cost more; by then it has heard we have none (rule 32).
  *  - On a switch, every subscription is sent again on the new one (rule 26).
  * Called with LOCK_LISTS held (from loop()), or from a test.
  */
@@ -514,11 +513,9 @@ bool System_Messages::reSubscribeAll() {
 
 /* twig, module, leaf and the set flag describe a message to THIS node, and are left empty for any
  * other: everything that reads them compares module() with its own id, and a wired input matches
- * the whole topicPath instead. Until 2026-12-07 the prefix was cut off without checking it matched,
- * and every nodeid in a project is the same length ("esp32-" and six hex digits) - so a relay or
- * gateway passing dev/lotus/<node below>/set/ledbuiltin/on down took it as its own set/ledbuiltin/on,
- * and saved and echoed it. Found by the first set/ sent to an ESP-NOW node, step 7 of
- * docs/NETWORK_ROUTING_PHASE1_PLAN.md; LoRa gateways and mDNS peers had it too. */
+ * the whole topicPath instead. The prefix must be checked, not just cut off by length: every nodeid in
+ * a project is the same length ("esp32-" and six hex digits), so a relay passing
+ * dev/lotus/<node below>/set/ledbuiltin/on down would take it as its own set/ledbuiltin/on. */
 void System_Message::parse() {
   twig_ = String();
   module_ = String();
@@ -561,10 +558,8 @@ void System_Message::dispatch() {
 
 /* An IO's own value arrives as set/<module>/<io> from the UX, but as set/<module>/<io>/value when
  * readConfigFromFS() replays the file it was saved in (<module>.<io>.value) - and IN::dispatch()
- * takes both. This is the IO's leaf either way. Until 2026-12-07 the replayed form was echoed as
- * <module>/<io>/value, a topic nothing knows, on every boot - every deep-sleep wake on a sleeping
- * node - for any saved value that was not the default (and the same message from MQTT would have
- * been saved as <io>.value.value). */
+ * takes both. This is the IO's leaf either way, so the replayed form is not echoed as
+ * <module>/<io>/value, a topic nothing knows, on every boot (or saved as <io>.value.value). */
 String System_Message::valueLeaf() {
   String l = leaf();
   if (l.endsWith("/value")) {

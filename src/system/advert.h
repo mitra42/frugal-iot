@@ -1,9 +1,9 @@
 /* Frugal-IoT - the probe and the route advertisement, as bytes
  *
- * For ESP-NOW (docs/NETWORK_ROUTING_PHASE1_PLAN.md, "Finding a relay: probe and answer"). A node
+ * For ESP-NOW ("The advertisement" in docs/MESSAGE_ROUTING.md). A node
  * with no relay broadcasts a PROBE on each channel; a relay that will take it unicasts an ANSWER
  * carrying its advertisement; a relay whose own cost changes sends a ROUTE, with the same fields, to
- * every node below it (decision 2).
+ * every node below it (rule 33).
  *
  *    probe        F I O T  version  kind  hash[4]                          10 bytes
  *    answer/route F I O T  version  kind  hash[4]  cost hops capacity flags channel  15 bytes
@@ -44,7 +44,7 @@ struct System_Advert {
   uint8_t flags = 0;                 // SYSTEM_ADVERT_FLAG_*
   /* The WiFi channel the sender is on, 0 = not known. What a node moves to when it picks this relay:
    * the channel the answer was heard on can be one off, as a probe or answer on the next channel
-   * along is often heard too (found on hardware, 2026-12-06). */
+   * along is often heard too. */
   uint8_t channel = 0;
 };
 
@@ -77,7 +77,7 @@ struct System_AdvertHeard {
 /* Which of the answers heard to pick as this node's relay - an index into heard, or -1 for none.
  * Only an ANSWER from this project, relaying, with capacity left, and cheaper than ownCost: this
  * node's cost without ESP-NOW. That last is what stops a node picking one below it, whose cost is
- * always higher (decision 2). A node with no route at all (ownCost SYSTEM_ROUTE_NONE) may take a
+ * always higher (rule 34). A node with no route at all (ownCost SYSTEM_ROUTE_NONE) may take a
  * relay with none either - the LCD case, where the relay still delivers its own readings.
  * Then lowest cost, then strongest signal. Not the first heard: answers come in a random order.
  */

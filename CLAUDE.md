@@ -475,8 +475,9 @@ System_Frugal frugal_iot("org", "project", "Name", "Description"); // Name (e.g.
 **`loop()`** does **not** block; return quickly. The watchdog resets if `loop()` stalls.
 `-D SYSTEM_FRUGAL_LOOP_DEBUG` prints, every 10 s, the longest pass and the slowest single module
 call (`loop: longest pass 8ms of 890 passes, slowest call system/power periodically() 4ms`) - the
-first thing to look at when a node answers slowly. It is what found the MQTT stall
-(`docs/UPLINK_ASYNC_PLAN.md` step 4); the OTA check (~3.7 s, an HTTPS request) still blocks it.
+first thing to look at when a node answers slowly. It is what found the MQTT stall (see "MQTT, and
+the upstream queue" in `docs/MESSAGE_ROUTING.md`); the OTA check (~3.7 s, an HTTPS request) still
+blocks it.
 
 ### The node's name, its nodeid, and the access point's SSID
 
@@ -861,7 +862,7 @@ carries whatever `dispatch()` handles and keeps in a member:
 The header's `uplink` line is `System_Messages::ownUplink()` - the active uplink and what is at its
 other end (relay or gateway nodeid, or the broker) - with its cost and hops; the same three go up as
 `frugal_iot/uplink`, `frugal_iot/cost` and `frugal_iot/hops` whenever they change, and the portal
-shows them under the WiFi and MQTT lines. See step 6 of `docs/NETWORK_ROUTING_PHASE1_PLAN.md`.
+shows them under the WiFi and MQTT lines. See rule 39 in `docs/MESSAGE_ROUTING.md`.
 
 `System_MQTT::statusLines` is the shape to copy. The full form is meant to be edited: when a
 feature is misbehaving, adding a `statusLine(out, "whatever", ...)` under `if (full)` is a
@@ -2611,9 +2612,8 @@ See `examples/loramesher/` for a gateway + node pair.
 
 ## Routing: uplinks and routers
 
-Plans and decisions: `docs/NETWORK_ROUTING_PLAN.md`, `docs/NETWORK_ROUTING_PHASE0_PLAN.md` and
-`docs/NETWORK_ROUTING_PHASE1_PLAN.md`. The rules the code must follow, numbered, are in
-`docs/MESSAGE_ROUTING.md`. Messages go **up** a tree towards the broker and subscribed messages come **down** it. Each link
+`docs/MESSAGE_ROUTING.md` has the rules the code must follow, numbered, how each link works, the
+decisions with their reasons, and the known limits. Messages go **up** a tree towards the broker and subscribed messages come **down** it. Each link
 plays one or both of two roles, as plain classes it HAS - not as base classes, as there is no
 multiple inheritance here:
 
@@ -2622,7 +2622,7 @@ multiple inheritance here:
 | `System_MQTT` | `System_Uplink_MQTT`, cost 1 | - |
 | `System_LoraMesher` | `System_Uplink_LoRaMesher`, cost 10 per LoRa hop + the gateway's | `System_Router_LoRaMesher` - for the nodes below a gateway |
 | `System_ESPNow` (`SYSTEM_ESPNOW_WANT`, ESP32) | `System_Uplink_ESPNow`, cost 2 + the relay's | `System_Router_ESPNow` - for the nodes below a relay |
-| `System_MDNS` | - (could be one later) | `System_Router_MDNS` - for peers on the LAN |
+| `System_MDNS` (`SYSTEM_MDNS_WANT`, ESP32) | `System_Uplink_MDNS`, cost 1 + the peer's | `System_Router_MDNS` - for peers on the LAN |
 
 **Uplinks and route cost.** Each uplink's `cost()` is its link's cost (`SYSTEM_COST_MQTT` 1,
 `SYSTEM_COST_ESPNOW` 2, `SYSTEM_COST_LORAMESHER` 10 per LoRa hop to the gateway, from LoRaMesher's
@@ -2646,7 +2646,7 @@ whenever that changes, and to a node first heard from (`routeTold`). LoRaMesher 
 `route` frame; ESP-NOW as a route advert
 (`system/advert.h`). A node below on older firmware reads only the cost, through `toInt()`.
 
-**ESP-NOW** (`system/espnow.h`; "How it works" in the Phase 1 plan). A node with no relay, and nothing
+**ESP-NOW** (`system/espnow.h`; "ESP-NOW" in `docs/MESSAGE_ROUTING.md`). A node with no relay, and nothing
 better than ESP-NOW could give it, broadcasts a probe on each channel in turn; relays answer with
 their cost, hops, channel and capacity, after a random wait; it takes the best whose cost is lower
 than its own would be (`advertChooseRelay()`), moves to its channel if its station is not connected,
@@ -2656,7 +2656,7 @@ each wake. Things worth knowing:
 - **It listens `SYSTEM_ESPNOW_PROBE_WINDOW_MS` (200 ms) for answers on each channel**, but
   `SYSTEM_ESPNOW_PROBE_WINDOW_ONE_MS` (2 s) when its station is connected and so searches only that
   channel. A gateway publishing to MQTT took that long to answer when MQTT ran in `loop()`; with the
-  MQTT task it answers in 17-71 ms, the random wait included (step 4 of `docs/UPLINK_ASYNC_PLAN.md`).
+  MQTT task it answers in 17-71 ms, the random wait included.
   The 2 s stays for a synchronous gateway, and for the OTA check's stall.
   The log says when an answer came after the search ended, and a relay logs how long after the probe
   it answered.
@@ -2694,8 +2694,8 @@ each wake. Things worth knowing:
   (`System_RouterNode::nodeid`, then `relayed`), while each id still belongs to one address until
   `forgetNode()` releases it. It was one id per address, from when a LoRa node was always a leaf, and
   a gateway then refused everything a LoRa node relayed for its ESP-NOW nodes (hardware check 3,
-  2026-12-07, `test_relay_released_on_forget`). So a node that moves relay is refused until the old
-  one is forgotten.
+  2026-12-07, `test_relay_released_on_forget`). An id belongs to the last address to claim it, so a
+  node that moves relay is relayed at once through the new one (`test_node_moves`).
 - **LoRa forgets silent nodes too**: `System_Router::expireNodes(SYSTEM_LORAMESHER_NODE_TIMEOUT_MS)`
   (2 hours, long for nodes that sleep an hour or more), from `System_LoraMesher::loop()`. A node the
   router holds no subscriptions for is asked for them by its first message (once until it sends one;
@@ -2728,7 +2728,7 @@ each wake. Things worth knowing:
   battery never sent its descriptions or discovery (hardware check 3, `test_priority_takes_turns`).
 
 - **A message an uplink has taken but not confirmed is in `System_Messages::inFlight`**
-  (`docs/UPLINK_ASYNC_PLAN.md`). `System_Uplink::send()` returns `SEND_NOT_NOW`, `SEND_DONE` (the
+  (rule 11 in `docs/MESSAGE_ROUTING.md`). `System_Uplink::send()` returns `SEND_NOT_NOW`, `SEND_DONE` (the
   default, wrapping `publish()`/`subscribe()` - every uplink so far) or `SEND_IN_FLIGHT`, and the
   uplink later calls `System_Messages::confirmed(this, id, ok)` from any task; `loop()` applies it.
   Failed, timed out (`confirmTimeoutMs()`), or its uplink no longer active or connected: back to the
@@ -2745,9 +2745,8 @@ each wake. Things worth knowing:
   from the main task. The client's ack timeout is `SYSTEM_MQTT_TIMEOUT_MS` (5 s) in the task:
   arduino-mqtt's 1 s, against a ~500 ms round trip, failed publishes with -9 and reconnected. On a
   gateway the longest `loop()` pass went from ~500 ms (1.7 s after connecting) to under 10 ms.
-  See steps 3 and 4 of `docs/UPLINK_ASYNC_PLAN.md`.
 
-- **802.11 LR, `SYSTEM_WIFI_LR_WANT`, off by default** (Phase 2 plan, which has the measurements). An
+- **802.11 LR, `SYSTEM_WIFI_LR_WANT`, off by default** ("802.11 LR" in `docs/MESSAGE_ROUTING.md` has the measurements). An
   Espressif-only 500/250 kbps mode of the WiFi radio, nothing to do with LoRa despite the headers'
   `WIFI_PHY_RATE_LORA_*` names. In a range walk with two Heltec V3s it reached only a quarter to a half
   further than 1 Mbps, and lossily over that extra distance, hence off. With it on:

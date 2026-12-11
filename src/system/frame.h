@@ -1,7 +1,7 @@
 /* Frugal-IoT - one message as bytes, for links that carry raw frames rather than MQTT
  *
- * Used by LoRaMesher now, and meant for every link a router talks over (see
- * docs/NETWORK_ROUTING_PLAN.md). The format is LoRaMesher's original one:
+ * Used by every link a router talks over - LoRaMesher, ESP-NOW and mDNS (see "Packet formats" in
+ * docs/MESSAGE_ROUTING.md). The format is LoRaMesher's original one:
  *
  *    <qos><retain><topic>:<payload>\0
  *

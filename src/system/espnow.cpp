@@ -202,8 +202,7 @@ bool System_ESPNow::start() {
 
 /* LR in the station's protocol bitmap with SYSTEM_WIFI_LR_WANT, out of it without - explicitly in both
  * directions, because the IDF keeps the bitmap in NVS (Arduino's WiFi storage is flash): a board that
- * once ran an LR build would otherwise still have LR under one that is not (found 2026-12-08, Phase 2
- * spike). Only written when it differs, so not on every boot. The other bits are kept as they are. */
+ * once ran an LR build would otherwise still have LR under one that is not. Only written when it differs, so not on every boot. The other bits are kept as they are. */
 void System_ESPNow::setStationProtocol() {
   uint8_t has = 0;
   protocolTriedAt = millis();
@@ -246,7 +245,7 @@ bool System_ESPNow::relaying() {
   return (relaySetting >= 0) ? (relaySetting == 1) : (frugal_iot.powercontroller->mode == Power_Loop);
 }
 
-/* A relay with nodes below stays able to hear them - as a LoRa gateway does (decision 3). And a
+/* A relay with nodes below stays able to hear them - as a LoRa gateway does. And a
  * search, once begun, is finished: it is under 3 s, and one cut off by sleep every cycle finds nothing. */
 bool System_ESPNow::okToSleep(const unsigned long /*ms*/, const uint16_t how) {
   return !searching && (children.empty() || !(how & (PauseWiFiBit | LightSleepBit | DeepSleepBit)));
@@ -324,7 +323,7 @@ void System_ESPNow::expireChildren(const unsigned long now) {
  * us and search again (handleAdvert, ADVERT_ROUTE). Sent to a node whose frame we refused - it is
  * awake then, even a sleeping leaf - and to every node below when relaying is switched off. Without
  * it a refused node would never know: ESP-NOW acks a frame in the radio, whatever we then do with it,
- * so the node counts no failures and keeps its relay (found 2026-12-07, testing espnow/relay). */
+ * so the node counts no failures and keeps its relay. */
 void System_ESPNow::refuse(const uint64_t address) {
   System_Advert a = ownAdvert(ADVERT_ROUTE);
   a.flags = 0; // Not relaying - for this node, whatever the reason
@@ -357,7 +356,7 @@ void System_ESPNow::loop() {
     }
   } else {
     /* Retried once a second until it takes: until WiFi's first scan has finished, the IDF refuses it
-     * with ESP_ERR_INVALID_ARG (Heltec V3, 2026-12-08: refused at start(), taken 3 s later) */
+     * with ESP_ERR_INVALID_ARG (on a Heltec V3, refused at start() and taken 3 s later) */
     if (!protocolSet && !radioBusy() && ((now - protocolTriedAt) >= 1000)) {
       protocolTriedAt = now;
       setStationProtocol();
@@ -373,7 +372,7 @@ void System_ESPNow::loop() {
     /* Back on the relay's channel after anything moved us off it. A WiFi scan hops every channel and
      * leaves the radio where it ended, and a node with no WiFi of its own - the usual leaf - rescans
      * every so often, so after one every send to the relay failed until enough had failed to drop it
-     * and search again (found 2026-12-07: 84 failures in the 3 s after a scan). Not while the station
+     * and search again. Not while the station
      * is connected (its AP sets the channel, and the relay was found on it), nor while scanning or
      * searching, which move the channel themselves. */
     if (relayValid && relayChannel && !searching && !radioBusy() && !frugal_iot.wifi->connected()
@@ -382,7 +381,7 @@ void System_ESPNow::loop() {
     }
     /* millis() afresh, not now: handle() above has just set lastHeard to a millis() later than now,
      * and now - lastHeard would wrap to ~49 days, so a node was forgotten each time it was heard from
-     * - with its subscriptions, so nothing could reach it (found on hardware, 2026-12-07). */
+     * - with its subscriptions, so nothing could reach it. */
     expireChildren(millis());
     const bool nowRelaying = relaying();
     if (wasRelaying && !nowRelaying) {
@@ -552,7 +551,7 @@ void System_ESPNow::markLR(const uint64_t address, const bool lr) {
 }
 #endif // SYSTEM_WIFI_LR_WANT
 
-/* Found on hardware, 2026-12-06: a Power_Deep leaf back on its relay after waking had several messages
+/* A Power_Deep leaf back on its relay after waking had several messages
  * queued, sent them all in its first loop() before the radio was ready, got five failures in a few
  * milliseconds and dropped a relay that was fine. So a run of failures also has to last. */
 void System_ESPNow::relayFailed() {
@@ -574,7 +573,7 @@ void System_ESPNow::relayFailed() {
 /* `to` is who the advert goes to, when it goes to one node. A node already below us holds a slot, so
  * that slot is free for it: without this a full relay would not answer a child that had rebooted -
  * its entry stays for SYSTEM_ESPNOW_CHILD_TIMEOUT_MS - and the child would find no relay for half an
- * hour (found 2026-12-11, chain test with SYSTEM_ESPNOW_CHILDREN_MAX=1). */
+ * hour. */
 System_Advert System_ESPNow::ownAdvert(const System_Advert_Kind kind, const uint64_t to) {
   System_Advert a;
   a.kind = kind;
@@ -774,14 +773,13 @@ uint8_t System_ESPNow::ownCostWithoutUs() {
 /* Search only when there is no relay, and one could do better than what we have: anything with no
  * route, but not MQTT. A node with nodes below it and a route searches only every
  * SYSTEM_ESPNOW_RESEARCH_MS, as a search hops the channel under them (unless its station is connected,
- * when it probes only its own channel). It used never to, so a relay that had fallen back to LoRa
- * stayed there after an ESP-NOW route costing 3 came back (hardware check 4, 2026-12-07).
+ * when it probes only its own channel). Without that, a relay that had fallen back to LoRa would
+ * stay there after a cheaper ESP-NOW route came back.
  */
 /* The startup wait gives MQTT the chance to come up first, so a node with WiFi does not take a relay
  * it is about to drop. Not after a deep-sleep wake on a node whose last uplink was ESP-NOW: MQTT was
  * not its way up, and a Power_Deep leaf is only awake for wake_ms - 20 s on the test leaf, the same
- * as the wait - so a leaf that lost its relay could never search again (found on hardware 2026-12-07,
- * after the relay rebooted). */
+ * as the wait - so a leaf that lost its relay could never search again. */
 bool System_ESPNow::wantSearch() {
   const uint8_t c = ownCostWithoutUs();
   const bool settled = (millis() >= SYSTEM_ESPNOW_STARTUP_MS) || (System_Power::wokeFromDeepSleep() && rtcUsedESPNow);
@@ -790,9 +788,9 @@ bool System_ESPNow::wantSearch() {
     && ((c >= SYSTEM_ROUTE_NONE) || children.empty() || ((millis() - lastSearchAt) >= SYSTEM_ESPNOW_RESEARCH_MS));
 }
 
-/* Found on hardware, 2026-12-06: a gateway booted before its MQTT was up, had no route, and took a
- * node with no route as its relay (allowed - the LCD case). MQTT came up and it moved to that, but
- * kept the relay - and so stayed a node below it, whose probes it would never answer. So once
+/* A gateway that boots before its MQTT is up has no route, and may take a node with no route as its
+ * relay (allowed - the LCD case). When MQTT comes up it moves to that, but if it kept the relay it
+ * would stay a node below it, whose probes it would never answer. So once
  * System_Messages has moved to something cheaper than the relay, the relay goes. Not before: until
  * then hysteresis (SYSTEM_UPLINK_SWITCH_MS) may still be holding on to it.
  */

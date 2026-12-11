@@ -8,7 +8,7 @@
  * Notes:
  *    This uses the "radio" library for LoRa rather than Sandeep Mishra's
  *
- * Structure (see docs/NETWORK_ROUTING_PHASE0_PLAN.md): System_LoraMesher is the link module - the
+ * Structure (see "The structure" in docs/MESSAGE_ROUTING.md): System_LoraMesher is the link module - the
  * one object in the system group. It owns the radio, the receive task and the gateway role, and it
  * HAS a router (System_Router_LoRaMesher, below) that serves the nodes for which it is the gateway.
  */

@@ -14,7 +14,7 @@
 #endif
 
 /* On ESP32 the client lives in a FreeRTOS task of its own, so a QoS 1 publish (~500 ms waiting for
- * the broker) or a connect does not hold loop() up - docs/UPLINK_ASYNC_PLAN.md step 3. The main task
+ * the broker) or a connect does not hold loop() up (docs/MESSAGE_ROUTING.md). The main task
  * hands it messages through a queue and the task confirms each with System_Messages::confirmed().
  * SYSTEM_MQTT_SYNCHRONOUS keeps the old way, in loop(), as ESP8266 always does. */
 #if defined(ESP32) && !defined(SYSTEM_MQTT_SYNCHRONOUS)
@@ -26,7 +26,7 @@
 #if defined(SYSTEM_MQTT_TASK) && !defined(SYSTEM_MQTT_TIMEOUT_MS)
   /* How long the client waits for an ack (PUBACK, SUBACK, CONNACK). arduino-mqtt's 1000 is less than
    * twice the ~500 ms round trip to the broker, and a slow ack fails the publish with lwmqtt's -9 and
-   * drops the connection - D reconnected once every few minutes, 2026-12-08. In the task a long wait
+   * drops the connection - every few minutes, on a gateway. In the task a long wait
    * holds nothing up. Left at 1000 when synchronous, where every ms of it is loop() stalled. */
   #define SYSTEM_MQTT_TIMEOUT_MS 5000
 #endif

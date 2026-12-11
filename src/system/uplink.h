@@ -1,6 +1,6 @@
 /* Frugal-IoT - System_Uplink: a way towards the broker
  *
- * See docs/MESSAGE_ROUTING.md (rule 1) and docs/NETWORK_ROUTING_PHASE1_PLAN.md. System_Messages holds
+ * See docs/MESSAGE_ROUTING.md (rules 1 and 30-32). System_Messages holds
  * a list of these and sends every outgoing message and subscription through the active one - the
  * connected uplink with the lowest route cost, chosen in System_Messages::chooseUplink().
  *
@@ -19,7 +19,7 @@
 
 #define SYSTEM_ROUTE_NONE 255 // cost(): no route to the broker
 
-// Cost of each link - see "Route cost" in docs/NETWORK_ROUTING_PHASE1_PLAN.md
+// Cost of each link - see "Route cost" in docs/MESSAGE_ROUTING.md
 #ifndef SYSTEM_COST_MQTT
   #define SYSTEM_COST_MQTT 1        // MQTT over WiFi
 #endif
@@ -39,7 +39,7 @@
 
 class System_Message; // system/message.h, which includes this file
 
-/* What send() did with a message - see docs/UPLINK_ASYNC_PLAN.md, "A message's life" */
+/* What send() did with a message - see rule 11 of docs/MESSAGE_ROUTING.md */
 enum System_Send : uint8_t {
   SEND_NOT_NOW,   // Not taken - it stays queued and is retried
   SEND_DONE,      // Delivered, or as far as this uplink can tell: never enters inFlight

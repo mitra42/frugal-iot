@@ -34,5 +34,4 @@ its way to the broker, so the leaf above is 1 + 2 = 3. A node only takes a relay
 than it would without it, which is what stops two nodes going up through each other. A relay can
 itself be below another relay, or be a LoRa gateway; the leaf's cost then grows to match.
 
-See `docs/MESSAGE_ROUTING.md` and `docs/NETWORK_ROUTING_PHASE1_PLAN.md` in the library for how it
-works.
+See `docs/MESSAGE_ROUTING.md` in the library for how it works.
