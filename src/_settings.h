@@ -258,7 +258,7 @@
 
 // Define boards which have LoRa and should include LoRaMesher automatically
 // was defined(SYSTEM_LORAMESHER_FREQUENCY) // but that is a touch tricky to convert for arduino IDE
-#if defined(ARDUINO_TTGO_LoRa32) || defined(ARDUINO_LILYGO_T3_S3_V1_X) || defined(ARDUINO_heltec_wifi_lora_32_V3) || defined(ARDUINO_T_Beam) || defined(ARDUINO_heltec_wifi_lora_32_V4)
+#if defined(ARDUINO_TTGO_LoRa32) || defined(ARDUINO_LILYGO_T3_S3_V1_X) || defined(ARDUINO_heltec_wifi_lora_32_V3) || defined(ARDUINO_T_Beam) || defined(ARDUINO_heltec_wifi_lora_32_V4) || defined(ARDUINO_FIOT03)
   #define SYSTEM_LORAMESHER_WANT
 #endif
 
@@ -344,6 +344,51 @@
   // Sensor inputs, not defaulted - set per sketch: SENS1 = GPIO0 (J2 pin 6, 4.7k pull-up fitted, e.g.
   // DS18B20), SENS2 = GPIO1 (J2 pin 9, 100nF filter fitted, e.g. analog soil), and spares on J13:
   // GPIO2 (strapping pin, must not be pulled low at reset) and GPIO4.
+#endif
+
+// Frugal-IoT LoRa board V0.3 (frugal_iot_v03, github.com/mitra42/frugal-iot-hw-lora), ESP32-S3-WROOM-1U-N4
+// and an Ai-Thinker Ra-01SH (SX1262). Built on the stock esp32s3 variant (PlatformIO esp32-s3-devkitc-1,
+// Arduino "ESP32S3 Dev Module") - these are its differences, from the board's DECISIONS.md L3/L19. The
+// LED (GPIO21, LOW-on) is in actuator/ledbuiltin.h, the radio pins in system/loramesher.cpp.
+#ifdef ARDUINO_FIOT03
+  #ifndef I2C_SDA
+    #define I2C_SDA 17              // J2 pin 2; pull-ups on 3V3_SW
+  #endif
+  #ifndef I2C_SCL
+    #define I2C_SCL 18              // J2 pin 3
+  #endif
+  #ifndef SYSTEM_POWER0_PIN
+    #define SYSTEM_POWER0_PIN 15    // nRAIL_EN: LOW = 3V3_SW on - sensors, I2C pull-ups and RS485. Not the radio
+  #endif
+  #if !defined(SENSOR_BATTERY_PIN) && !defined(SENSOR_BATTERY_NONE)
+    #define SENSOR_BATTERY_PIN 6    // VBAT_SENSE
+  #endif
+  #ifndef SENSOR_BATTERY_VOLTAGE_DIVIDER
+    #define SENSOR_BATTERY_VOLTAGE_DIVIDER 2 // R8/R9, 1M / 1M
+  #endif
+  #ifdef SYSTEM_MODBUS_WANT
+    // RS485 (SP3485 fitted) on J3 pins 2 (A) / 3 (B), as on V0.2
+    #ifndef SYSTEM_RS485_RX_PIN
+      #define SYSTEM_RS485_RX_PIN 44
+    #endif
+    #ifndef SYSTEM_RS485_TX_PIN
+      #define SYSTEM_RS485_TX_PIN 43
+    #endif
+    #ifndef SYSTEM_RS485_DE_PIN
+      #define SYSTEM_RS485_DE_PIN 38  // HIGH = transmit; RE tied to DE
+    #endif
+    #ifndef SYSTEM_RS485_UART
+      #define SYSTEM_RS485_UART Serial1 // Serial is the USB
+    #endif
+  #else
+    // UART0 (GPIO43/44) idles as on V0.2, so would back-power the off 3V3_SW through the transceiver
+    #ifndef SYSTEM_RELEASE_PINS
+      #define SYSTEM_RELEASE_PINS 43, 44
+    #endif
+  #endif
+  // Sensor inputs, not defaulted - set per sketch: SENS1 = GPIO4 (J2 pin 6, 4.7k pull-up fitted, e.g.
+  // DS18B20), SENS2 = GPIO5 (J2 pin 9, 100nF filter fitted). Spares GPIO1, GPIO2 (J13 pins 6, 9) and
+  // 36, 39, 41, 42, 47, 48 (J5). All the sensor and spare inputs are on ADC1, none are strapping pins.
 #endif
 
 // A number of sensors will want to default to the boards I2C, 

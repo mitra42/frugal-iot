@@ -111,11 +111,33 @@
   #define LORA_IRQ DIO0         // Bizarre swap with Busy - not sure if documentation error or what but heltecs have notoriously faulty docs
   #define LORA_IO1 BUSY_LoRa
   #define LORA_TCXO_VOLTAGE 1.8F
+#elif defined(ARDUINO_FIOT03)
+  // Frugal-IoT LoRa board V0.3: an Ra-01SH on the same GPIOs as the Heltec V3, so the same mapping
+  // (IRQ = the SX1262's DIO1, IO1 = BUSY). The stock esp32s3 variant's SCK/MISO/MOSI are other pins, so
+  // the SPI pins go in PinConfig. Plain crystal - no LORA_TCXO_VOLTAGE (DECISIONS.md L6 in the board repo).
+  #define LORA_RADIO_TYPE loramesher::RadioType::kSx1262
+  #define LORA_CS 8
+  #define LORA_RST 12
+  #define LORA_IRQ 14
+  #define LORA_IO1 13
+  #define SYSTEM_LORAMESHER_SCK_PIN 9
+  #define SYSTEM_LORAMESHER_MISO_PIN 11
+  #define SYSTEM_LORAMESHER_MOSI_PIN 10
 #elif defined(ARDUINO_T_Beam)
   // variants/tbeam/pins_arduino.h defines LORA_SCK/MISO/MOSI/CS/RST/IRQ/IO1; T-Beam uses the SX1276
   #define LORA_RADIO_TYPE loramesher::RadioType::kSx1276
 #elif !defined(LORA_CS) || !defined(LORA_IRQ) || !defined(LORA_RADIO_TYPE) || !defined(LORA_IO1) || !defined(LORA_RST) || !defined(LORA_MOSI) || !defined(LORA_MISO)
   #error LORA parameters not defined, but defined SYSTEM_LORAMESHER_WANT
+#endif
+// SPI pins for a board whose variant's SCK/MISO/MOSI are not the radio's; -1 = LoRaMesher's default
+#ifndef SYSTEM_LORAMESHER_SCK_PIN
+  #define SYSTEM_LORAMESHER_SCK_PIN -1
+#endif
+#ifndef SYSTEM_LORAMESHER_MISO_PIN
+  #define SYSTEM_LORAMESHER_MISO_PIN -1
+#endif
+#ifndef SYSTEM_LORAMESHER_MOSI_PIN
+  #define SYSTEM_LORAMESHER_MOSI_PIN -1
 #endif
 
 // This set of variables are specific to the Frugal-IoT mesh network, all devices should have the same.
@@ -231,8 +253,8 @@ bool System_LoraMesher::initialize() {
                         LORA_CS,   // NSS pin
                         LORA_RST,  // Reset pin
                         LORA_IRQ,  // DIO0 pin
-                        LORA_IO1   // DIO1 pin
-                        //SCK,MISO,MOSI // Because I dont trust the convolutions in the hal layer of LoRaMesher that I think are going to get the wrong values.
+                        LORA_IO1,  // DIO1 pin
+                        SYSTEM_LORAMESHER_SCK_PIN, SYSTEM_LORAMESHER_MISO_PIN, SYSTEM_LORAMESHER_MOSI_PIN
     );
     loramesher::LoRaMeshProtocolConfig mesh_config;
     #ifdef LORA_DUTY_CYCLE

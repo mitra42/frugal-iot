@@ -58,6 +58,7 @@ class PlatformIOConverter:
             "heltec_wifi_lora_32_V3": "ARDUINO_heltec_wifi_lora_32_V3", # Arduino: uppercase HELTEC
             "heltec_wifi_lora_32_V4": "ARDUINO_heltec_wifi_lora_32_V4", # Arduino: uppercase HELTEC
             "esp32-c3-devkitm-1": "ARDUINO_ESP32C3_DEV",
+            "esp32-s3-devkitc-1": "ARDUINO_ESP32S3_DEV",    # Same macro in PlatformIO and Arduino
             "seeed_xiao_esp32c3": "ARDUINO_XIAO_ESP32C3",   # Same macro in PlatformIO and Arduino
             # esp32dev - PlatformIO and Arduino ("ESP32 Dev Module") agree on this one
             "esp32dev": "ARDUINO_ESP32_DEV",
@@ -102,6 +103,7 @@ class PlatformIOConverter:
             "heltec_wifi_lora_32_V3": "Heltec WiFi LoRa 32(V3)",
             "heltec_wifi_lora_32_V4": "Heltec WiFi LoRa 32(V4)",
             "esp32-c3-devkitm-1": "ESP32C3 Dev Module",
+            "esp32-s3-devkitc-1": "ESP32S3 Dev Module",
             "seeed_xiao_esp32c3": "XIAO_ESP32C3",
             "esp32dev": "ESP32 Dev Module",
             "nologo_esp32c3_super_mini": "Nologo ESP32C3 Super Mini",

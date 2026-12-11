@@ -488,6 +488,14 @@ Each on the bench first, then spread out:
 5. **The mDNS uplink with a node below.** As 4, with C on ESP-NOW below B: C's readings reach the
    broker through B, A and G. **Done 2026-12-10** - see the results below.
 
+### To do: network diagrams for the wiki (Mitra, 2026-12-11)
+
+Small, simple diagrams of example topologies, for the wiki - to be done while waiting on something in
+the background. At least:
+- A LoRaMesher mesh with an ESP-NOW mesh below one of its nodes.
+- LoRa node A and node B on one WiFi router, the router's internet shown down (an X over it), and B
+  going up through A over mDNS.
+
 ### To do: LoRaMesher 2.0.0 (Jaimie, 2026-12-11)
 
 - **2.0.0 is merged into LoRaMesher `main`**, which `platformio.ini` follows unpinned. Jaimie says the
@@ -499,6 +507,30 @@ Each on the bench first, then spread out:
 - **Issue #153 (timing drift in light sleep):** Jaimie has asked us to check we no longer see it.
   Test with `heltec_node_sleep` on 2.0.0 - the env that showed the drift - and answer on the issue.
   Our PR #154 against the old `main` may now be moot.
+
+**Results, 2026-12-11** (branch `loramesher-2`, LoRaMesher `main` at 4dbc2ab, the 2.0.0 merge):
+- **Builds unchanged:** our code compiles against 2.0.0 with no edits and no warnings
+  (`heltec_gateway`, `heltec_node_mdns`, `heltec_node_sleep`). Every demo env's 1.0.0 copy in
+  `.pio/libdeps` was deleted, so each reinstalls 2.0.0 on its next build.
+- **A (gateway) and D (`heltec_node_mdns`), 16 minutes:** D joined A; A forwarded 76 of D's
+  messages to the broker; a `route` came down from A to D; D passed the C3's subscription up over
+  LoRa while the C3 went up through D over mDNS. Not shown: the supermini did not rejoin below the
+  C3 after the C3 was power-cycled, so the whole check 5 chain on 2.0.0 is still to do (ESP-NOW, not
+  LoRa).
+- **Issue #153, D on `heltec_node_sleep`, 15 minutes:** 228 s of light sleep (19 sleep-clock
+  samples); no missed beacons and no fault recovery; after joining, the drift at each of 36 resync
+  checks was at most 87 ms, nearly all under the 25 ms threshold. 69 of 70 packets reached A, the
+  70th sent a second before the capture ended. 2.0.0 also calibrates the light-sleep clock itself
+  ("Sleep clock: ... error now ~5000-6800 ppm"). On 1.0.0 the same setup lost about half its packets.
+  Reported on the issue.
+- **Check 5 on 2.0.0** (supermini reset, D back on `heltec_node_mdns`, 8 minutes): passes. Up: 65 of
+  the supermini's frames from the C3 to D, 8 sent on over LoRa (the queue keeps the newest per topic
+  while D waits for a TX slot), all 8 forwarded by A. Down: A sent its uptime to D 28 times, D got
+  25 and passed 23 to the C3.
+- **V0.3 LoRa board ("F", `esp32-04307c`), `blinken` built against the working tree (env `fiot03`):**
+  the radio comes up on our pin map, F joins A at cost 11, battery reads 4186-4238 mV, the LED
+  follows blinken. In `blinken`'s own project (`developers`) A refuses to relay it, as designed;
+  rebuilt in `lotus`, A forwarded 17 of F's messages in 4 minutes.
 
 ### Before merging: remove or gate the debugging code (Mitra, 2026-12-11)
 

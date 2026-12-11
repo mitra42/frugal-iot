@@ -82,6 +82,16 @@
   #define LED_BUILTIN 8
 #endif
 
+/* Frugal-IoT LoRa board V0.3 (ARDUINO_FIOT03) - on the stock esp32s3 variant, whose LED is a WS2812 on
+ * GPIO48. This board has a plain LED on GPIO21, LOW-on. Its other pins are in _settings.h.
+ */
+#ifdef ARDUINO_FIOT03
+  #undef RGB_BUILTIN
+  #undef LED_BUILTIN
+  #define LED_BUILTIN 21
+  #define ACTUATOR_LEDBUILTIN_INVERT
+#endif
+
 /* Everything below needs LED_BUILTIN, and a board is allowed not to have one.
  *
  * This used to #error instead. Since the header is included unconditionally, that made an LED pin

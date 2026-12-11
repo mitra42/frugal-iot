@@ -114,6 +114,7 @@ fqbn_for_board() {
     lolin_s2_mini)          echo "esp32:esp32:lolin_s2_mini" ;;
     nodemcu-32s)            echo "esp32:esp32:nodemcu-32s" ;;
     esp32-c3-devkitm-1)     echo "esp32:esp32:esp32c3" ;;
+    esp32-s3-devkitc-1)     echo "esp32:esp32:esp32s3" ;;            # "ESP32S3 Dev Module", 4MB default
     seeed_xiao_esp32c3)     echo "esp32:esp32:XIAO_ESP32C3" ;;
     ttgo-lora32-v21)        echo "esp32:esp32:ttgo-lora32" ;;
     lilygo-t3-s3)           echo "esp32:esp32:lilygo_t3s3" ;; # note: t3s3, not t3_s3
