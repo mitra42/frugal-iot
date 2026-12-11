@@ -37,6 +37,8 @@
 // [env:c3_pico] - Tools > Board: LOLIN C3 Pico
 #if defined(ARDUINO_LOLIN_C3_PICO) || defined(C3_PICO)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "c3_pico"
   #define SENSOR_ULTRASONIC_TRIG_PIN 3
   #define SENSOR_ULTRASONIC_ECHO_PIN 4 // via a divider if the module runs at 5V - see README.md
@@ -47,14 +49,18 @@
 // [env:s2_mini] - Tools > Board: LOLIN S2 Mini
 #if defined(ARDUINO_LOLIN_S2_MINI) || defined(S2_MINI)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "s2_mini"
   #define SENSOR_ULTRASONIC_TRIG_PIN 16
   #define SENSOR_ULTRASONIC_ECHO_PIN 18 // via a divider if the module runs at 5V - see README.md
 #endif // ARDUINO_LOLIN_S2_MINI
 
 // [env:nodemcu-32s] - Tools > Board: NodeMCU-32S
-#if defined(ARDUINO_NodeMCU_32S) || defined(NODEMCU_32S)
+#if defined(ARDUINO_NodeMCU_32S) || defined(NODEMCU_32S_ENV)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "nodemcu-32s"
   #define SENSOR_ULTRASONIC_TRIG_PIN 18
   #define SENSOR_ULTRASONIC_ECHO_PIN 19 // via a divider if the module runs at 5V - see README.md
@@ -63,6 +69,8 @@
 // [env:supermini] - Tools > Board: Nologo ESP32C3 Super Mini
 #if defined(ARDUINO_NOLOGO_ESP32C3_SUPER_MINI) || defined(SUPERMINI)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "supermini"
   // #define SYSTEM_I2C_DEBUG
   #define I2C_SDA 6
@@ -79,6 +87,8 @@
 // [env:c3_oled_72x40] - Tools > Board: LOLIN C3 Mini
 #if defined(ARDUINO_LOLIN_C3_MINI) || defined(C3_OLED_72X40)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "c3_oled_72x40"
   #define SENSOR_ULTRASONIC_TRIG_PIN 21
   #define SENSOR_ULTRASONIC_ECHO_PIN 20 // via a divider if the module runs at 5V - see README.md
@@ -106,6 +116,8 @@
 // [env:ttgo-lora32-v21] - Tools > Board: TTGO LoRa32-OLED, with Board Revision = TTGO LoRa32 V2.1 (1.6.1)
 #if defined(ARDUINO_TTGO_LoRa32_v21new) || defined(TTGO_LORA32_V21)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "ttgo-lora32-v21"
   #define SENSOR_ULTRASONIC_TRIG_PIN 13 // 12-15 are the SD card slot's, free if it is not used
   #define SENSOR_ULTRASONIC_ECHO_PIN 14 // via a divider if the module runs at 5V - see README.md

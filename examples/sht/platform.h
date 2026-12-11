@@ -26,6 +26,8 @@
 // [env:c3_pico] - Tools > Board: LOLIN C3 Pico. The default of 2 for this board
 #if (defined(ARDUINO_LOLIN_C3_PICO) && !defined(C3_PICO_NO_BATTERY)) || defined(C3_PICO)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "c3_pico"
   #define ARDUINO_LOLIN_C3_PICO // if using C3_PICO use lolin_c3_mini as board and define here
   // #define RGB_BUILTIN_LED_COLOR_ORDER LED_COLOR_ORDER_RGB
@@ -34,6 +36,8 @@
 // [env:c3_pico_no_battery] - Tools > Board: LOLIN C3 Pico, then -DC3_PICO_NO_BATTERY in a build_opt.h beside the .ino (see README.md)
 #if defined(C3_PICO_NO_BATTERY)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "c3_pico_no_battery"
   #define ARDUINO_LOLIN_C3_PICO // see env:c3_pico
   #define SENSOR_BATTERY_NONE
@@ -45,24 +49,32 @@
 // [env:s2_mini] - Tools > Board: LOLIN S2 Mini. The default of 2 for this board
 #if (defined(ARDUINO_LOLIN_S2_MINI) && !defined(S2_MINI_4X)) || defined(S2_MINI)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "s2_mini"
 #endif // ARDUINO_LOLIN_S2_MINI
 
 // [env:s2_mini_4x] - Tools > Board: LOLIN S2 Mini, then -DS2_MINI_4X in a build_opt.h beside the .ino (see README.md)
 #if defined(S2_MINI_4X)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "s2_mini_4x"
 #endif // S2_MINI_4X
 
 // [env:nodemcu-32s] - Tools > Board: NodeMCU-32S
-#if defined(ARDUINO_NodeMCU_32S) || defined(NODEMCU_32S)
+#if defined(ARDUINO_NodeMCU_32S) || defined(NODEMCU_32S_ENV)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "nodemcu-32s"
 #endif // ARDUINO_NodeMCU_32S
 
 // [env:c3_oled_72x40] - Tools > Board: LOLIN C3 Mini
 #if defined(ARDUINO_LOLIN_C3_MINI) || defined(C3_OLED_72X40)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "c3_oled_72x40"
   #define ARDUINO_C3_OLED_72x40 // if using the C3/small OLED board define here
   #define ACTUATOR_OLED_WANT
@@ -72,6 +84,8 @@
 // [env:supermini] - Tools > Board: Nologo ESP32C3 Super Mini
 #if defined(ARDUINO_NOLOGO_ESP32C3_SUPER_MINI) || defined(SUPERMINI)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "supermini"
   #define I2C_SDA 6
   #define I2C_SCL 5
@@ -86,6 +100,8 @@
 // [env:fiot02] - Tools > Board: ESP32C3 Dev Module
 #if defined(ARDUINO_ESP32C3_DEV) || defined(FIOT02)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "fiot02"
   #define ARDUINO_FIOT02 // this board - see _settings.h
   #define ARDUINO_USB_MODE 1 // native USB on the USB-C, no USB-UART chip
@@ -118,6 +134,8 @@
 // [env:heltec_wifi_lora_32_V32] - Tools > Board: Heltec WiFi LoRa 32(V3)
 #if defined(ARDUINO_heltec_wifi_lora_32_V3) || defined(HELTEC_WIFI_LORA_32_V32)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define ARDUINO_heltec_wifi_lora_32_V32 // If using 3.2 board uncomment this
   #define SYSTEM_OTA_SUFFIX "heltec_wifi_lora_32_v32"
   #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia

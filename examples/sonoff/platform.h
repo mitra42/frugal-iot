@@ -30,6 +30,8 @@
 // [env:r4] - Tools > Board: ESP32C3 Dev Module
 #if defined(ARDUINO_ESP32C3_DEV) || defined(R4)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SERIAL_BAUD 115200
   // #define SYSTEM_BUTTONS_DEBUG
   #define SYSTEM_OTA_SUFFIX "r4"
@@ -39,6 +41,8 @@
 // [env:s2_mini] - Tools > Board: LOLIN S2 Mini
 #if defined(ARDUINO_LOLIN_S2_MINI) || defined(S2_MINI)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "s2_mini"
   // #define SYSTEM_BUTTONS_DEBUG
   #define RELAY_BUILTIN 34 // random place

@@ -20,6 +20,8 @@
 // #define SYSTEM_POWER_DEBUG
 // #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "commonroom"
+#define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
+// #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
 
 // [env:s2_mini] - Tools > Board: LOLIN S2 Mini

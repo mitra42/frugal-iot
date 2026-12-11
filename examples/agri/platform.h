@@ -19,6 +19,8 @@
 // #define SYSTEM_POWER_DEBUG
 // #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "agri"
+#define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
+// #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096 // defaults to 16384 and additional to RAM size figure in build
 
 // [env:c3_pico_2] - Tools > Board: LOLIN C3 Mini
@@ -116,9 +118,28 @@
   #if !ARDUINO_USB_CDC_ON_BOOT // Serial = USB
     #error "Set Tools > USB CDC On Boot > Enabled - this board has no USB-serial chip, so without it the Serial Monitor stays empty"
   #endif
-  #define SENSOR_DS18B20_PIN 0 // SENS1, J2 pin 6, 4.7k pull-up (R18) fitted
-  #define SENSOR_SOIL_PIN 1 // SENS2, J2 pin 9, 100nF filter (C12) fitted
+  // #define SENSOR_DS18B20_PIN 0 // SENS1, J2 pin 6, 4.7k pull-up (R18) fitted
+  // #define SENSOR_SOIL_PIN 1 // SENS2, J2 pin 9, 100nF filter (C12) fitted
+  // #define SENSOR_RAIN_PIN 1 // testing
+  #define SENSOR_SOILMODBUS_WANT
 #endif // FIOT02
+
+// [env:supermini] - Tools > Board: Nologo ESP32C3 Super Mini
+#if defined(ARDUINO_NOLOGO_ESP32C3_SUPER_MINI) || defined(SUPERMINI)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_OTA_SUFFIX "supermini"
+  #define I2C_SDA 20
+  #define I2C_SCL 21
+  #define SENSOR_SHT_POWER0_PIN 7
+  #define SENSOR_SHT_POWER3v3_PIN 10
+  #define SENSOR_DS18B20_PIN 6 // 4.7k pull-up to pin 5, inline in the lead
+  #define SENSOR_DS18B20_POWER3v3_PIN 5 // GND on G, shared with the battery pack
+  #define SENSOR_SOIL_PIN 0
+  #define SENSOR_SOIL_POWER3v3_PIN 1
+  #define SENSOR_SOIL_POWER0_PIN 3
+  #define SENSOR_BATTERY_PIN 4
+  #define SENSOR_BATTERY_VOLTAGE_DIVIDER 2
+#endif // ARDUINO_NOLOGO_ESP32C3_SUPER_MINI
 
 // [env:heltec_wifi_lora_32_V32] - Tools > Board: Heltec WiFi LoRa 32(V3)
 #if defined(ARDUINO_heltec_wifi_lora_32_V3) || defined(HELTEC_WIFI_LORA_32_V32)
@@ -139,7 +160,7 @@
 #define FRUGAL_IOT_SECRETS_CHECKED // Tells _settings.h not to include it again
 
 #ifndef FRUGAL_IOT_BOARD_CONFIGURED
-  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: LOLIN C3 Mini / LOLIN S2 Mini / ESP32C3 Dev Module / Heltec WiFi LoRa 32(V3)"
+  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: LOLIN C3 Mini / LOLIN S2 Mini / ESP32C3 Dev Module / Nologo ESP32C3 Super Mini / Heltec WiFi LoRa 32(V3)"
 #endif
 
 #endif // PLATFORM_H

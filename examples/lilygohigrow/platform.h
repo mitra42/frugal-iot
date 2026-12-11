@@ -20,6 +20,8 @@
 #define SYSTEM_OTA_PREFIX "lilygohigrow"
 #define POWER_CTRL 4 // Required before reading anything TODO-power consumption turnoff outside loops TODO-115 move this to a system_power module
 #define LILYGOHIGROW // TODO-141 should be obsoleted by arguments in main.cpp
+#define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
+// #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
 #define SYSTEM_OTA_SUFFIX "lilygohigrow"
 #define SENSOR_DHT_PIN 16

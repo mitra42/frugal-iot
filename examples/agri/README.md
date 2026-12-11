@@ -29,6 +29,7 @@ Or from a terminal: `pio run -e c3_pico_2 -t upload -t monitor`
 | LOLIN S2 Mini | `s2_mini_6` | `S2_MINI_6` |
 | ESP32C3 Dev Module | `c3_wedoo` |  |
 | ESP32C3 Dev Module | `fiot02` | `FIOT02` |
+| Nologo ESP32C3 Super Mini | `supermini` |  |
 | Heltec WiFi LoRa 32(V3) | `heltec_wifi_lora_32_V32` |  |
 
 For `c3_wedoo`, `fiot02`, also set **Tools > USB CDC On Boot > Enabled**, or the Serial Monitor stays empty.
