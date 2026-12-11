@@ -582,13 +582,17 @@ void System_ESPNow::relayFailed() {
   }
 }
 
-System_Advert System_ESPNow::ownAdvert(const System_Advert_Kind kind) {
+/* `to` is who the advert goes to, when it goes to one node. A node already below us holds a slot, so
+ * that slot is free for it: without this a full relay would not answer a child that had rebooted -
+ * its entry stays for SYSTEM_ESPNOW_CHILD_TIMEOUT_MS - and the child would find no relay for half an
+ * hour (found 2026-12-11, chain test with SYSTEM_ESPNOW_CHILDREN_MAX=1). */
+System_Advert System_ESPNow::ownAdvert(const System_Advert_Kind kind, const uint64_t to) {
   System_Advert a;
   a.kind = kind;
   a.projectHash = advertOwnProjectHash();
   a.cost = frugal_iot.messages->ownCost();
   a.hops = frugal_iot.messages->ownHops();
-  const size_t n = children.size();
+  const size_t n = children.size() - ((to && childAt(to)) ? 1 : 0);
   a.capacity = (n >= SYSTEM_ESPNOW_CHILDREN_MAX) ? 0 : (SYSTEM_ESPNOW_CHILDREN_MAX - n);
   a.flags = relaying() ? SYSTEM_ADVERT_FLAG_RELAYING : 0;
 #ifdef SYSTEM_WIFI_LR_WANT
@@ -692,7 +696,7 @@ void System_ESPNow::handleAdvert(const Rx& r, const System_Advert& a) {
           }
         }
 #endif
-        const System_Advert own = ownAdvert(ADVERT_ANSWER);
+        const System_Advert own = ownAdvert(ADVERT_ANSWER, r.from);
         /* Not while hopping channels ourselves, and not to the relay we are actually going up through.
          * With routes, cost alone stops a loop: a node below always costs more than the one above, so
          * the one above never takes it. Without - the LCD case, where a node with no route may take a
@@ -756,7 +760,7 @@ void System_ESPNow::handleAdvert(const Rx& r, const System_Advert& a) {
 void System_ESPNow::answersLoop(const unsigned long now) {
   for (auto it = answers.begin(); it != answers.end(); ) {
     if ((long)(now - it->due) >= 0) {
-      const System_Advert a = ownAdvert(ADVERT_ANSWER);
+      const System_Advert a = ownAdvert(ADVERT_ANSWER, it->to);
       const std::vector<uint8_t> bytes = advertEncode(a);
       const bool ok = sendTo(it->to, bytes.data(), bytes.size());
       Serial.print(F("ESP-NOW: answered probe from ")); Serial.print(it->to, HEX);

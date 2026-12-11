@@ -531,6 +531,26 @@ the background. At least:
   the radio comes up on our pin map, F joins A at cost 11, battery reads 4186-4238 mV, the LED
   follows blinken. In `blinken`'s own project (`developers`) A refuses to relay it, as designed;
   rebuilt in `lotus`, A forwarded 17 of F's messages in 4 minutes.
+- **A two-deep ESP-NOW chain below a LoRa node, 2026-12-11.** F ran `fiot03_node_espnow`, which
+  relays for one node only (`SYSTEM_ESPNOW_CHILDREN_MAX=1`), so the second node had to chain. The
+  C3 ran `c3_pico_espnow` and the supermini ran `supermini_espnow`, which is wired to A's uptime;
+  neither had a broker.
+  - **First run: found a bug.** F's one slot was held by the C3's entry from before the C3 was
+    reflashed. A full relay answered no probes, the C3's own included, so the C3 found no relay
+    and would have waited `SYSTEM_ESPNOW_CHILD_TIMEOUT_MS` (30 min) for the entry to expire.
+    Nothing from either node reached the broker.
+  - **The fix:** `ownAdvert(kind, to)` now counts a node already below us as having a free slot,
+    in the probe handler and in `answersLoop`.
+  - **Second run, with the fix:** the chain formed the other way round from the plan, because the
+    supermini took F's slot while the C3 was being flashed. It was still two deep: C3 -> ESP-NOW
+    -> supermini -> ESP-NOW -> F -> LoRa -> A, with the C3 at cost 15 and 4 hops.
+    - **Up:** both nodes' readings reached the broker.
+    - **Down:** A's uptime reached the supermini, whose `controlhysteresis/out` kept toggling.
+    - **The fixed path was exercised.** F's LoRa route dropped for 28 s and F told the supermini
+      "route 255". When the route came back, the supermini probed again and full F answered it
+      three times at cost 11, and the chain re-formed. The C3 followed the cost (13 -> 255 -> 13).
+    - **No loop.** F's own periodic search got one answer, the C3's at cost 15, and F rightly
+      ignored it, being at cost 11.
 
 ### Before merging: remove or gate the debugging code (Mitra, 2026-12-11)
 

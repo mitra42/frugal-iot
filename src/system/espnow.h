@@ -185,7 +185,7 @@ class System_ESPNow : public System_Base {
     bool radioBusy(); // WiFi is scanning, connecting or paused: sends would fail, so do not count them
     bool isLR(uint64_t address);          // Send to it at LR? Always false without SYSTEM_WIFI_LR_WANT
     void relayFailed(); // A send to the relay got no ack
-    System_Advert ownAdvert(System_Advert_Kind kind); // What this node tells others about itself
+    System_Advert ownAdvert(System_Advert_Kind kind, uint64_t to = 0); // What this node tells others about itself - `to` already below us counts its own slot as free
     /* The nodeid of the ESP32 with this STA MAC: "esp32-" and its last three bytes, last first - as
      * System_Frugal makes its own from the efuse MAC, which is the STA MAC. */
     static String nodeidOf(uint64_t address);
