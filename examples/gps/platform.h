@@ -17,6 +17,8 @@
 // #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "gps"
 #define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
+#define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only
+// #define SYSTEM_MDNS_DEBUG
 // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
 #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia

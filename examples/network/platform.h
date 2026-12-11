@@ -13,6 +13,8 @@
 // #define SYSTEM_MESSAGE_DEBUG // report messages received, sent, looped etc
 #define SYSTEM_OTA_PREFIX "network"
 #define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
+#define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only
+// #define SYSTEM_MDNS_DEBUG
 #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW. On here, as this is the test of it; the other examples
 #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia; Note there are country specific laws as to what this needs to be
 // #define SYSTEM_TIME_ZONE "AEST-10AEDT,M10.1.0,M4.1.0/3" // For the display's clock; or use the portal's "Set time from browser"

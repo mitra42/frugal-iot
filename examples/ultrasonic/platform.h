@@ -32,12 +32,14 @@
 #define SYSTEM_POWER_DEBUG
 #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "ultrasonic"
+// #define SYSTEM_MDNS_DEBUG
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
 
 // [env:c3_pico] - Tools > Board: LOLIN C3 Pico
 #if defined(ARDUINO_LOLIN_C3_PICO) || defined(C3_PICO)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
   // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "c3_pico"
   #define SENSOR_ULTRASONIC_TRIG_PIN 3
@@ -50,6 +52,7 @@
 #if defined(ARDUINO_LOLIN_S2_MINI) || defined(S2_MINI)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
   // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "s2_mini"
   #define SENSOR_ULTRASONIC_TRIG_PIN 16
@@ -60,6 +63,7 @@
 #if defined(ARDUINO_NodeMCU_32S) || defined(NODEMCU_32S_ENV)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
   // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "nodemcu-32s"
   #define SENSOR_ULTRASONIC_TRIG_PIN 18
@@ -70,14 +74,13 @@
 #if defined(ARDUINO_NOLOGO_ESP32C3_SUPER_MINI) || defined(SUPERMINI)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
   // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "supermini"
   // #define SYSTEM_I2C_DEBUG
   #define I2C_SDA 6
   #define I2C_SCL 5
   // #define SENSOR_BATTERY_PIN 4 // next to 3v3 for easy wiring
-  #define SYSTEM_MDNS_WANT // device should report directly to other local devices
-  // #define SYSTEM_MDNS_DEBUG
   #define SENSOR_ULTRASONIC_TRIG_PIN 21
   #define SENSOR_ULTRASONIC_ECHO_PIN 20 // via a divider if the module runs at 5V - see README.md
   // #define SENSOR_DS18B20_DEBUG
@@ -88,6 +91,7 @@
 #if defined(ARDUINO_LOLIN_C3_MINI) || defined(C3_OLED_72X40)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
   // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "c3_oled_72x40"
   #define SENSOR_ULTRASONIC_TRIG_PIN 21
@@ -117,6 +121,7 @@
 #if defined(ARDUINO_TTGO_LoRa32_v21new) || defined(TTGO_LORA32_V21)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
   // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "ttgo-lora32-v21"
   #define SENSOR_ULTRASONIC_TRIG_PIN 13 // 12-15 are the SD card slot's, free if it is not used
