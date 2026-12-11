@@ -1,7 +1,7 @@
 # Moving to Arduino-ESP32 4.0.0 - plan
 
 Status: **plan**, revised 2026-12-05 after review. Runs alongside the networking work (see
-[NETWORK_ROUTING_PLAN.md](NETWORK_ROUTING_PLAN.md)) but independent of it: if it works and flash
+[MESSAGE_ROUTING.md](MESSAGE_ROUTING.md)) but independent of it: if it works and flash
 does not grow too much it merges to `main` on its own.
 
 **Backward compatibility is required.** App developers using Frugal-IoT may not have upgraded, and
