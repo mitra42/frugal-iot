@@ -12,6 +12,17 @@ Every example `.ino` file must work in **both**:
 - **Arduino IDE** — open the `.ino` directly; dependencies installed via Library Manager
 - **PlatformIO** — referenced via `lib_deps = Frugal-IoT@^2.0.0` in `platformio.ini`
 
+And on **both ESP32 cores**:
+- **Arduino-ESP32 3.3.13** (pioarduino `55.03.313`, ESP-IDF 5.5) is the default. It is the
+  `platform_esp32` line that is on in every `platformio.ini`.
+- **4.0.0** (pioarduino `61.04.00`, ESP-IDF 6.1) is the commented-out line beside it. It builds
+  everywhere, but has not yet been run on hardware - issue #238.
+- Code that differs between the two is guarded with `#if ESP_ARDUINO_VERSION_MAJOR >= 4`, so 3.3.13
+  is unchanged (`actuator/analog.h`).
+- pioarduino keeps one copy of each package in `~/.platformio`. A 4.0 build replaces the framework
+  libs and toolchain that 3.3.13 projects use, and switching back reinstalls them, so give 4.0
+  experiments their own `PLATFORMIO_CORE_DIR`.
+
 Each example directory contains a `platform.h` file alongside the `.ino`. This file is
 **auto-generated** from the example's `platformio.ini` by running `scripts/prerelease.bash`
 (which calls `scripts/generate_platform_h.py`). It holds **only what PlatformIO would pass as
@@ -108,6 +119,12 @@ their PlatformIO one — `c3_pico` is `board = lolin_c3_mini` in PlatformIO, whi
 definition, but Arduino has a real `esp32:esp32:lolin_c3_pico` defining `ARDUINO_LOLIN_C3_PICO`
 natively. Some boards also need a menu option: TTGO LoRa32-OLED picks its variant through
 `Revision=TTGO_LoRa32_v21new`, and without it you silently get the V1 default.
+
+### Releasing OTA firmware: `scripts/OTA_RELEASE.md`
+
+How firmware for the keys an organization's nodes run is built and published: `ota_keys.py` and
+`ota_upload.py` (in the demo's `scripts/`) and `ota_build.py` (here). It has the runbook and why
+builds are staged outside the library tree.
 
 ### Tests: `test/`, on a board, through messages
 
@@ -1116,7 +1133,7 @@ needs nothing — `lib/data-loader.js` already filters `isNaN` out of the graph 
 | `Sensor_AHT21` | sensor/aht | Temperature + humidity (AHT21), as on the ENS160+AHT21 breakout |
 | `Sensor_Soil` | sensor/soil | Soil moisture (capacitive) |
 | `Sensor_Voltage` | sensor/voltage | Any DC voltage through a resistor divider (mV). Uses the calibrated `analogReadMilliVolts()`, unlike `Sensor_Analog` |
-| `Sensor_Battery` | sensor/battery | Battery voltage - `Sensor_Voltage` with this board's pin/divider defaults, and the instance `checkLevel()` consults. On ESP32 a floating pin reads NAN (`floating()`, docs/BATTERY_FLOATING_PLAN.md) |
+| `Sensor_Battery` | sensor/battery | Battery voltage - `Sensor_Voltage` with this board's pin/divider defaults, and the instance `checkLevel()` consults. On ESP32 a floating pin reads NAN (`floating()`; the measured thresholds are in `battery.h`) |
 | `Sensor_BH1750` | sensor/bh1750 | Light (lux) |
 | `Sensor_BMx280` | sensor/bmx280 | Base class for the BMP280/BME280 — not instantiated directly |
 | `Sensor_BMP280` | sensor/bmx280 | Temperature + pressure (hPa). Freestanding, no external library |

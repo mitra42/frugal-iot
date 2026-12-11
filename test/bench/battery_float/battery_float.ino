@@ -1,4 +1,4 @@
-// B-0 of docs/BATTERY_FLOATING_PLAN.md: what a battery pin reads, plain and under each internal pull.
+// Behind the battery-floating thresholds in src/sensor/battery.h: what a battery pin reads, plain and under each internal pull.
 // Standalone - no Frugal-IoT - so it shows the chip, not the library. ESP32 family only.
 //
 // Run on a C3 Pico with nothing on pin 3, then on a board with a battery and divider.

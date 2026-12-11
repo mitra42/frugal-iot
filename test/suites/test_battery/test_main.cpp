@@ -1,4 +1,4 @@
-/* A battery pin with nothing on it - see docs/BATTERY_FLOATING_PLAN.md.
+/* A battery pin with nothing on it - see Sensor_Battery::floating() and its thresholds in battery.h.
  *
  * Unlike the other suites this reads real hardware: run it on a C3 Pico with its battery solder
  * bridge OPEN, so pin 3 floats. With the bridge made, the pin is a real battery and these fail.
