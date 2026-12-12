@@ -517,7 +517,12 @@ def main():
             # No example/env - a bare --key, so look it up.
             entry = keymap.get(otakey)
             if entry is None:
-                unresolved.append(f"{otakey} (no example builds this key)")
+                # Suggested, not substituted: a node asks for its key exactly, so a binary
+                # published under the wrong case would never be found. The easy slip is the env
+                # name's case (heltec_wifi_lora_32_V32) where the key uses SYSTEM_OTA_SUFFIX's (_v32).
+                near = [k for k in keymap if k.lower() == otakey.lower()]
+                hint = f" - did you mean {near[0]}?" if near else ""
+                unresolved.append(f"{otakey} (no example builds this key{hint})")
             else:
                 groups.setdefault((entry.example, entry.env), (entry, set()))[1].add(
                     (otakey, "key"))

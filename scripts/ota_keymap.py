@@ -30,6 +30,10 @@ Entry = namedtuple("Entry", "example env prefix suffix")
 
 PREFIX_RE = re.compile(r'SYSTEM_OTA_PREFIX="([^"]*)"')
 SUFFIX_RE = re.compile(r'SYSTEM_OTA_SUFFIX="([^"]*)"')
+# Envs built deliberately without OTA, so they are not reported as problems. Each says why.
+NO_OTA = {
+    "sonoff/r2": "1MB flash - the code is more than half of it, so there is no room for a second app slot",
+}
 
 
 def reexec_under_platformio(script=None):
@@ -104,6 +108,8 @@ def scan_projects(project_dirs, lint_names=True):
                 os.chdir(previous)
 
             for env in envs:
+                if f"{name}/{env}" in NO_OTA:
+                    continue
                 flags = _flags_for(config, env)
                 prefix = PREFIX_RE.search(flags)
                 suffix = SUFFIX_RE.search(flags)
