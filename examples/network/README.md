@@ -1,22 +1,39 @@
-# Network - how far does each link reach?
+# Network - LoRaMesher, ESP-NOW and WiFi, and how far each reaches
 
-A range test for Frugal-IoT's links. Leave a **gateway** in place, carry a **node** away from it,
-and watch on the node's display which way its readings go up and how well each link is doing:
-ESP-NOW (with 802.11 LR), LoRa through LoRaMesher, or WiFi. Walk back, and see where each link
-returns.
+A node on a LoRa board, showing on its display which way its readings go up and how well each link
+is doing: LoRa through LoRaMesher, ESP-NOW, mDNS, or straight to the broker over WiFi. It has two
+modes, chosen by env:
+
+- **Ordinary** (`heltec_wifi_lora_32_V3`, `heltec_wifi_lora_32_V32`, `ttgo-lora32-v21`,
+  `lilygo_t3_s3_sx127x`, `tbeam`, `tbeam_oled`) - a reading every 10 minutes, with `Power_Lora`
+  sleeping the sensors, WiFi and CPU in between. Every board gets the same build: one that can
+  reach the broker becomes the LoRaMesher gateway and stays awake, and the others go up through it.
+  Until 2026-12 this was a separate example, `loramesher`.
+- **Walk** (`heltec_v32_gateway`/`heltec_v32_node`, `heltec_v3_gateway`/`heltec_v3_node`) - a range
+  test. Leave a **gateway** in place, carry a **node** away from it, and watch on the node's display
+  how far each link reaches - ESP-NOW with 802.11 LR, and LoRa. Walk back, and see where each link
+  returns. The rest of this README is about the walk.
 
 What it found the first time (2026-12-08, two Heltec V3.2s, one at a window, along a suburban
 street): ESP-NOW with LR reached about 30 paces, LoRa about 360, through trees for the last 60.
 See `docs/MESSAGE_ROUTING.md` in the library.
 
-## What you need
+## Ordinary nodes
+
+Flash one board that has WiFi and the broker (the enrolment secret in `platformio-secrets-local.ini`,
+and a network through `data/wifi` or its portal), and as many more as you like anywhere in LoRa range.
+Within about a minute the display's LoRa line shows `L gateway, 2 nodes` on the gateway and the next
+hop towards it on each node. A T-Beam's LoRa radio is on the AXP192's LDO2 rail: if its routing table
+stays empty, check that rail is on.
+
+## The walk: what you need
 
 - Two boards with a LoRa radio and a display - the envs here are for the Heltec WiFi LoRa 32 V3 and
   V3.2. ESP32 only: ESP-NOW, LR and LoRaMesher all are.
 - A power bank for the node, and a laptop for the gateway if you want its side of the walk.
 - A notebook, or your phone's notes, for the time at each stop.
 
-## Setting up
+## The walk: setting up
 
 1. **The gateway** (`heltec_v32_gateway` or `heltec_v3_gateway`) needs WiFi and the broker, as any
    gateway does: the enrolment secret in `platformio-secrets-local.ini`, and a WiFi network through
@@ -86,9 +103,9 @@ gets you far enough without taking all day.
 
 ## Notes
 
-- **LR** is on in this example's `platformio.ini`, as it is the thing being tested. Comment out
-  `SYSTEM_WIFI_LR_WANT` to measure ESP-NOW at the ordinary rate. The display shows which rate the
-  node is sending at.
+- **LR** is on in the walk envs (`build_flags_walk`), as it is the thing being tested, and off in
+  the ordinary ones. Comment out `SYSTEM_WIFI_LR_WANT` there to measure ESP-NOW at the ordinary
+  rate. The display shows which rate the node is sending at.
 - **`seq` is not in the server's schema** (`modules.yaml`) yet, and the server does not record a
   field it does not know. Until it is added, the gateway's Serial log has each one it passes up,
   as `ESP-NOW forwarding upstream: .../seq/seq=123` or `LoRaMesher forwarding upstream: ...`.

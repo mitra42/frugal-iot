@@ -455,8 +455,8 @@ void System_LoraMesher::periodically() {
   #endif
 }
 
-// The state names the OLED shows. NOT inside SYSTEM_LORAMESHER_DEBUG: control/oled_loramesher.cpp
-// uses this for ordinary display, guarded only by ACTUATOR_OLED_WANT && SYSTEM_LORAMESHER_WANT.
+// The state names the OLED shows. NOT inside SYSTEM_LORAMESHER_DEBUG: control/oled_network.cpp
+// uses this for ordinary display, guarded only by ACTUATOR_OLED_WANT and SYSTEM_LORAMESHER_WANT.
 // See .pio/libdeps/heltec_wifi_lora_32_V3/LoRaMesher/src/protocols/lora_mesh/interfaces/i_network_service.hpp
 const __FlashStringHelper* LMstatus[] = {
   F("Init"),

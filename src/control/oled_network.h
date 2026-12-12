@@ -20,6 +20,7 @@
  * "connected" by its own test long after that - LoRaMesher was, the whole of walk 3).
  *
  * Only what is known is shown: a link that is not built in, or not up, is left out.
+ * In a Control_Carousel (examples/gps) it draws only while it is the page selected; the log goes on.
  * Deep Sleep issues: none - it is a test display for a node that stays awake.
  */
 #ifndef CONTROL_OLED_NETWORK_H

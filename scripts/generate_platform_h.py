@@ -790,7 +790,7 @@ def write_example_readme(path: str, title: str, description: str, block: str):
     """Write the block into README.md, leaving anything a human wrote around it alone.
 
     Replaces an existing marked block in place, appends one to a README that has none (which is
-    how the hand-written loramesher README keeps its content), and otherwise starts a new file
+    how the hand-written network README keeps its content), and otherwise starts a new file
     with a title and description above the markers - outside them, so they stay editable.
     """
     target = Path(path)

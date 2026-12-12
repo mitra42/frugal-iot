@@ -399,12 +399,11 @@ Frugal-IoT/
 │   │                       #   hcsr04, a01nyub, pm, sds011, hm3301, sensor [base class]…)
 │   ├── actuator/          # LED, digital output, OLED, LCD (actuator.h is the base class)
 │   └── control/           # Logic blocks (hysteresis, logger, logger_fs, blinken, carousel,
-│                           #   oled, oled_loramesher, oled_network, httppost, gsheets, control.h [base class]…)
+│                           #   oled, oled_ht, oled_network, httppost, gsheets, control.h [base class]…)
 ├── examples/              # One subdirectory per example application
 │   ├── sht/             # Temperature + humidity with optional OLED
 │   ├── loadcell/          # HX711 weight scale, with a local menu - buttons, OLED/LCD/portal
 │   ├── soil/              # Soil moisture
-│   ├── loramesher/        # LoRa mesh gateway + node
 │   ├── agri/              # Agricultural multi-sensor
 │   ├── all/               # All sensors demo
 │   ├── blinken/           # LED blink patterns
@@ -413,7 +412,7 @@ Frugal-IoT/
 │   ├── datalogger/        # LittleFS data logging
 │   ├── ensaht/            # ENS160 air quality + AHT21
 │   ├── espnow/            # ESP-NOW relay, and a deep-sleeping node below it with no WiFi
-│   ├── network/           # Range test: a gateway in place, a node carried away; Control_Oled_Network
+│   ├── network/           # LoRa node/gateway showing its links (Control_Oled_Network), and a range test
 │   ├── gps/               # GPS location via NMEA serial module + OLED
 │   ├── gsheets/           # Google Sheets integration
 │   ├── ultrasonic/        # Ultrasonic distance - any of the three drivers, by build flag
@@ -442,8 +441,8 @@ extra step and what to do when a build overflows the partition. Only the part be
 <!-- END generated -->
 ```
 
-is rewritten: text above or below it is left alone, which is how `loramesher/README.md` keeps its
-hand-written gateway/node instructions and still gets the board table. An example with no README
+is rewritten: text above or below it is left alone, which is how `network/README.md` keeps its
+hand-written walk instructions and still gets the board table. An example with no README
 gets one whose title and description come from `[platformio] name`/`description`, outside the
 markers so they stay editable. The board table is built from the same `group_envs()` `platform.h`
 is, so it cannot name a different env as the board's default than the header actually configures.
@@ -1240,10 +1239,11 @@ Three kinds of colour literal are deliberately still there, and are not the same
 - **Leaves the schema does not describe.** `Sensor_Button` publishes `click`/`long`/`double`/
   `triple` against a schema with only `button`; `Sensor_DissolvedOxygen`'s water-temperature input
   and `Control_Gsheets` are not described at all. Those are schema decisions, not conversions.
-  (The display controls - `control_oled_ht`, `control_oled_gps`, `control_oled_loramesher`,
-  `control_oled_single`, `control_lcd_ht` - are in the schema, so the UX can offer their inputs
-  for wiring. The examples' copies of `control_oled_ht`/`control_oled_gps`/`control_lcd_ht` still
-  carry literals, as code outside the library cannot assume `defaults.h` is current.)
+  (The display controls - `control_oled_ht`, `control_oled_gps`, `control_oled_single`,
+  `control_lcd_ht` - are in the schema, so the UX can offer their inputs for wiring. The
+  examples' copies of `control_oled_gps`/`control_lcd_ht` still carry literals, as code outside the
+  library cannot assume `defaults.h` is current. `control_oled_ht` moved into the library in
+  2026-12, and so uses `IO_DEFAULTS`.)
 
 **Adding a sensor means adding to `modules.yaml` too.** A module id with no entry there gets no
 UX labels, and `generate-defaults.js` emits no `DEFAULT_<module>_*` macros for it. Every module
@@ -2400,7 +2400,8 @@ env for a board that already has one, check which of the two `platform.h` marks
 | `Control_Blinken` | control/blinken | LED blink pattern generator |
 | `Control_Carousel` | control/carousel | Cycles through a list of child `Control*`s, selected via an `INuint16` |
 | `Control_OLED` | control/oled | Base class for custom OLED displays |
-| `Control_Oled_LoRaMesher` | control/oled_loramesher | `Control_OLED` subclass showing LoRa mesh status + battery |
+| `Control_Oled_HT` | control/oled_ht | `Control_OLED` subclass showing wired temperature and humidity large, battery small. Three inputs, no default. Only declared with `ACTUATOR_OLED_WANT` |
+| `Control_Oled_Network` | control/oled_network | `Control_OLED` subclass showing each link - uplink, WiFi, ESP-NOW, LoRaMesher (`L gateway, n nodes` on the gateway) - redrawn each second, and a `net` line to Serial. In a `Control_Carousel` it draws only while selected |
 | `Control_Oled_Single` | control/oled_single | `Control_OLED` subclass showing one wired value large, with optional unit and label - `(name, unit, label, decimals)`. Only declared with `ACTUATOR_OLED_WANT`; sizes text from the visible height, so fits 128x64 and 72x40 |
 | `Control_LoggerFS` | control/logger_fs | LittleFS CSV data logger |
 | `Control_Logger` | control/logger | Serial logger |
@@ -2625,7 +2626,7 @@ build_flags =
     -D SYSTEM_LORAMESHER_FREQUENCY=915.0F  ; 868.0F Europe, 433.0F Asia
 ```
 
-See `examples/loramesher/` for a gateway + node pair.
+See `examples/network/` - its ordinary envs serve as gateway or node, found at runtime.
 
 ## Routing: uplinks and routers
 

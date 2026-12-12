@@ -5,9 +5,6 @@
 
 #include "Frugal-IoT.h"
 
-#ifdef ACTUATOR_OLED_WANT
-  #include "control_oled_ht.h" // Custom display handler
-#endif
 
 // Change the parameters here to match your ... 
 // organization, project, device name, description

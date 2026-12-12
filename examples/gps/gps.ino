@@ -19,7 +19,6 @@
 #include "sensor/gps.h"
 #ifdef ACTUATOR_OLED_WANT
   #include "control_oled_gps.h"
-  #include "control/oled_loramesher.h"
   #include "control/carousel.h"
   Control_Carousel* carousel;
 #endif
@@ -61,12 +60,9 @@ void setup() {
     cog->satellites->wireFrom(gps->satellites);
     cog->hdop->wireFrom(      gps->hdop);
 
-    // Add LoRaMesher debug display
-    Control_Oled_LoRaMesher* col = new Control_Oled_LoRaMesher("Control OLED");
+    // Second display: how this node's links are doing - LoRaMesher, ESP-NOW, WiFi
+    Control_Oled_Network* col = new Control_Oled_Network("Network");
     frugal_iot.controls->add(col);
-    #ifdef SENSOR_BATTERY_PIN // frugal_iot.battery only exists if configure_battery() was called
-      col->wireFrom(frugal_iot.battery); // col's default input is its battery
-    #endif
     col->enabled = false; // Second in carousel, starts hidden
 
     // Define a carousel for the displays and add cog

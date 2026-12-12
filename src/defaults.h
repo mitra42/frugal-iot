@@ -125,9 +125,6 @@
 #define DEFAULT_control_oled_ht_battery_color "#00ff00"
 #define DEFAULT_control_oled_ht_battery_min 0
 #define DEFAULT_control_oled_ht_battery_max 5000
-#define DEFAULT_control_oled_loramesher_battery_color "#00ff00"
-#define DEFAULT_control_oled_loramesher_battery_min 0
-#define DEFAULT_control_oled_loramesher_battery_max 5000
 #define DEFAULT_control_oled_single_value_color "#000000"
 #define DEFAULT_control_oled_single_value_min 0
 #define DEFAULT_control_oled_single_value_max 10000

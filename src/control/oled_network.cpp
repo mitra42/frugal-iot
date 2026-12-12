@@ -124,7 +124,8 @@ std::vector<String> Control_Oled_Network::lines() {
 
 void Control_Oled_Network::loop() {
   const unsigned long now = millis();
-  const bool draw = (now - drawnAt) >= CONTROL_OLED_NETWORK_REDRAW_MS;
+  // Not while hidden - in a Control_Carousel another page owns the display. The log goes on regardless
+  const bool draw = enabled && ((now - drawnAt) >= CONTROL_OLED_NETWORK_REDRAW_MS);
   const bool log = CONTROL_OLED_NETWORK_LOG_MS && ((now - loggedAt) >= CONTROL_OLED_NETWORK_LOG_MS);
   if (draw || log) {
     char t[12];
