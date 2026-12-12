@@ -219,8 +219,14 @@ const char* System_MQTT::mqttPassword() {
  * Ask the server for this node's own broker credential.
  *
  * Only if it has none: a credential in LittleFS survives a reboot, and re-enrolling would be
- * refused anyway unless the node proves it holds the current one (which it would, but there is no
- * reason to ask).
+ * refused anyway unless the node proves it holds the current one. With one exception
+ * (reenrolForRelay()): a build that can relay, holding a credential issued to one that could not -
+ * a node given mDNS or ESP-NOW by OTA. The broker lets that credential publish only the node's own
+ * topics, so everything it relays would be dropped, silently. So it enrols again, sending its
+ * current password as the proof. The new password replaces the old on the broker before the reply
+ * comes back, so a reply lost on the way leaves the node unable to connect or prove itself - it
+ * then needs frugal-iot-resetnode. That is why this happens once, when the capability changes, and
+ * not on every boot.
  *
  * Retried on a slow timer rather than once per boot, and called from loop() as well as at startup.
  * Three reasons, all of them nodes that could not otherwise come back: the server may simply have
@@ -235,7 +241,8 @@ const char* System_MQTT::mqttPassword() {
 // MQTT TASK: runs in the MQTT task on ESP32 (from loop() on ESP8266 or with SYSTEM_MQTT_SYNCHRONOUS)
 void System_MQTT::enrolIfNeeded() {
   if (!canEnrol()) return;                                 // sketch uses the three-argument form
-  if (storedUsername.length() && storedPassword.length()) return;   // already has one
+  const bool reenrol = reenrolForRelay();
+  if (enrolled() && !reenrol) return;                      // already has one
   if (!frugal_iot.wifi->connected()) return;               // needs the network
   // Not once per boot: see nextEnrolTime in the header for why that stranded nodes. millisReached,
   // because a node waiting to be approved is exactly the one still waiting when millis() wraps.
@@ -269,7 +276,10 @@ void System_MQTT::enrolIfNeeded() {
               + F("\",\"project\":\"") + frugal_iot.project
               + F("\",\"nodeid\":\"") + frugal_iot.nodeid
               + F("\",\"enrolment_secret\":\"") + enrolSecret()
-              #if defined(SYSTEM_LORAMESHER_WANT) || defined(SYSTEM_ESPNOW_WANT) || defined(SYSTEM_MDNS_WANT)
+              // Enrolling again - see reenrolForRelay(). The server issues a new credential to a node
+              // already enrolled only if it proves it holds the current one.
+              + (reenrol ? (String(F("\",\"current_password\":\"")) + storedPassword) : String())
+              #ifdef SYSTEM_MQTT_CAN_RELAY
                 // Declared by the BUILD, not by whether it happens to be acting as a gateway: any
                 // node that sees WiFi can promote itself at runtime, so the broader publish a
                 // gateway needs is granted by capability instead. See SECURITY-REVIEW.md S7.
@@ -391,7 +401,14 @@ void System_MQTT::enrolIfNeeded() {
   // outlive the mistake, and clearing it needs frugal-iot-clearretained.
   writeConfigToFS("username", u);
   writeConfigToFS("password", pw);
-  Serial.print(F("Enrolled as ")); Serial.println(u);
+  #ifdef SYSTEM_MQTT_CAN_RELAY
+    enrolledRelay = true;
+    writeConfigToFS("relay", "1");
+  #else
+    enrolledRelay = false;
+    writeConfigToFS("relay", "0");
+  #endif
+  Serial.print(reenrol ? F("Enrolled again, as a relay, as ") : F("Enrolled as ")); Serial.println(u);
 }
 
 // Setup MQTT, connect and subscribe - note if WiFi is connected, this will block till MQTT times out 
@@ -698,6 +715,10 @@ void System_MQTT::dispatch(System_Message &msg) {
       // and the same is true of set/mqtt/hostname above.
       if (msg.leaf() == "username") { storedUsername = msg.payload; } else { storedPassword = msg.payload; }
       msg.maybeWriteToFS();   // writes unless it came FROM the filesystem; never echoes
+    } else if (msg.leaf() == "relay") {
+      // Which kind of build the stored credential was issued to - see enrolledRelay in mqtt.h
+      enrolledRelay = (msg.payload == "1");
+      msg.maybeWriteToFS();
     } else {
       System_Base::dispatch(msg);
     }

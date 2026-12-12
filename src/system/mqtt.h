@@ -33,6 +33,11 @@
 #ifndef SYSTEM_MQTT_TASK_STACK
   #define SYSTEM_MQTT_TASK_STACK 8192 // As Arduino's loop task: enrolment's HTTPS handshake runs here
 #endif
+// A build that can relay for other nodes enrols with "lora":true, which lets it publish anywhere in
+// its organization - see "Enrolment for relays" in docs/MESSAGE_ROUTING.md
+#if defined(SYSTEM_LORAMESHER_WANT) || defined(SYSTEM_ESPNOW_WANT) || defined(SYSTEM_MDNS_WANT)
+  #define SYSTEM_MQTT_CAN_RELAY
+#endif
 
 #if ESP8266 // Note ESP8266 and ESP32 are defined for respective chips - unclear if anything like that for other Arduinos
   #include <ESP8266WiFi.h>  // for WiFiClient
@@ -141,6 +146,16 @@ class System_MQTT : public System_Base {
     // configure_mqtt(host, user, password) form keeps working.
     String storedUsername;
     String storedPassword;
+    // Whether the stored credential was issued to a build that can relay ("relay" in LittleFS). A
+    // node enrolled by a build that could not, then given one that can by OTA, enrols again: until
+    // it does, the broker silently drops what it relays. False for a credential stored before this
+    // was recorded, so such a node enrols again once.
+    bool enrolledRelay = false;
+    #ifdef SYSTEM_MQTT_CAN_RELAY
+      bool reenrolForRelay() { return enrolled() && !enrolledRelay; }
+    #else
+      bool reenrolForRelay() { return false; }
+    #endif
     // Set by configure_enrolment(). Grants exactly one thing: "create a node in this organization".
     // No read, no write, no broker access. See SECURITY-REVIEW.md section 6.
     // Set by configure_enrolment(). May be the empty string: that still means "this node enrols",

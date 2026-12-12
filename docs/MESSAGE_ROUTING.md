@@ -284,8 +284,12 @@ The broker lets a node publish only its own subtree, unless it enrolled with `lo
 it in `<org>-gateways`. A relay publishes what it relays under its own account, so the firmware sends
 `lora:true` for any build that can relay: `SYSTEM_LORAMESHER_WANT`, `SYSTEM_ESPNOW_WANT` or
 `SYSTEM_MDNS_WANT` (`mqtt.cpp`). That is nearly every ESP32 build, so nearly every node may publish
-anywhere in its organization - to revisit with signing. A node enrolled before this keeps its groups
-until it is reset (`resetnode`), as it re-enrols only when it has no credential.
+anywhere in its organization - to revisit with signing. The node records which kind of build its
+credential was issued to (`relay` in LittleFS). A build that can relay, holding a credential issued
+to one that could not - or one stored before this was recorded - enrols again once, with its current
+password as proof (`reenrolForRelay()`). Without that, a node given mDNS or ESP-NOW by OTA acks what
+nodes below it send and the broker silently drops it (seen 2026-12-12: a Sonoff, enrolled
+before, became the mDNS uplink for D and F). If the reply is lost the node needs `resetnode`.
 
 ## Decisions
 
