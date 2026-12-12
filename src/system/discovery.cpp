@@ -38,17 +38,15 @@ void System_Discovery::quickAdvertise() {
     frugal_iot.messages->send(projectTopic, frugal_iot.nodeid, MQTT_DONT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
 }
 
-// Roughly whether there is an active uplink for sendOutgoingQueued() to send on. If neither
-// transport is up, nothing fullAdvertise() queues can ever leave the node - it just sits in
-// System_Messages::outgoing, which is only ever drained by a successful send.
+// Whether there is an active uplink for sendOutgoingQueued() to send on - the same test
+// System_Messages::publishRoute() makes. With none, nothing fullAdvertise() queues can ever leave the
+// node - it just sits in System_Messages::outgoing, which is only ever drained by a successful send.
+// Until 2026-12-12 this asked only MQTT and LoRaMesher, so a node whose one way up was ESP-NOW or
+// mDNS sent its uplink, cost and hops but never described its modules, and the dashboard showed
+// nothing for them.
 static bool transportAvailable() {
-  bool ok = frugal_iot.canMQTT();
-  #ifdef SYSTEM_LORAMESHER_WANT
-    if (!ok) {
-      ok = (frugal_iot.loramesher && frugal_iot.loramesher->connected());
-    }
-  #endif
-  return ok;
+  System_Uplink* const uplink = frugal_iot.messages->activeUplink();
+  return uplink && uplink->connected();
 }
 
   // Tell broker what I've got at start (has to be before quickAdvertise; after sensor & actuator*::setup so can't be inside xDiscoverSetup
