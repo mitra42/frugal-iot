@@ -6,37 +6,71 @@
 #define PLATFORM_H
 
 // Every board
+// #define SENSOR_BATTERY_NONE // No battery sensor, even where the board has a default pin
 #define LORAMESHER_LOG_LEVEL 2 // 0 is LOTS of debugging 2 is less
 #define SYSTEM_LITTLEFS_SUPPORTDEPRECATED // one-shot migration old to new file format, remove when none left in field
 // #define SYSTEM_ESPNOW_DEBUG
-// #define SYSTEM_LORAMESHER_DEBUG
+// #define SYSTEM_LORAMESHER_DEBUG // app layer (not LoRaMesher or radio); network.ino also prints the route table each reading
+// #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
+// #define RADIOLIB_DEBUG_BASIC // Debugging from RadioLib
 // #define SYSTEM_MESSAGE_DEBUG // report messages received, sent, looped etc
+// #define SYSTEM_MQTT_DEBUG
+// #define SYSTEM_POWER_DEBUG
 #define SYSTEM_OTA_PREFIX "network"
 #define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
 #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only
 // #define SYSTEM_MDNS_DEBUG
-#define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW. On here, as this is the test of it; the other examples
 #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia; Note there are country specific laws as to what this needs to be
+// #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
 // #define SYSTEM_TIME_ZONE "AEST-10AEDT,M10.1.0,M4.1.0/3" // For the display's clock; or use the portal's "Set time from browser"
 // #define CONTROL_OLED_NETWORK_DOWN_MS 45000 // How long a link hears nothing before it shows DOWN
 // #define CONTROL_OLED_NETWORK_LOG_MS 10000 // How often the "net" line goes to Serial
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
 
-#if (defined(HELTEC_V32_GATEWAY) + defined(HELTEC_V32_NODE) + defined(HELTEC_V3_GATEWAY) + defined(HELTEC_V3_NODE)) > 1
-  #error "HELTEC_V32_GATEWAY, HELTEC_V32_NODE, HELTEC_V3_GATEWAY, HELTEC_V3_NODE are alternative settings for one board - define at most one"
+// [env:ttgo-lora32-v21] - Tools > Board: TTGO LoRa32-OLED, with Board Revision = TTGO LoRa32 V2.1 (1.6.1)
+#if defined(ARDUINO_TTGO_LoRa32_v21new) || defined(TTGO_LORA32_V21)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_OTA_SUFFIX "ttgo-lora32-v21"
+#endif // ARDUINO_TTGO_LoRa32_v21new
+
+// [env:lilygo_t3_s3_sx127x] - Tools > Board: LilyGo T3-S3
+#if defined(ARDUINO_LILYGO_T3_S3_V1_X) || defined(LILYGO_T3_S3_SX127X)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_OTA_SUFFIX "lilygo_t3_s3_sx127x"
+#endif // ARDUINO_LILYGO_T3_S3_V1_X
+
+#if (defined(HELTEC_WIFI_LORA_32_V3_ENV) + defined(HELTEC_WIFI_LORA_32_V32) + defined(HELTEC_V32_GATEWAY) + defined(HELTEC_V32_NODE) + defined(HELTEC_V3_GATEWAY) + defined(HELTEC_V3_NODE)) > 1
+  #error "HELTEC_WIFI_LORA_32_V3_ENV, HELTEC_WIFI_LORA_32_V32, HELTEC_V32_GATEWAY, HELTEC_V32_NODE, HELTEC_V3_GATEWAY, HELTEC_V3_NODE are alternative settings for one board - define at most one"
 #endif
-// [env:heltec_v32_gateway] - Tools > Board: Heltec WiFi LoRa 32(V3). The default of 4 for this board
-#if (defined(ARDUINO_heltec_wifi_lora_32_V3) && !defined(HELTEC_V32_NODE) && !defined(HELTEC_V3_GATEWAY) && !defined(HELTEC_V3_NODE)) || defined(HELTEC_V32_GATEWAY)
+// [env:heltec_wifi_lora_32_V3] - Tools > Board: Heltec WiFi LoRa 32(V3). The default of 6 for this board
+#if (defined(ARDUINO_heltec_wifi_lora_32_V3) && !defined(HELTEC_WIFI_LORA_32_V32) && !defined(HELTEC_V32_GATEWAY) && !defined(HELTEC_V32_NODE) && !defined(HELTEC_V3_GATEWAY) && !defined(HELTEC_V3_NODE)) || defined(HELTEC_WIFI_LORA_32_V3_ENV)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_OTA_SUFFIX "heltec_wifi_lora_32_v3"
+#endif // ARDUINO_heltec_wifi_lora_32_V3
+
+// [env:heltec_wifi_lora_32_V32] - Tools > Board: Heltec WiFi LoRa 32(V3), then -DHELTEC_WIFI_LORA_32_V32 in a build_opt.h beside the .ino (see README.md)
+#if defined(HELTEC_WIFI_LORA_32_V32)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define ARDUINO_heltec_wifi_lora_32_V32 // V3.2: differs from V3 in power handling
+  #define SYSTEM_OTA_SUFFIX "heltec_wifi_lora_32_v32"
+#endif // HELTEC_WIFI_LORA_32_V32
+
+// [env:heltec_v32_gateway] - Tools > Board: Heltec WiFi LoRa 32(V3), then -DHELTEC_V32_GATEWAY in a build_opt.h beside the .ino (see README.md)
+#if defined(HELTEC_V32_GATEWAY)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define ARDUINO_heltec_wifi_lora_32_V32 // V3.2: differs from V3 in power handling
   #define SYSTEM_OTA_SUFFIX "heltec_v32_gateway"
-#endif // ARDUINO_heltec_wifi_lora_32_V3
+  #define SYSTEM_NETWORK_WALK // read only by network.ino
+  #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, as the walk is the test of it. Comment it out to
+#endif // HELTEC_V32_GATEWAY
 
 // [env:heltec_v32_node] - Tools > Board: Heltec WiFi LoRa 32(V3), then -DHELTEC_V32_NODE in a build_opt.h beside the .ino (see README.md)
 #if defined(HELTEC_V32_NODE)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define ARDUINO_heltec_wifi_lora_32_V32
   #define SYSTEM_OTA_SUFFIX "heltec_v32_node"
+  #define SYSTEM_NETWORK_WALK // read only by network.ino
+  #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, as the walk is the test of it. Comment it out to
   #define SYSTEM_NETWORK_NODE // read only by network.ino
   // #define SYSTEM_WIFI_FORGET // read only by network.ino: DELETES every stored WiFi network at boot - see README.md
 #endif // HELTEC_V32_NODE
@@ -45,15 +79,36 @@
 #if defined(HELTEC_V3_GATEWAY)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_OTA_SUFFIX "heltec_v3_gateway"
+  #define SYSTEM_NETWORK_WALK // read only by network.ino
+  #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, as the walk is the test of it. Comment it out to
 #endif // HELTEC_V3_GATEWAY
 
 // [env:heltec_v3_node] - Tools > Board: Heltec WiFi LoRa 32(V3), then -DHELTEC_V3_NODE in a build_opt.h beside the .ino (see README.md)
 #if defined(HELTEC_V3_NODE)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_OTA_SUFFIX "heltec_v3_node"
+  #define SYSTEM_NETWORK_WALK // read only by network.ino
+  #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, as the walk is the test of it. Comment it out to
   #define SYSTEM_NETWORK_NODE // read only by network.ino
   // #define SYSTEM_WIFI_FORGET // read only by network.ino: DELETES every stored WiFi network at boot - see README.md
 #endif // HELTEC_V3_NODE
+
+#if (defined(TBEAM) + defined(TBEAM_OLED)) > 1
+  #error "TBEAM, TBEAM_OLED are alternative settings for one board - define at most one"
+#endif
+// [env:tbeam] - Tools > Board: T-Beam. The default of 2 for this board
+#if (defined(ARDUINO_T_Beam) && !defined(TBEAM_OLED)) || defined(TBEAM)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_OTA_SUFFIX "tbeam"
+#endif // ARDUINO_T_Beam
+
+// [env:tbeam_oled] - Tools > Board: T-Beam, then -DTBEAM_OLED in a build_opt.h beside the .ino (see README.md)
+#if defined(TBEAM_OLED)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define OLED_SDA 21
+  #define OLED_SCL 22
+  #define SYSTEM_OTA_SUFFIX "tbeam_oled"
+#endif // TBEAM_OLED
 
 // Your enrolment secret, if you made platform-secrets-local.h (see README.md). Never commit it.
 #if __has_include("platform-secrets-local.h")
@@ -62,7 +117,7 @@
 #define FRUGAL_IOT_SECRETS_CHECKED // Tells _settings.h not to include it again
 
 #ifndef FRUGAL_IOT_BOARD_CONFIGURED
-  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: Heltec WiFi LoRa 32(V3)"
+  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: TTGO LoRa32-OLED, with Board Revision = TTGO LoRa32 V2.1 (1.6.1) / LilyGo T3-S3 / Heltec WiFi LoRa 32(V3) / T-Beam"
 #endif
 
 #endif // PLATFORM_H

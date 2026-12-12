@@ -19,7 +19,6 @@
 // #define LORAMESHER_LOG_LEVEL 2 // 0 is LOTS of debugging 2 is less
 // #define DEBUG_DNSSERVER // If captive portal not seeing requests - as happening on ESP8266
 // #define ACTUATOR_LEDBUILTIN_DEBUG
-// #define ACTUATOR_LCD_DEBUG
 // #define CONTROL_BLINKEN_DEBUG
 // #define CONTROL_LOGGERFS_DEBUG
 // #define SENSOR_RAIN_DEBUG

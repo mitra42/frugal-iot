@@ -13,7 +13,6 @@
 // #define ACTUATOR_LCD_ROWS 4
 // #define SENSOR_BATTERY_PIN 0 // Read battery voltage on pin 0 as its external (note pin 5 failed for some reason)
 // #define SENSOR_BATTERY_VOLTAGE_DIVIDER 2 // Typically use a 100k+100k voltage divider on external power supplies
-// #define ACTUATOR_LCD_DEBUG
 // #define SENSOR_LOADCELL_DEBUG
 // #define CONTROL_MENU_DEBUG
 // #define CONTROL_MENU_CAPTIVE_WANT // the menu on the captive portal page as well

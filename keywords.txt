@@ -21,7 +21,7 @@ Control_LoggerFS	KEYWORD1
 Control_Menu	KEYWORD1
 Control_Menu_Simple	KEYWORD1
 Control_Oled	KEYWORD1
-Control_Oled_LoRaMesher	KEYWORD1
+Control_Oled_HT	KEYWORD1
 Control_Oled_Network	KEYWORD1
 Control_Oled_Single	KEYWORD1
 IN	KEYWORD1
@@ -420,6 +420,7 @@ readWords	KEYWORD2
 received	KEYWORD2
 recover	KEYWORD2
 recoverWiFi	KEYWORD2
+reenrolForRelay	KEYWORD2
 refuse	KEYWORD2
 relayFailed	KEYWORD2
 relayPermitted	KEYWORD2

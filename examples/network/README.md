@@ -121,7 +121,7 @@ gets you far enough without taking all day.
 3. In the status bar, pick the environment for your board from the table below, and plug the board in.
 4. **Upload** (→), then **Serial Monitor** (the plug icon) to watch it start.
 
-Or from a terminal: `pio run -e heltec_v32_gateway -t upload -t monitor`
+Or from a terminal: `pio run -e ttgo-lora32-v21 -t upload -t monitor`
 
 ## Arduino IDE
 
@@ -133,10 +133,16 @@ Or from a terminal: `pio run -e heltec_v32_gateway -t upload -t monitor`
 
 | Tools > Board | configuration | also define |
 | --- | --- | --- |
-| Heltec WiFi LoRa 32(V3) | `heltec_v32_gateway` |  |
+| TTGO LoRa32-OLED, with Board Revision = TTGO LoRa32 V2.1 (1.6.1) | `ttgo-lora32-v21` |  |
+| LilyGo T3-S3 | `lilygo_t3_s3_sx127x` |  |
+| Heltec WiFi LoRa 32(V3) | `heltec_wifi_lora_32_V3` |  |
+| Heltec WiFi LoRa 32(V3) | `heltec_wifi_lora_32_V32` | `HELTEC_WIFI_LORA_32_V32` |
+| Heltec WiFi LoRa 32(V3) | `heltec_v32_gateway` | `HELTEC_V32_GATEWAY` |
 | Heltec WiFi LoRa 32(V3) | `heltec_v32_node` | `HELTEC_V32_NODE` |
 | Heltec WiFi LoRa 32(V3) | `heltec_v3_gateway` | `HELTEC_V3_GATEWAY` |
 | Heltec WiFi LoRa 32(V3) | `heltec_v3_node` | `HELTEC_V3_NODE` |
+| T-Beam | `tbeam` |  |
+| T-Beam | `tbeam_oled` | `TBEAM_OLED` |
 
 ## Next steps
 
@@ -148,8 +154,9 @@ Or from a terminal: `pio run -e heltec_v32_gateway -t upload -t monitor`
 ## Arduino IDE problems
 
 * *Frugal-IoT.h: No such file or directory* - the library is not installed (step 1); opening the `.ino` from a download does not install it.
-* *loramesher.hpp: No such file* (Heltec WiFi LoRa 32(V3)) - download [LoRaMesher as a zip](https://github.com/loramesher/LoRaMesher/archive/refs/heads/main.zip), **Sketch > Include Library > Add .ZIP Library**, then install **RadioLib** from the Library Manager.
-* A board listed twice - you get the row with an empty last column unless you define that macro: on ESP32 put the line `-DHELTEC_V32_NODE` in a file `build_opt.h` beside `network.ino` (compiler flags, not a `#define`).
+* *text section exceeds available space* - **Tools > Partition Scheme > Minimal SPIFFS** if offered. Otherwise rename `min_spiffs.csv` to `partitions.csv` in the sketch folder and choose **No OTA (2MB APP/2MB SPIFFS)**; OTA still works, as `partitions.csv` sets the real layout.
+* *loramesher.hpp: No such file* (Heltec WiFi LoRa 32(V3), LilyGo T3-S3, T-Beam and TTGO LoRa32-OLED) - download [LoRaMesher as a zip](https://github.com/loramesher/LoRaMesher/archive/refs/heads/main.zip), **Sketch > Include Library > Add .ZIP Library**, then install **RadioLib** from the Library Manager.
+* A board listed twice - you get the row with an empty last column unless you define that macro: on ESP32 put the line `-DHELTEC_WIFI_LORA_32_V32` in a file `build_opt.h` beside `network.ino` (compiler flags, not a `#define`).
 * Board not in the table - the build stops and lists the ones that are. `examples/all/platformio.ini` has more boards: copy one into this `platformio.ini`, add this example's pins, and re-run `scripts/generate_platform_h.py`.
 
 <!-- END generated -->
