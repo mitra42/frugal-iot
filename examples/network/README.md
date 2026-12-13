@@ -5,7 +5,7 @@ is doing: LoRa through LoRaMesher, ESP-NOW, mDNS, or straight to the broker over
 modes, chosen by env:
 
 - **Ordinary** (`heltec_wifi_lora_32_V3`, `heltec_wifi_lora_32_V32`, `ttgo-lora32-v21`,
-  `lilygo_t3_s3_sx127x`, `tbeam`, `tbeam_oled`) - a reading every 10 minutes, with `Power_Lora`
+  `lilygo_t3_s3_sx127x`, `tbeam`, `tbeam_oled`, `fiot03`) - a reading every 10 minutes, with `Power_Lora`
   sleeping the sensors, WiFi and CPU in between. Every board gets the same build: one that can
   reach the broker becomes the LoRaMesher gateway and stays awake, and the others go up through it.
   Until 2026-12 this was a separate example, `loramesher`.
