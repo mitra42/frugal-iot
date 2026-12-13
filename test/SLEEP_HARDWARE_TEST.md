@@ -55,19 +55,21 @@ Change only the `configure_power(...)` line in `src/main.cpp` for each step.
 Optional ESP8266 check (env `d1_mini`, `Power_Deep, 60000, 20000`): it prints `Power: sleep modes
 are ESP32 only - using Power_Loop` and takes readings every 60 s without ever printing `preparing`.
 
-## Part B: LoRa pair (loramesher example)
+## Part B: LoRa pair (network example)
 
-- **Gateway:** has WiFi credentials (so it gets MQTT). Build **without** `SYSTEM_LORAMESHER_SLEEP`, so it runs `Power_Loop` - and LoRaMesher never asks to sleep, so it prints no `sleep rq` lines at all (the callbacks are only registered with that flag).
-- **Node:** **no** WiFi credentials (`uploadfs` with an empty `data/wifi/`), otherwise it gets MQTT during its wake and becomes a gateway. Build **with** `-D SYSTEM_LORAMESHER_SLEEP`. For testing, shorten its cycle in `loramesher.ino` to `Power_Lora, 120000, 30000`.
+- **Gateway:** has WiFi credentials (so it gets MQTT), so it takes the gateway role and stays awake whatever power mode it was built with. LoRaMesher still asks it to sleep, and every `sleep rq` line ends `refused`.
+
+The sleep callbacks are registered on every LoRaMesher node. Until 2026-12-13 they needed `-D SYSTEM_LORAMESHER_SLEEP`, which this test used to tell you to add - it no longer exists.
+- **Node:** **no** WiFi credentials (`uploadfs` with an empty `data/wifi/` - which also erases an enrolled node's MQTT credential, so the server needs a `resetnode` for it before it can enrol again), otherwise it gets MQTT during its wake and becomes a gateway. For testing, shorten its cycle in `network.ino` to `Power_Lora, 120000, 30000`. On a board using native USB for `Serial` (fiot03) the monitor disconnects at the first allowed slot of each run and reconnects at `wakeUp`, so later slots in a run are not printed; a board with a USB-UART chip (Heltec, TTGO, T-Beam) shows every slot.
 
 A USB power meter on the node makes B2 much easier to read.
 
 | # | Do | Expect | If it fails |
 |---|---|---|---|
-| B1 | Build the gateway **with** `-D SYSTEM_LORAMESHER_SLEEP`, but edit the `configure_power` line under it in `main.cpp` to `Power_Loop, 30000, 30000`. Run it for a few minutes | Every `LoraMesher sleep rq` line ends `refused`, and you get one `Power: sleep refused by power` (printed once, not per slot). WiFi and MQTT stay up. This is the case where, before phase 3, the mesh light-slept a `Power_Loop` node and dropped its WiFi. Afterwards rebuild without the flag for B2-B4. | phase 3 |
+| B1 | Build the gateway with the `configure_power` line in `network.ino` edited to `Power_Loop, 30000, 30000`. Run it for a few minutes | Every `LoraMesher sleep rq` line ends `refused`, and you get one `Power: sleep refused by power` (printed once, not per slot). WiFi and MQTT stay up. This is the case where, before phase 3, the mesh light-slept a `Power_Loop` node and dropped its WiFi. Put the line back for B2-B4. | phase 3 |
 | B2 | Run the node with the gateway up | **First 30 s:** every slot `refused`. **At ~30 s:** `preparing`, `WIFI Paused`. **Then:** mostly `allowed` with `wakeUp` lines, and current should drop. **Last second or so before 2 min:** `refused`, then `Waking for` and a reading that reaches the dashboard through the gateway. Cycle stays on 2 min. | phase 3 (sleeping), phase 2 (dormant timing) |
 | B3 | Leave the B2 node running ≥ 30 min | It keeps cycling. If it ever **hangs** (no output, no readings), suspect the loop lock: LoRaMesher allowed a sleep and never called back. Note the last `sleep rq`/`wakeUp` line. | phase 3 |
-| B4 | Give the node WiFi credentials (`uploadfs`) and restart it, still with `SYSTEM_LORAMESHER_SLEEP` | Once it has MQTT and takes the gateway role: `sleep refused by loramesher` at each wake end, so it never goes dormant, and the mesh `sleep rq` lines are all `refused`. Readings continue every cycle. | phase 4 |
+| B4 | Give the node WiFi credentials (`uploadfs`) and restart it | Once it has MQTT and takes the gateway role: `sleep refused by loramesher` at each wake end, so it never goes dormant, and the mesh `sleep rq` lines are all `refused`. Readings continue every cycle. | phase 4 |
 
 ## Not covered
 

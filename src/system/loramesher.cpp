@@ -186,8 +186,8 @@ bool System_Router_LoRaMesher::sendDown(Node* const node, const String& topicPat
 // ====== CALLBACKS AND CODE OUTSIDE CLASS =============
 
 #ifdef SYSTEM_LORAMESHER_DEBUG
-  // If you want to debug, provide a function in our .ino (or main.cpp) that implements this, 
-  // see examples/loramesher/loramesher.ino for an example that writes to OLED
+  // If you want to debug, provide a function in our .ino (or main.cpp) that implements this
+  // (control/oled_network.cpp shows the same state on an OLED without one)
   // Weak, so that not providing one is a choice rather than a link error: a sketch that turns
   // SYSTEM_LORAMESHER_DEBUG on without writing a printAppData() gets a null here and the calls
   // below skip it. Declared, never defined - which is what lets the address be null. Do not give
@@ -220,15 +220,44 @@ void ReceiveTask(void* /*pvParameters*/) { // Runs on App_LoRa_Recv
 /* LoRaMesher asks before light-sleeping the CPU between its slots, from its protocol task.
  * System_Power decides, and peripherals are not touched here - see "External sleep" in power.cpp.
  */
+/* Serial on the chip's own USB (USB Serial/JTAG - fiot03, C3 Supermini) stops answering the host in
+ * light sleep and never recovers on its own: the monitor went silent at the first allowed sleep and
+ * stayed silent until a USB reset. System_Power::sleep() handles this for Power_Light by detaching
+ * around the sleep; LoRaMesher calls esp_light_sleep_start() itself, so the same is done here.
+ * OnSleep comes once per sleep slot but OnWakeUp only after the whole run of them, so USB stays
+ * detached for the run - an allowed slot is therefore not printed, and the monitor reconnects
+ * once per run. Deep sleep needs none of this: the wake is a restart, which re-attaches.
+ */
+#if defined(ANY_DEBUG) && ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+  #define LORAMESHER_USB_DETACH
+  static bool usbDetached = false; // Only touched from LoRaMesher's protocol task
+#endif
+
 loramesher::power::SleepResult OnSleep(const loramesher::power::SleepContext& sc) {
   const bool allow = frugal_iot.powercontroller->externalSleepRequest(sc.sleep_duration_ms);
   #ifdef SYSTEM_POWER_DEBUG
+    #ifdef LORAMESHER_USB_DETACH
+      if (!usbDetached)
+    #endif
     Serial.printf("LoraMesher sleep rq: ms %" PRIu32 " slot %d messages %d - %s\n",
       sc.sleep_duration_ms, sc.current_slot, sc.has_pending_messages, allow ? "allowed" : "refused");
+  #endif
+  #ifdef LORAMESHER_USB_DETACH
+    if (allow && !usbDetached) {
+      Serial.flush();
+      Serial.end(); // The host sees a clean unplug - see above
+      usbDetached = true;
+    }
   #endif
   return loramesher::power::SleepResult{.allow_sleep = allow, .max_sleep_duration_ms = sc.sleep_duration_ms};
 }
 void OnWakeUp(loramesher::power::PowerState previous_state) {
+  #ifdef LORAMESHER_USB_DETACH
+    if (usbDetached) {
+      Serial.begin(); // The host re-enumerates, and PlatformIO's monitor reconnects
+      usbDetached = false;
+    }
+  #endif
   #ifdef SYSTEM_POWER_DEBUG
     Serial.printf("LoraMesher wakeUp type %d\n", (int)previous_state);
   #endif
@@ -273,10 +302,13 @@ bool System_LoraMesher::initialize() {
               .withRadioConfig(radioConfig)
               .withPinConfig(pinConfig)
               .withLoRaMeshProtocol(mesh_config)  // Use LoRaMesh protocol
-              #ifdef SYSTEM_LORAMESHER_SLEEP
-                .withPrepareSleepCallback(OnSleep)
-                .withWakeUpCallback(OnWakeUp)
-              #endif
+              // Always registered. System_Power::externalSleepRequest() refuses outside Power_Lora's
+              // dormant period, and System_LoraMesher::okToSleep() on a gateway or a node still
+              // joining, so on any other node these just say no. Until 2026-12-13 they needed
+              // SYSTEM_LORAMESHER_SLEEP, which no platformio.ini had defined since October - so
+              // Power_Lora nodes went dormant but never light-slept the CPU.
+              .withPrepareSleepCallback(OnSleep)
+              .withWakeUpCallback(OnWakeUp)
               //.withAutoAddressFromHardware(true)  // Enable hardware-based addressing (default)
               .Build();
       //Set up data callback

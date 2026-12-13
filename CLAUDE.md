@@ -603,6 +603,20 @@ inside `loop()`, so nothing can sleep during it.
   `OnSleep` -> `System_Power::externalSleepRequest()`. `OnSleep`/`OnWakeUp` do **not** call
   `prepare()`/`recover()` - the peripherals are already off, and LoRaMesher wants them fast.
 
+The callbacks are registered on every LoRaMesher node, whatever its power mode: outside
+`Power_Lora`'s dormant period `externalSleepRequest()` refuses, so a `Power_Loop` node just says no
+to every slot. Until 2026-12-13 they were registered only under `SYSTEM_LORAMESHER_SLEEP`, which no
+`platformio.ini` had defined since October - so `Power_Lora` nodes went dormant but the CPU never
+slept. First seen working on a fiot03 node below gateway A (`sleep rq ... allowed`).
+
+**On a board using native USB for `Serial`** (`ARDUINO_USB_CDC_ON_BOOT` + `ARDUINO_USB_MODE`, e.g.
+fiot03, C3 Supermini), light sleep leaves the USB link dead until a reset - the monitor goes silent
+for good though the node keeps running. `System_Power::sleep()` has always detached (`Serial.end()`)
+before a `Power_Light` sleep and re-attached after; since 2026-12-13 `OnSleep`/`OnWakeUp` do the same
+for LoRaMesher's sleeps, in any build with a debug flag (`ANY_DEBUG`). USB stays detached for a whole
+run of sleep slots, so only the first `sleep rq ... allowed` of a run is printed, and the monitor
+reconnects once per run. Deep sleep needs nothing: its wake is a restart.
+
 `esp_light_sleep_start()` stops both cores, so `System_Frugal::loop()` holds `loopLock` (a FreeRTOS
 mutex) for its whole body and lets go only around its `delay(10)` - keep that delay outside the
 lock, or every request is refused. A request waits up to `SYSTEM_POWER_LOCK_WAIT_MS` (20 - it
