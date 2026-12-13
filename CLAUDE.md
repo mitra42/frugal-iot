@@ -2084,6 +2084,17 @@ could now use `extends`, which `generate_platform_h.py` and `arduino_compile.bas
 2026-11-15 (`[env:c3_pico_no_battery]` in `sht` is the case: it inherits `c3_pico`'s board, and
 its Arduino board and label with it, and comes out as a second env on the C3 Pico).
 
+Since 2026-12-13 the generator walks `extends` exactly as PlatformIO's `ProjectConfig.walk_options`
+does (`walk_sections()`): a parent may be any section, not only an `[env:]`, and with
+`extends = a, b` it is **b**, the last named, that wins. Before that it followed `env:` parents only,
+so an env taking `build_unflags` from a plain section kept the unflagged defines in `platform.h`.
+`sht` is the example of the pattern: `[esp32]` (platform, min_spiffs), `[esp8266]` (platform,
+`build_unflags_esp8266`) and `[lora]` (platform, `build_unflags_loramesher`) sections that each
+board's env extends, each placed directly above its own boards so the inherited lines are on screen
+while reading them, and `s2_mini_4x`/`d1_mini_4x` extending their siblings. `extends` replaces a key and never appends, so an env that sets
+`build_flags` still starts them with `${common.build_flags}`; the saving is the per-family lines,
+not the flags.
+
 ```cpp
 frugal_iot.sensors->add(new Sensor_SDS011("PM", &Serial1, SENSOR_SDS011_RX_PIN, SENSOR_SDS011_TX_PIN));
 frugal_iot.sensors->add(new Sensor_HM3301("PM"));  // address, wire, retain all defaulted

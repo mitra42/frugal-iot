@@ -169,20 +169,29 @@ class PlatformIOConverter:
                 return text[:i], text[i + 1:].strip()
         return text, ""
 
-    def env_lookup(self, env_name: str, key: str, seen=()) -> Optional[List[str]]:
-        """An [env:x] key as PlatformIO resolves it: the env's own, else the env it extends, else
-        the [env] base section. None when nowhere."""
-        section = self.sections.get(f"env:{env_name}", {})
-        if key in section:
-            return section[key]
-        ext = section.get('extends')
-        if ext and env_name not in seen:
-            for parent in self.strip_trailing_comment(" ".join(ext)).replace(",", " ").split():
-                if parent.startswith('env:'):
-                    found = self.env_lookup(parent[4:], key, seen + (env_name,))
-                    if found is not None:
-                        return found
-        return self.sections.get('env', {}).get(key)
+    def walk_sections(self, root: str) -> List[str]:
+        """The sections a key of `root` is looked up in, in the order PlatformIO's
+        ProjectConfig.walk_options looks: the section itself, then what it extends, then for an
+        [env:x] the [env] base. A parent may be any section - [env:c3_pico] or a plain [esp8266]
+        holding what a board family shares. It is a stack, so with "extends = a, b" b is searched
+        before a: the LAST parent named wins. A section met twice is searched once."""
+        sections = getattr(self, 'sections', {})
+        queue = ['env', root] if root.startswith('env:') else [root]
+        done: List[str] = []
+        while queue:
+            section = queue.pop()
+            if section not in done:
+                done.append(section)
+                ext = sections.get(section, {}).get('extends')
+                if ext:
+                    queue.extend(self.strip_trailing_comment(" ".join(ext)).replace(",", " ").split())
+        return [s for s in done if s in sections]
+
+    def env_lookup(self, env_name: str, key: str) -> Optional[List[str]]:
+        """An [env:x] key as PlatformIO resolves it, following extends. None when nowhere."""
+        found = [self.sections[s][key] for s in self.walk_sections(f"env:{env_name}")
+                 if key in self.sections[s]]
+        return found[0] if found else None
 
     def env_value(self, env_name: str, key: str) -> str:
         """A single-line env setting (board, platform) with its comment removed."""
@@ -250,15 +259,15 @@ class PlatformIOConverter:
     def env_alias(self, env_name: Optional[str], table: dict) -> Optional[str]:
         """The env to look up in an env-keyed table: itself, or the nearest env it extends that
         the table names. [env:c3_pico_no_battery] extends [env:c3_pico], whose Arduino board is
-        not its PlatformIO one, and inherits that along with everything else."""
-        seen = ()
-        while env_name and env_name not in table and env_name not in seen:
-            seen += (env_name,)
-            ext = getattr(self, 'sections', {}).get(f"env:{env_name}", {}).get('extends')
-            parents = [p[4:] for p in self.strip_trailing_comment(" ".join(ext)).replace(",", " ").split()
-                       if p.startswith('env:')] if ext else []
-            env_name = parents[0] if parents else None
-        return env_name
+        not its PlatformIO one, and inherits that along with everything else. Searched in
+        PlatformIO's extends order, so the env that would supply its settings supplies this too."""
+        found = []
+        if env_name:
+            found = [s[4:] for s in self.walk_sections(f"env:{env_name}")
+                     if s.startswith('env:') and s[4:] in table]
+            if env_name in table:  # in the table without an [env:] section of its own
+                found.insert(0, env_name)
+        return found[0] if found else None
 
     def get_board_define(self, board_name: str, env_name: Optional[str] = None) -> str:
         """Determine the #ifdef value for an env, preferring an env-specific override"""

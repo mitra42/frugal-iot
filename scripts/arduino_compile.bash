@@ -225,7 +225,8 @@ scheme_for_partitions() {
 }
 
 # Both ask generate_platform_h.py, which resolves a setting the way PlatformIO does: the env's
-# own, else the env it `extends`, else the [env] base section. An awk over the env's own lines
+# own, else whatever it `extends` (another env, or a family section such as [esp32]), else the
+# [env] base section. An awk over the env's own lines
 # used to do this and could not see an env built with extends at all.
 value_for_env() { # $1 = platformio.ini  $2 = env  $3 = key
   python3 - "$SCRIPTS_DIR" "$1" "$2" "$3" <<'PYEOF'
