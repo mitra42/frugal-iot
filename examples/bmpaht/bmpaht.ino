@@ -17,8 +17,9 @@
  *  sensors that happen to share a board.
  *
  *  Addresses: the AHT20 is at 0x38, its only address. On this breakout the BMP280 has SDO tied
- *  high, putting it at 0x77 rather than the library's default of 0x76 - so it is given
- *  explicitly below. If yours does not respond, try 0x76.
+ *  high, putting it at 0x77; with no address given, Sensor_BMP280 tries 0x76 then 0x77 and finds
+ *  it. Once your board is known, pass the address - new Sensor_BMP280("BMP280", 0x77) - so a
+ *  wrong one is reported rather than silently found elsewhere.
  */
 
 #include "Frugal-IoT.h"
@@ -57,7 +58,7 @@ void setup() {
   // Add sensors, actuators and controls
   // actuator_oled and actuator_ledbuiltin added automatically on boards that have them.
   frugal_iot.sensors->add(new Sensor_AHT20("AHT20"));          // aht20/temperature|humidity
-  frugal_iot.sensors->add(new Sensor_BMP280("BMP280", 0x77));  // bmp280/pressure (and bmp280/temperature - ignore it)
+  frugal_iot.sensors->add(new Sensor_BMP280("BMP280"));        // bmp280/pressure (and bmp280/temperature - ignore it)
 
   Control_Hysteresis* cb = new Control_Hysteresis("controlhysteresis", "Control", 50, 1, 0, 100);
   frugal_iot.controls->add(cb);

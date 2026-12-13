@@ -14,7 +14,7 @@
 // #define SENSOR_HM3301_WARMUP_MS 30000 // after a power-on only - it never sleeps. Default 30000, as Seeed
 // #define SENSOR_HM3301_READING_MS 5000 // readings averaged (one a second)
 #define SENSOR_BME280_WANT // BME280 - as in the airRohr kit. temperature, humidity, pressure
-// #define SENSOR_BME280_ADDRESS 0x77 // default 0x76; 0x77 if SDO is tied high
+// #define SENSOR_BME280_ADDRESS 0x77 // default: scan 0x76 then 0x77; set to pin one address
 // #define SENSOR_SHT_WANT // SHT3x or SHT4x - found at 0x44 or 0x45 automatically
 // #define SENSOR_DHT_DEBUG
 // #define SENSOR_SDS011_DEBUG

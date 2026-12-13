@@ -78,7 +78,7 @@ void setup() {
     frugal_iot.sensors->add(new Sensor_SHT("SHT", SENSOR_SHT_ADDRESS, &I2C_WIRE, true))
       ->powerPins(SENSOR_SHT_POWER3v3_PIN, SENSOR_SHT_POWER0_PIN);
   #elif defined(SENSOR_BME280_WANT)
-    frugal_iot.sensors->add(new Sensor_BME280("BME280")) // Address SENSOR_BME280_ADDRESS, default 0x76
+    frugal_iot.sensors->add(new Sensor_BME280("BME280")) // Address SENSOR_BME280_ADDRESS, default: scan 0x76 then 0x77
       ->powerPins(SENSOR_BME280_POWER3v3_PIN, SENSOR_BME280_POWER0_PIN);
   #endif
 

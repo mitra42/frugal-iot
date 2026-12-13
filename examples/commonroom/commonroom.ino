@@ -88,7 +88,7 @@ void setup() {
   #endif
   #ifdef SENSOR_BME280_WANT
     // Temperature, humidity and pressure over I2C (SDA/SCL from I2C_SDA/I2C_SCL).
-    // Address defaults to SENSOR_BME280_ADDRESS (0x76), override for an SDO-high board.
+    // Address SENSOR_BME280_ADDRESS, default: scan 0x76 then 0x77 - see sensor/bmx280.h.
     frugal_iot.sensors->add(new Sensor_BME280("BME280"));
   #endif
   #ifdef SENSOR_ULTRASONIC_SLAVE_ID

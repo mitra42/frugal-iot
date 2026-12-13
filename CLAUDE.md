@@ -1447,7 +1447,7 @@ assumed sea-level reference, better derived downstream from `<id>/pressure`.
 ; platformio.ini — the classes are always compiled; these flags are main.cpp's per-board switch
 build_flags =
     -D SENSOR_BME280_WANT
-    ;-D SENSOR_BME280_ADDRESS=0x77   ; default 0x76; 0x77 if SDO is tied high
+    ;-D SENSOR_BME280_ADDRESS=0x77   ; default: scan 0x76 then 0x77; set to pin one address
     ;-D SENSOR_BMP280_ADDRESS=0x77   ; ditto for the BMP280
     ;-D SENSOR_BME280_DEBUG          ; either DEBUG flag turns on the shared debug output
     ;-D SENSOR_BMP280_DEBUG
@@ -1456,7 +1456,7 @@ build_flags =
 ```cpp
 frugal_iot.sensors->add(new Sensor_BME280("BME280"));   // bme280/temperature|humidity|pressure
 frugal_iot.sensors->add(new Sensor_BMP280("BMP280"));   // bmp280/temperature|pressure
-// or: new Sensor_BME280("BME280", 0x77, &I2C_WIRE, true)
+// or pin the address, so anything else is an error: new Sensor_BME280("BME280", 0x77, &I2C_WIRE, true)
 ```
 
 Verification: the port was cross-checked against Bosch's functions on the host over 200,000
