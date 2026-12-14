@@ -22,6 +22,9 @@
 #define DEFAULT_analog_volts_color "#800080"
 #define DEFAULT_analog_volts_min 0
 #define DEFAULT_analog_volts_max 3.3
+#define DEFAULT_anemometer_speed_color "#008080"
+#define DEFAULT_anemometer_speed_min 0
+#define DEFAULT_anemometer_speed_max 40
 #define DEFAULT_battery_battery_color "#008000"
 #define DEFAULT_battery_battery_min 3000
 #define DEFAULT_battery_battery_max 5000
@@ -377,6 +380,12 @@
 #define DEFAULT_rain_mm_color "#0000ff"
 #define DEFAULT_rain_mm_min 0
 #define DEFAULT_rain_mm_max 500
+#define DEFAULT_raintipping_mm_color "#0000ff"
+#define DEFAULT_raintipping_mm_min 0
+#define DEFAULT_raintipping_mm_max 500
+#define DEFAULT_raintipping_rate_color "#4040ff"
+#define DEFAULT_raintipping_rate_min 0
+#define DEFAULT_raintipping_rate_max 100
 #define DEFAULT_relay_on_color "#000000"
 #define DEFAULT_sector_moisture_color "#a52a2a"
 #define DEFAULT_sector_moisture_min 0

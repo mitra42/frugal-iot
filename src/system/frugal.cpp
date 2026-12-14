@@ -356,6 +356,10 @@ void System_Frugal::pre_setup() {
   readConfigFromFS(); // Reads config (project, name) and passes to our dispatch - note this just reads frugal_iot/ not other directories which are read in actuator,sensor,control,system_xxx.setup
 }
 void System_Frugal::setup() {
+  /* First: a deep-sleep wake by a wakeOnPin() pin - a rain tip - is handled and, usually, goes
+   * straight back to sleep from in here. The modules are constructed by now, so have registered.
+   */
+  powercontroller->pinWakeFastPath();
   // By the time this is run, mqtt should have been added, and serial started in main.cpp -> pre_setup
   #ifdef SYSTEM_FRUGAL_DEBUG
     Serial.print(F("Setup: "));

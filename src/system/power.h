@@ -56,6 +56,46 @@
   // Intention is to extend this if needed e.g. based on a certain sensor leave it longer
 #endif
 
+// Words of RTC memory for modules - see rtc_next(). Sensor_Pulse takes 3 per instance.
+#ifndef SYSTEM_POWER_RTC_WORDS
+  #define SYSTEM_POWER_RTC_WORDS 8
+#endif
+#define SYSTEM_POWER_RTC_NONE 0xFF
+// After a timer wake, a wake pin found active is read again this much later, so a filter capacitor
+// still charging through the pull-up is not taken for a pulse - see pinWakeCount()
+#ifndef SYSTEM_POWER_BOOT_PULSE_SETTLE_MS
+  #define SYSTEM_POWER_BOOT_PULSE_SETTLE_MS 20
+#endif
+// How many pins can be registered with wakeOnPin()
+#ifndef SYSTEM_POWER_WAKE_PINS
+  #define SYSTEM_POWER_WAKE_PINS 4
+#endif
+// Before re-arming a wake pin, wait this long at most for it to go idle - a tipping bucket's reed
+// closes for tens of ms. Still held after it, the pin is left out of that sleep.
+#ifndef SYSTEM_POWER_WAKE_RELEASE_MS
+  #define SYSTEM_POWER_WAKE_RELEASE_MS 500
+#endif
+/* What a GPIO wake from LIGHT sleep does to the pin's ISR - test/bench/light_sleep_isr finds out,
+ * and it may differ from chip to chip:
+ *   0 - unknown, or the ISR does not fire. After a GPIO wake each module whose pin is at its level
+ *       is asked wokeByPin(). Safe either way: if the ISR did fire too, Sensor_Pulse's minimum gap
+ *       drops the second count.
+ *   1 - the ISR fires (once, given pinFired()). Modules are not asked; the node goes back to sleep
+ *       unless an ISR called requestWake().
+ * Deep sleep is unaffected: RAM and the ISR are gone, so wokeByPin() is always called.
+ */
+// Measured with test/bench/light_sleep_isr - add a chip here once it has been run on it:
+//   ESP32-S3 (fiot03, 2026-12-14): 12 tips of a rain gauge, 12 GPIO wakes, ISR ran twice per wake
+//     with pinFired() (tens of thousands without it), one count each after the 250ms gap.
+//   ESP32-C3 (fiot02, 2026-12-14): the same - 12 tips, 12 GPIO wakes, ISR twice per wake, 12 counted.
+#ifndef SYSTEM_POWER_LIGHT_WAKE_ISR
+  #if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(CONFIG_IDF_TARGET_ESP32C3)
+    #define SYSTEM_POWER_LIGHT_WAKE_ISR 1
+  #else
+    #define SYSTEM_POWER_LIGHT_WAKE_ISR 0 // not tested yet - 0 is safe either way
+  #endif
+#endif
+
 // TO-ADD-POWER
 
 #define PauseWiFiBit 0x01
@@ -82,6 +122,49 @@ enum System_Power_Type {
 class System_Power : public System_Base {
   public:
     System_Power_Type mode; 
+    /* Words of memory that survive deep sleep - not power loss - for any module to keep state in,
+     * e.g. Sensor_Pulse's count. Separate from the timers, which are shifted when the clock steps.
+     * Claim n consecutive words, from a constructor, so that the claim is the same on every boot;
+     * returns the first index, or SYSTEM_POWER_RTC_NONE if there is not room. rtc_word(i) is the
+     * word itself - volatile, so an ISR may write it.
+     */
+    uint8_t rtc_next(uint8_t n);
+    static volatile uint32_t* rtc_word(uint8_t i);
+    /* Wake from sleep when `pin` goes to `level` (LOW or HIGH), and then call module->wokeByPin().
+     * Call from the module's constructor, so a deep-sleep wake finds it registered - see
+     * pinWakeFastPath(). Returns false if there is no room, or (ESP32) the pin cannot wake the chip
+     * from deep sleep - it still wakes it from light sleep.
+     *
+     * The module keeps its own ISR (attachInterrupt) for pulses while awake. It must call
+     * pinFired() first thing in that ISR - see there. `mode` is what it attached with - FALLING,
+     * RISING or CHANGE - put back after each wake; 0 means the edge into `level`.
+     *
+     * Not on ESP8266: there is no GPIO wake, so the module only sees its ISR while awake.
+     */
+    bool wakeOnPin(uint8_t pin, uint8_t level, System_Base* module, uint8_t mode = 0);
+    /* Called first in the ISR of a pin registered with wakeOnPin(). Arming a pin to wake from light
+     * sleep sets its interrupt to the wake LEVEL, so after the wake the ISR would fire continuously
+     * for as long as the pin is held - forever, if a gauge stops with its magnet on the reed. This
+     * puts back `mode` (FALLING, RISING or CHANGE, as attached). In IRAM, safe from an ISR.
+     */
+    static void pinFired(uint8_t pin, uint8_t mode);
+    /* From an ISR or anywhere: stay awake after this wake, rather than going back to sleep. For a
+     * module whose ISR has already done the work, so is not asked through wokeByPin() - see
+     * SYSTEM_POWER_LIGHT_WAKE_ISR.
+     */
+    static void requestWake();
+    /* At the start of System_Frugal::setup(): if a registered pin woke the node from deep sleep,
+     * tell its module, and if all of them say so go straight back to sleep for the rest of the
+     * cycle - before WiFi, before any module's setup(). Returns only if the node is to wake fully,
+     * and then, on every boot, calls wakePinSetup() on each registered module, so their ISRs are
+     * attached \~350ms sooner than in their setup() (fiot02, 2026-12-14) - pulses in that time were lost.
+     */
+    void pinWakeFastPath();
+    void pinWakeCount(); // pinWakeFastPath()'s first half - a pin wake from deep sleep
+    unsigned long fastPathMs = 0; // millis() when pinWakeFastPath() ran - for timing the blind spot after a wake
+    #ifdef SYSTEM_POWER_DEBUG
+      uint8_t fastPathCaught = 0; // 1 woken by a pin, 2 a pulse found during a timer wake's boot
+    #endif
     uint8_t timer_next(); // Return an index to a timer that can be used
     void timer_set(uint8_t i, uint32_t t_secs);
     /* Arm a timer for an ABSOLUTE time, rather than "t_secs from now".
@@ -188,8 +271,20 @@ class System_Power : public System_Base {
     void setMode(System_Power_Type m); // Forces Power_Loop where sleep is not implemented - see power.cpp
     unsigned long sleep_ms() { return cycle_ms - wake_ms; }
     uint8_t timer_index;
+    uint8_t rtc_index = 0;
+    struct WakePin { uint8_t pin; uint8_t level; uint8_t mode; System_Base* module; }; // mode: FALLING, RISING, CHANGE
+    WakePin wakePins[SYSTEM_POWER_WAKE_PINS];
+    uint8_t wakePinCount = 0;
+    static volatile bool wakeRequested;
+    // Wait for each wake pin to be idle, then arm it for the sleep about to happen. Returns the
+    // pins armed, as a bit mask; a pin still held is left out of this sleep rather than waking it at once.
+    uint64_t armWakePins(bool deep, unsigned long wait_ms);
+    void disarmWakePins(); // After a light sleep - interrupt back to the edge
+    // Ask the module of every armed pin now at its level; true if all want to sleep again.
+    bool wokeByPins(uint64_t mask);
     //virtual void configure(); // Typically called from setup() but might also be called if switch modes
-    virtual void sleep(System_Power_Type forceMode = Power_Loop, unsigned long sleep_millisecs = 0);
+    // wakePins false: do not arm the wakeOnPin() pins - the low-battery sleep, which should not be woken
+    virtual void sleep(System_Power_Type forceMode = Power_Loop, unsigned long sleep_millisecs = 0, bool wakePins = true);
     // Override virtuals - so can be private 
     void dispatch(System_Message &msg) override;
     void captiveLines(AsyncResponseStream* response) override;
