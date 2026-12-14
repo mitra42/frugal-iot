@@ -81,7 +81,7 @@
   #define SENSOR_INA219_MAX_CURRENT 3.2 // A - at 0.1 ohm the hardware ceiling is 0.32V/0.1 = 3.2A
   // #define SENSOR_INA219_CONFIG 0x3FFF // 32V, gain /8, 128-sample averaging, continuous
   // #define SENSOR_INA219_DEBUG
-  // #define SENSOR_BME280_ADDRESS 0x77 // default is 0x76; 0x77 if SDO tied high
+  // #define SENSOR_BME280_ADDRESS 0x77 // default: scan 0x76 then 0x77; set to pin one address
   // #define SENSOR_BME280_DEBUG
   #define LORA_IRQ 2 // from lpooking at schematic
   #define LORA_RADIO_TYPE loramesher::RadioType::kSx1276
@@ -115,7 +115,7 @@
   #define I2C_SDA 21 // nodemcu default is 18
   #define I2C_SCL 22 // nodemcu default is 17
   #define SENSOR_BME280_WANT // this board has a BME280 - add it in main.cpp
-  // #define SENSOR_BME280_ADDRESS 0x76 // wiki says 0x76, which is the default
+  // #define SENSOR_BME280_ADDRESS 0x76 // wiki says 0x76; default scans 0x76 then 0x77
   #define SENSOR_INA219_WANT // this board has an INA219 - add it in main.cpp
   #define SENSOR_INA219_ADDRESS 0x41 // NOT the 0x40 default - wiki says 0x41 (A0 linked)
   #define SENSOR_INA219_SHUNT_OHMS 0.1
