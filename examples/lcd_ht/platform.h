@@ -11,7 +11,6 @@
 // #define ACTUATOR_LCD_WANT
 // #define ACTUATOR_LCD_COLS 20 // uncomment for 20x4 display (default is 16x2)
 // #define ACTUATOR_LCD_ROWS 4
-// #define ACTUATOR_LCD_DEBUG
 #define SYSTEM_LITTLEFS_SUPPORTDEPRECATED // one-shot migration old to new file format, remove when none left in field
 // #define SYSTEM_MESSAGE_DEBUG
 // #define SYSTEM_MQTT_DEBUG
@@ -20,6 +19,7 @@
 #define SYSTEM_OTA_PREFIX "lcd_ht"
 #define ACTUATOR_LCD_WANT
 // #define SYSTEM_MDNS_DEBUG
+#define ACTUATOR_LCD_DEBUG
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
 
 // [env:c3_pico] - Tools > Board: LOLIN C3 Pico

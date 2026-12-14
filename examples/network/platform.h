@@ -110,6 +110,17 @@
   #define SYSTEM_OTA_SUFFIX "tbeam_oled"
 #endif // TBEAM_OLED
 
+// [env:fiot03] - Tools > Board: ESP32S3 Dev Module
+#if defined(ARDUINO_ESP32S3_DEV) || defined(FIOT03)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_OTA_SUFFIX "fiot03"
+  #define ARDUINO_FIOT03 // Frugal-IoT LoRa board V0.3 - see _settings.h; LoRa pins in system/loramesher.cpp
+  #define ARDUINO_USB_MODE 1 // native USB on the USB-C, no USB-UART chip
+  #if !ARDUINO_USB_CDC_ON_BOOT // Serial = USB
+    #error "Set Tools > USB CDC On Boot > Enabled - this board has no USB-serial chip, so without it the Serial Monitor stays empty"
+  #endif
+#endif // ARDUINO_ESP32S3_DEV
+
 // Your enrolment secret, if you made platform-secrets-local.h (see README.md). Never commit it.
 #if __has_include("platform-secrets-local.h")
   #include "platform-secrets-local.h"
@@ -117,7 +128,7 @@
 #define FRUGAL_IOT_SECRETS_CHECKED // Tells _settings.h not to include it again
 
 #ifndef FRUGAL_IOT_BOARD_CONFIGURED
-  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: TTGO LoRa32-OLED, with Board Revision = TTGO LoRa32 V2.1 (1.6.1) / LilyGo T3-S3 / Heltec WiFi LoRa 32(V3) / T-Beam"
+  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: TTGO LoRa32-OLED, with Board Revision = TTGO LoRa32 V2.1 (1.6.1) / LilyGo T3-S3 / Heltec WiFi LoRa 32(V3) / T-Beam / ESP32S3 Dev Module"
 #endif
 
 #endif // PLATFORM_H

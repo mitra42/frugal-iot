@@ -382,6 +382,7 @@ printDirectory	KEYWORD2
 printNetworkStatus	KEYWORD2
 printRouteTable	KEYWORD2
 printUTF8	KEYWORD2
+probe	KEYWORD2
 probe3x	KEYWORD2
 probe4x	KEYWORD2
 probeOn	KEYWORD2
