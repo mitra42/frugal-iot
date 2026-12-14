@@ -2088,10 +2088,13 @@ Since 2026-12-13 the generator walks `extends` exactly as PlatformIO's `ProjectC
 does (`walk_sections()`): a parent may be any section, not only an `[env:]`, and with
 `extends = a, b` it is **b**, the last named, that wins. Before that it followed `env:` parents only,
 so an env taking `build_unflags` from a plain section kept the unflagged defines in `platform.h`.
-`sht` is the example of the pattern: `[esp32]` (platform, min_spiffs), `[esp8266]` (platform,
-`build_unflags_esp8266`) and `[lora]` (platform, `build_unflags_loramesher`) sections that each
-board's env extends, each placed directly above its own boards so the inherited lines are on screen
-while reading them, and `s2_mini_4x`/`d1_mini_4x` extending their siblings. `extends` replaces a key and never appends, so an env that sets
+Every example's `platformio.ini` uses the pattern (since 2026-12-14): `[esp32]` (platform,
+min_spiffs), `[esp8266]` (platform, `build_unflags_esp8266`) and `[lora]` (platform,
+`build_unflags_loramesher`) sections that each board's env extends, each placed directly above its
+own boards so the inherited lines are on screen while reading them; `sht` also has
+`s2_mini_4x`/`d1_mini_4x` extending their siblings. `network` is the exception - all its boards are
+LoRa, so its `[env]` base already plays that part. A new env should extend its family rather than
+repeat these lines. `extends` replaces a key and never appends, so an env that sets
 `build_flags` still starts them with `${common.build_flags}`; the saving is the per-family lines,
 not the flags.
 
