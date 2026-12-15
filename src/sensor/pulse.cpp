@@ -14,6 +14,7 @@
 #define W_LAST 1
 #define W_INTERVAL 2
 
+// Claims three RTC words (RAM if none left) for the count, so it survives deep sleep, and registers the pin to wake the node if `wake`.
 Sensor_Pulse::Sensor_Pulse(const char* const id, const char* const name, const uint8_t pin, const uint8_t activeLevel,
   const uint16_t minGapMs, const float scale, const bool wake, const bool retain)
 : Sensor(id, name, retain), pin(pin), activeLevel(activeLevel), minGapMs(minGapMs), scale(scale),
@@ -26,10 +27,13 @@ Sensor_Pulse::Sensor_Pulse(const char* const id, const char* const name, const u
   }
 }
 
+// The three add*() below are called by the subclass's constructor, for whichever outputs it wants.
+// total: scale * all pulses counted, e.g. mm of rain.
 void Sensor_Pulse::addTotal(const char* leaf, const char* name, uint8_t width, float min, float max, const char* color) {
   total = new OUTfloat(id, leaf, name, 0, width, min, max, color, false);
   outputs.push_back(total);
 }
+// interval: scale per `per_ms` from the gap between the last two pulses, e.g. mm/h; 0 after `timeout_ms` with none.
 void Sensor_Pulse::addInterval(const char* leaf, const char* name, uint8_t width, float min, float max, const char* color,
   const unsigned long per_ms, const unsigned long timeout_ms) {
   interval = new OUTfloat(id, leaf, name, 0, width, min, max, color, false);
@@ -37,6 +41,7 @@ void Sensor_Pulse::addInterval(const char* leaf, const char* name, uint8_t width
   interval_per_ms = per_ms;
   interval_timeout_ms = timeout_ms;
 }
+// window: scale per `per_ms` from the pulses in each `w_ms` window, e.g. wind speed in m/s.
 void Sensor_Pulse::addWindow(const char* leaf, const char* name, uint8_t width, float min, float max, const char* color,
   const unsigned long per_ms, const unsigned long w_ms) {
   window = new OUTfloat(id, leaf, name, 0, width, min, max, color, false);
@@ -107,15 +112,18 @@ bool Sensor_Pulse::wokeByPin(const uint8_t p) {
   return true; // Back to sleep
 }
 
+// Pulses counted since power on - kept across deep sleep in the RTC words.
 uint32_t Sensor_Pulse::count() {
   return words[W_COUNT];
 }
 
+// Called by System_Power early after a deep-sleep wake, so pulses during boot are caught.
 void Sensor_Pulse::wakePinSetup(const uint8_t p) {
   (void)p;
   attach();
 }
 
+// Normal setup: reads scale and tare from the FS, attaches the interrupt if the wake path did not.
 void Sensor_Pulse::setup() {
   Sensor::setup(); // powerUp(), readConfigFromFS() - scale and tarecount
   if (!attached) { // Not registered for wake, or ESP8266 - nothing called wakePinSetup()
@@ -142,11 +150,13 @@ void Sensor_Pulse::attach() {
   #endif
 }
 
+// Start a new window for the window output from now and the current count.
 void Sensor_Pulse::restartWindow() {
   windowStart = millis();
   windowStartCount = count();
 }
 
+// After a light sleep: re-align the ISR's clock and pin level, and drop the window that spanned the sleep.
 void Sensor_Pulse::recover() {
   Sensor::recover();
   clockOffset = frugal_iot.powercontroller->sleepSafeMillis() - millis();
@@ -154,6 +164,7 @@ void Sensor_Pulse::recover() {
   restartWindow(); // Pulses during the sleep were not counted unless woken for, so a window spanning it would read low
 }
 
+// Every pass: keeps the ISR's clock and pin level current, and publishes the window output when a window ends.
 void Sensor_Pulse::loop() {
   // Every pass, so the ISR's clock follows an NTP step within 10ms
   clockOffset = frugal_iot.powercontroller->sleepSafeMillis() - millis();
@@ -189,6 +200,7 @@ void Sensor_Pulse::loop() {
   }
 }
 
+// Each periodic read: sets total from the count, and interval (rate) from the last gap, decaying if overdue.
 void Sensor_Pulse::readValidateConvertSet() {
   const uint32_t c = count();
   if (total) {
@@ -210,6 +222,7 @@ void Sensor_Pulse::readValidateConvertSet() {
   #endif
 }
 
+// Handles scale, tare and calibrate (see pulse.h) from the portal or FS; anything else goes to Sensor.
 void Sensor_Pulse::dispatch(System_Message &msg) {
   if (msg.isSet() && (msg.module() == id)) {
     const String leaf = msg.leaf();
@@ -246,10 +259,10 @@ void Sensor_Pulse::dispatch(System_Message &msg) {
   Sensor::dispatch(msg);
 }
 
+// Captive portal: the outputs, then scale, a tare button and the calibrate box.
 void Sensor_Pulse::captiveLines(AsyncResponseStream* response) {
   Sensor::captiveLines(response); // The outputs
-  // TODO-language "Scale" is not in the language tables yet
-  frugal_iot.captive->addNumber(response, id, "scale", String(scale, 4), "Scale", 0, 1000);
+  frugal_iot.captive->addNumber(response, id, "scale", String(scale, 4), T->Scale, 0, 1000);
   frugal_iot.captive->addButton(response, id, "tare", "1", T->Tare);
   frugal_iot.captive->addNumber(response, id, "calibrate", "0", T->Calibrate, 0, 100000);
 }
