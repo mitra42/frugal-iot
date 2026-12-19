@@ -143,6 +143,9 @@ Or from a terminal: `pio run -e ttgo-lora32-v21 -t upload -t monitor`
 | Heltec WiFi LoRa 32(V3) | `heltec_v3_node` | `HELTEC_V3_NODE` |
 | T-Beam | `tbeam` |  |
 | T-Beam | `tbeam_oled` | `TBEAM_OLED` |
+| ESP32S3 Dev Module | `fiot03` |  |
+
+For `fiot03`, also set **Tools > USB CDC On Boot > Enabled**, or the Serial Monitor stays empty.
 
 ## Next steps
 
