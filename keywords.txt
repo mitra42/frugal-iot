@@ -54,6 +54,7 @@ Sensor_AHT	KEYWORD1
 Sensor_AHT20	KEYWORD1
 Sensor_AHT21	KEYWORD1
 Sensor_Analog	KEYWORD1
+Sensor_Anemometer	KEYWORD1
 Sensor_BH1750	KEYWORD1
 Sensor_BME280	KEYWORD1
 Sensor_BME680	KEYWORD1
@@ -73,7 +74,9 @@ Sensor_Health	KEYWORD1
 Sensor_INA219	KEYWORD1
 Sensor_LoadCell	KEYWORD1
 Sensor_PM	KEYWORD1
+Sensor_Pulse	KEYWORD1
 Sensor_Rain	KEYWORD1
+Sensor_Rain_Tipping	KEYWORD1
 Sensor_SDS011	KEYWORD1
 Sensor_SHT	KEYWORD1
 Sensor_Soil	KEYWORD1
@@ -150,11 +153,14 @@ actInner	KEYWORD2
 add	KEYWORD2
 addBool	KEYWORD2
 addButton	KEYWORD2
+addInterval	KEYWORD2
 addNumber	KEYWORD2
 addSTARoute	KEYWORD2
 addString	KEYWORD2
+addTotal	KEYWORD2
 addUplink	KEYWORD2
 addWiFi	KEYWORD2
+addWindow	KEYWORD2
 addressAt	KEYWORD2
 advertChooseRelay	KEYWORD2
 advertDecode	KEYWORD2
@@ -168,6 +174,8 @@ answersLoop	KEYWORD2
 append	KEYWORD2
 applyConfirmations	KEYWORD2
 applyRequests	KEYWORD2
+armWakePins	KEYWORD2
+attach	KEYWORD2
 attemptMdns	KEYWORD2
 awaitConversion	KEYWORD2
 bars	KEYWORD2
@@ -236,6 +244,7 @@ debug	KEYWORD2
 delivered	KEYWORD2
 detect	KEYWORD2
 diagnose	KEYWORD2
+disarmWakePins	KEYWORD2
 discover	KEYWORD2
 dispatch	KEYWORD2
 dispatchIncomingQueued	KEYWORD2
@@ -261,6 +270,7 @@ expireChildren	KEYWORD2
 expireNodes	KEYWORD2
 externalSleepRequest	KEYWORD2
 externalWake	KEYWORD2
+findAddress	KEYWORD2
 findGatewayNode	KEYWORD2
 findIdRegister	KEYWORD2
 findQueued	KEYWORD2
@@ -369,6 +379,8 @@ path	KEYWORD2
 pauseWiFi	KEYWORD2
 periodically	KEYWORD2
 persisted	KEYWORD2
+pinWakeCount	KEYWORD2
+pinWakeFastPath	KEYWORD2
 ping	KEYWORD2
 pinsPowerDown	KEYWORD2
 pinsPowerUp	KEYWORD2
@@ -390,6 +402,7 @@ processReceivedPacket	KEYWORD2
 provision	KEYWORD2
 publish	KEYWORD2
 publishRoute	KEYWORD2
+pulse	KEYWORD2
 putBack	KEYWORD2
 queueDownstream	KEYWORD2
 queueFromCaptive	KEYWORD2
@@ -437,7 +450,9 @@ rescan	KEYWORD2
 rescanIfEmpty	KEYWORD2
 resolveUnbound	KEYWORD2
 responseBuffer	KEYWORD2
+restartWindow	KEYWORD2
 restoreBaud	KEYWORD2
+resyncLevel	KEYWORD2
 retryUnsent	KEYWORD2
 rmdir	KEYWORD2
 room	KEYWORD2
@@ -445,6 +460,7 @@ routeAdvert	KEYWORD2
 rowText	KEYWORD2
 rows	KEYWORD2
 rssi_to_bars	KEYWORD2
+rtc_next	KEYWORD2
 runJob	KEYWORD2
 scan	KEYWORD2
 scanOne	KEYWORD2
@@ -548,9 +564,13 @@ visit	KEYWORD2
 wake	KEYWORD2
 wakeModule	KEYWORD2
 wakeNow	KEYWORD2
+wakeOnPin	KEYWORD2
+wakePinSetup	KEYWORD2
 wantSearch	KEYWORD2
 wireFrom	KEYWORD2
 wireTo	KEYWORD2
+wokeByPin	KEYWORD2
+wokeByPins	KEYWORD2
 writeBit	KEYWORD2
 writeConfig	KEYWORD2
 writeConfigToFS	KEYWORD2

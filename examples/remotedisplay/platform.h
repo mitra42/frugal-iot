@@ -74,6 +74,27 @@
   // #define ACTUATOR_OLED_DEBUG // Still debugging this one
 #endif // ARDUINO_LOLIN_C3_MINI
 
+// [env:fiot02] - Tools > Board: ESP32C3 Dev Module
+#if defined(ARDUINO_ESP32C3_DEV) || defined(FIOT02)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
+  #define SYSTEM_OTA_SUFFIX "fiot02"
+  #define ARDUINO_FIOT02 // this board - see _settings.h
+  #define ARDUINO_USB_MODE 1 // native USB on the USB-C, no USB-UART chip
+  #if !ARDUINO_USB_CDC_ON_BOOT // Serial = USB
+    #error "Set Tools > USB CDC On Boot > Enabled - this board has no USB-serial chip, so without it the Serial Monitor stays empty"
+  #endif
+  #define OLED_WIRE Wire
+  #define OLED_SDA 6 // J2 pin 2 - the board's I2C, shared with any sensors. Defining OLED_SDA also defines ACTUATOR_OLED_WANT
+  #define OLED_SCL 7 // J2 pin 3
+  #define OLED_RST_X -1 // no reset pin on the shield's connector
+  #define ACTUATOR_OLED_IS_SSD1306
+  #define ACTUATOR_OLED_WIDTH 128
+  #define ACTUATOR_OLED_HEIGHT 64
+#endif // ARDUINO_ESP32C3_DEV
+
 // [env:d1_mini_pro] - Tools > Board: LOLIN(WEMOS) D1 mini Pro
 #if defined(ARDUINO_ESP8266_WEMOS_D1MINIPRO) || defined(D1_MINI_PRO)
   #define FRUGAL_IOT_BOARD_CONFIGURED
@@ -117,7 +138,7 @@
 #define FRUGAL_IOT_SECRETS_CHECKED // Tells _settings.h not to include it again
 
 #ifndef FRUGAL_IOT_BOARD_CONFIGURED
-  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: LOLIN C3 Pico / LOLIN S2 Mini / NodeMCU-32S / LOLIN C3 Mini / LOLIN(WEMOS) D1 mini Pro / LOLIN(WEMOS) D1 R2 & mini / Heltec WiFi LoRa 32(V3)"
+  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: LOLIN C3 Pico / LOLIN S2 Mini / NodeMCU-32S / LOLIN C3 Mini / ESP32C3 Dev Module / LOLIN(WEMOS) D1 mini Pro / LOLIN(WEMOS) D1 R2 & mini / Heltec WiFi LoRa 32(V3)"
 #endif
 
 #endif // PLATFORM_H

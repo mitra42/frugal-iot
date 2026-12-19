@@ -120,8 +120,8 @@
   #if !ARDUINO_USB_CDC_ON_BOOT // Serial = USB
     #error "Set Tools > USB CDC On Boot > Enabled - this board has no USB-serial chip, so without it the Serial Monitor stays empty"
   #endif
-  // #define SENSOR_DS18B20_PIN 0 // SENS1, J2 pin 6, 4.7k pull-up (R18) fitted
-  // #define SENSOR_SOIL_PIN 1 // SENS2, J2 pin 9, 100nF filter (C12) fitted
+  #define SENSOR_DS18B20_PIN 0 // SENS1, J2 pin 6, 4.7k pull-up (R18) fitted
+  #define SENSOR_SOIL_PIN 1 // SENS2, J2 pin 9, 100nF filter (C12) fitted
   // #define SENSOR_RAIN_PIN 1 // testing
   #define SENSOR_SOILMODBUS_WANT
 #endif // FIOT02
