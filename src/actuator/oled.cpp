@@ -76,15 +76,21 @@ void Actuator_OLED::setup() {
       const bool ok = display.begin(0, false); // i2caddr ignored on SPI; reset handled by the rst pin
     #else
       wire->begin(OLED_SDA, OLED_SCL);
-      const bool ok = display.begin(ACTUATOR_OLED_I2C_ADDRESS);
+      address = findAddress();
+      static const uint8_t addresses[] = ACTUATOR_OLED_I2C_ADDRESSES;
+      const bool ok = display.begin(address ? address : addresses[0]) && address; // begin() anyway - see the SSD1306 case
     #endif
     if (!ok) {
       setupFailed();
     }
   #elif defined(ACTUATOR_OLED_IS_SSD1306) || defined(OLED_IS_HW675)
     wire->begin(OLED_SDA, OLED_SCL); // Note that on ARDUINO_TTGO_LoRa32_V1, this is NOT the hardware I2C pins on ESP32
+    address = findAddress();
+    static const uint8_t addresses[] = ACTUATOR_OLED_I2C_ADDRESSES;
+    // begin() even when nothing answered, at the first candidate: it allocates the buffer every control
+    // draws into, so skipping it would crash them rather than leave a blank panel.
     // ALso worth trying SSD1306_EXTERNALVCC to see if get better contrast but on some OLEDs (HW675) just blanks it
-    if(!display.begin(SSD1306_SWITCHCAPVCC, 0x3c, false, false)) { // Address 0x3C for 128x32 (also seems to be for 128x64 and C3_OLED_72x40)
+    if (!display.begin(SSD1306_SWITCHCAPVCC, address ? address : addresses[0], false, false) || !address) {
       setupFailed();
     } else {
       #if defined(OLED_IS_HW675) // Untested on regular SSD1306
@@ -123,6 +129,39 @@ void Actuator_OLED::setup() {
   #endif
   display.display();
 }
+
+/* The address of the panel - see ACTUATOR_OLED_I2C_ADDRESS in oled.h. A zero length write, which the
+ * ESP32 core logs only at log_v, so an empty candidate costs no error line. Not System_I2C_Bus::ack():
+ * that bus is begun on I2C_SDA/I2C_SCL, and a built-in panel is often on its own pins and Wire1.
+ */
+#if !(defined(ACTUATOR_OLED_IS_SSD1327) && defined(ACTUATOR_OLED_SPI_CS)) // No address on SPI
+uint8_t Actuator_OLED::findAddress() {
+  static const uint8_t addresses[] = ACTUATOR_OLED_I2C_ADDRESSES;
+  uint8_t found = 0;
+  for (const uint8_t a : addresses) {
+    if (!found) {
+      wire->beginTransmission(a);
+      if (wire->endTransmission() == 0) {
+        found = a;
+      }
+    }
+  }
+  if (!found) {
+    Serial.print(id); Serial.print(F(": no display found at"));
+    for (const uint8_t a : addresses) {
+      Serial.print(F(" 0x")); Serial.print(a, HEX);
+    }
+    Serial.print(F(" on SDA=")); Serial.print(OLED_SDA); Serial.print(F(" SCL=")); Serial.print(OLED_SCL);
+    Serial.println(F(" - check wiring, power and the address jumper"));
+  }
+  #ifdef ACTUATOR_OLED_DEBUG
+    if (found) {
+      Serial.print(id); Serial.print(F(": display at 0x")); Serial.println(found, HEX);
+    }
+  #endif
+  return found;
+}
+#endif // not SPI
 
 // Two functions useful for debugging when cannot use Serial
 void Actuator_OLED::debug(const bool clear, const uint row, const char* s) {

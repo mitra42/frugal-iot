@@ -2375,6 +2375,18 @@ to key a board `#elif` on - chip, interface and pins all come from build flags i
 Omitting `ACTUATOR_OLED_SPI_CS` selects the I2C form instead, and size defaults to the SSD1327's
 native 128x128.
 
+An external I2C SSD1306 is the same idea - see `s2_mini_oled` in `examples/loadcell` and `fiot02`
+in `examples/remotedisplay` (a Wemos/LOLIN OLED 0.96 shield, whose SSD1315 runs on the SSD1306
+driver).
+
+**The I2C address is found, as for `Sensor_SHT` and `Sensor_BMx280`:** with
+`ACTUATOR_OLED_I2C_ADDRESS` undefined, `setup()` tries 0x3C then 0x3D (that shield has a jumper for
+either); defined, only that address is tried. Nothing answering is reported at setup, because the
+Adafruit driver's `begin()` never checks for an ACK - before the scan, a wrong address "succeeded"
+and showed only as `i2c_master_transmit failed: ESP_ERR_INVALID_STATE` (a NACK, on the ESP-IDF 5
+driver) on every redraw, and a blank panel. `begin()` is still called then, at the first candidate,
+because it allocates the buffer every control draws into.
+
 **There is deliberately no default chip.** Every board either names one in its `#elif` in
 `oled.h` or has one in its build flags; anything else stops at `#error have not defined OLED
 chip driver`. For the same reason every place the two chips diverge - the driver include, the
@@ -2648,7 +2660,7 @@ lib_deps =
     adafruit/Adafruit SSD1306@^2.5.0
     adafruit/Adafruit GFX Library@^1.10.13
 build_flags =
-    -D SYSTEM_LORAMESHER_FREQUENCY=915.0F  ; 868.0F Europe, 433.0F Asia
+    -D SYSTEM_LORAMESHER_FREQUENCY=915.0F  ; 868.0F Europe, 866.0F India, 922.0F SE Asia/Japan (433.0F needs a 433 MHz radio)
 ```
 
 See `examples/network/` - its ordinary envs serve as gateway or node, found at runtime.
