@@ -138,6 +138,23 @@
   #error have not defined OLED colours for this chip
 #endif
 
+/* I2C address - as Sensor_SHT and Sensor_BMx280, found rather than assumed.
+ *
+ *   ACTUATOR_OLED_I2C_ADDRESS undefined - setup() tries 0x3C, then 0x3D, and uses the first that ACKs
+ *   ACTUATOR_OLED_I2C_ADDRESS defined   - ONLY that address is tried, and nothing there is an error
+ *
+ * Built-in displays are 0x3C, but an external panel may have an address jumper - the Wemos/LOLIN
+ * OLED 0.96 shield is 0x3C or 0x3D. The check matters because the Adafruit driver's begin() does not
+ * look for an ACK: a wrong address used to "succeed", and show only as "i2c_master_transmit failed:
+ * ESP_ERR_INVALID_STATE" (a NACK, on the ESP-IDF 5 driver) on every redraw, and a blank panel.
+ * Pin the address once a board is known, so a mis-set jumper is reported rather than silently working.
+ */
+#ifdef ACTUATOR_OLED_I2C_ADDRESS
+  #define ACTUATOR_OLED_I2C_ADDRESSES { ACTUATOR_OLED_I2C_ADDRESS }
+#else
+  #define ACTUATOR_OLED_I2C_ADDRESSES { 0x3C, 0x3D }
+#endif
+
 // Default offsets to 0 for boards without a pixel offset; adding 0 compiles away.
 #ifndef ACTUATOR_OLED_OFFSET_X
   #define ACTUATOR_OLED_OFFSET_X 0
@@ -216,7 +233,9 @@ class Actuator_OLED : public System_Base {
     void debug(const bool clear, const uint row, const char* s);
     void debug(const bool clear, const uint row, const uint n);
     void printUTF8(const char* s); // print() for text that may hold e.g. "°" - see oledGlyphs in oled.cpp
+    uint8_t address = 0; // The I2C address found in setup(); 0 if nothing answered, or on SPI
   protected:
+    uint8_t findAddress(); // First of ACTUATOR_OLED_I2C_ADDRESSES that ACKs on wire, else 0
     void drawXbox(const int16_t x0, const int16_t y0, const int16_t x1, const int16_t y1, const uint16_t color);
     TwoWire* wire;
 };

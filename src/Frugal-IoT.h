@@ -52,6 +52,9 @@
 #include "sensor/sds011.h" // ESP32 only - compiles to nothing elsewhere
 #include "sensor/hm3301.h"
 #include "sensor/rain.h"
+#include "sensor/pulse.h" // Base class for the two below
+#include "sensor/raintipping.h"
+#include "sensor/anemometer.h"
 
 //TO-ADD-CONTROL
 #include "control/control.h"
