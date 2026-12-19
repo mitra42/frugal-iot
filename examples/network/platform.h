@@ -20,7 +20,7 @@
 #define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
 #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only
 // #define SYSTEM_MDNS_DEBUG
-#define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia; Note there are country specific laws as to what this needs to be
+#define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
 // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
 // #define SYSTEM_TIME_ZONE "AEST-10AEDT,M10.1.0,M4.1.0/3" // For the display's clock; or use the portal's "Set time from browser"
 // #define CONTROL_OLED_NETWORK_DOWN_MS 45000 // How long a link hears nothing before it shows DOWN
@@ -110,6 +110,17 @@
   #define SYSTEM_OTA_SUFFIX "tbeam_oled"
 #endif // TBEAM_OLED
 
+// [env:fiot03] - Tools > Board: ESP32S3 Dev Module
+#if defined(ARDUINO_ESP32S3_DEV) || defined(FIOT03)
+  #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_OTA_SUFFIX "fiot03"
+  #define ARDUINO_FIOT03 // Frugal-IoT LoRa board V0.3 - see _settings.h; LoRa pins in system/loramesher.cpp
+  #define ARDUINO_USB_MODE 1 // native USB on the USB-C, no USB-UART chip
+  #if !ARDUINO_USB_CDC_ON_BOOT // Serial = USB
+    #error "Set Tools > USB CDC On Boot > Enabled - this board has no USB-serial chip, so without it the Serial Monitor stays empty"
+  #endif
+#endif // ARDUINO_ESP32S3_DEV
+
 // Your enrolment secret, if you made platform-secrets-local.h (see README.md). Never commit it.
 #if __has_include("platform-secrets-local.h")
   #include "platform-secrets-local.h"
@@ -117,7 +128,7 @@
 #define FRUGAL_IOT_SECRETS_CHECKED // Tells _settings.h not to include it again
 
 #ifndef FRUGAL_IOT_BOARD_CONFIGURED
-  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: TTGO LoRa32-OLED, with Board Revision = TTGO LoRa32 V2.1 (1.6.1) / LilyGo T3-S3 / Heltec WiFi LoRa 32(V3) / T-Beam"
+  #error "This board has no settings in platform.h. Under Tools > Board, select one of the boards this example supports, or add a section for yours to its platformio.ini and re-run scripts/generate_platform_h.py. Supported here: TTGO LoRa32-OLED, with Board Revision = TTGO LoRa32 V2.1 (1.6.1) / LilyGo T3-S3 / Heltec WiFi LoRa 32(V3) / T-Beam / ESP32S3 Dev Module"
 #endif
 
 #endif // PLATFORM_H
