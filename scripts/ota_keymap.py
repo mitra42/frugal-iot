@@ -34,6 +34,12 @@ SUFFIX_RE = re.compile(r'SYSTEM_OTA_SUFFIX="([^"]*)"')
 NO_OTA = {
     "sonoff/r2": "1MB flash - the code is more than half of it, so there is no room for a second app slot",
 }
+# Example directories that are workspaces, not examples: never mapped, so never built for OTA.
+# examples/temp is whatever was being tried last, and is gitignored - so a binary built from it
+# cannot be reproduced, and a node on a temp_* key would be updated to something irrelevant to it.
+WORKSPACES = {
+    "temp": "scratch workspace, gitignored - its content changes with whatever is being tried",
+}
 
 
 def reexec_under_platformio(script=None):
@@ -71,7 +77,8 @@ def scan(examples_dir):
     """
     examples_dir = os.path.abspath(examples_dir)
     return scan_projects([os.path.join(examples_dir, name)
-                          for name in sorted(os.listdir(examples_dir))])
+                          for name in sorted(os.listdir(examples_dir))
+                          if name not in WORKSPACES])
 
 
 def scan_projects(project_dirs, lint_names=True):
@@ -160,7 +167,7 @@ def main():
     if args.json:
         import json
         json.dump({"keymap": {k: list(v) for k, v in keymap.items()},
-                   "problems": problems}, sys.stdout)
+                   "problems": problems, "workspaces": sorted(WORKSPACES)}, sys.stdout)
         sys.stdout.write("\n")
     elif args.problems:
         for problem in problems:
