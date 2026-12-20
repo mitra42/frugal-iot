@@ -6,8 +6,9 @@
  * weather-station anemometers. Check yours, or calibrate it (see sensor/pulse.h).
  *
  * Output:
- *   speed - m/s, the mean over each SENSOR_ANEMOMETER_WINDOW_MS (3s is the WMO gust). Published as
- *           each window ends, so in a sleeping mode set the wake time longer than the window.
+ *   speed - m/s, the mean over one SENSOR_ANEMOMETER_WINDOW_MS (3s is the WMO gust) each cycle, starting
+ *           at the periodic read. Published as it ends, so in a sleeping mode set the wake time longer
+ *           than the window.
  *
  * Configuration: SENSOR_ANEMOMETER_SCALE, SENSOR_ANEMOMETER_GAP_MS, SENSOR_ANEMOMETER_WINDOW_MS, SENSOR_PULSE_DEBUG
  */

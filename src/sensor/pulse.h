@@ -26,9 +26,10 @@
  *   addInterval() - b. rate from the interval: scale / interval, per `per_ms` (3600000 = per hour).
  *                   Decays once a pulse is overdue - the time since the last one is used when it is
  *                   longer than the interval - and is 0 after timeout_ms with none.
- *   addWindow()   - c. rate over a window of window_ms: pulses in it * scale, per per_ms. A window
- *                   is published when it ends, and restarts after every sleep, as pulses during a
- *                   sleep are not counted without `wake`.
+ *   addWindow()   - c. rate over a window of window_ms: pulses in it * scale, per per_ms. One window
+ *                   per cycle: it opens at the periodic read and is published once, when it ends. A
+ *                   sleep before then drops it, as pulses during a sleep are not counted without
+ *                   `wake` - so in a sleeping mode set the wake time longer than window_ms.
  *
  * Calibration (captive portal, or set/<id>/...):
  *   scale      - units per pulse, directly
@@ -71,6 +72,7 @@ class Sensor_Pulse : public Sensor {
     unsigned long window_ms = 0;
     unsigned long windowStart = 0; // millis()
     uint32_t windowStartCount = 0;
+    bool windowOpen = false; // from the periodic read until loop() publishes it, or a sleep drops it
     void addTotal(const char* leaf, const char* name, uint8_t width, float min, float max, const char* color);
     void addInterval(const char* leaf, const char* name, uint8_t width, float min, float max, const char* color,
       unsigned long per_ms, unsigned long timeout_ms);
@@ -78,9 +80,9 @@ class Sensor_Pulse : public Sensor {
       unsigned long per_ms, unsigned long window_ms);
     uint32_t count(); // pulses since power on
     void setup() override;
-    void loop() override; // windows
-    void recover() override; // restart the window
-    void readValidateConvertSet() override; // total and interval, each cycle
+    void loop() override; // publishes the window when it ends
+    void recover() override; // drops a window the sleep cut short
+    void readValidateConvertSet() override; // total and interval, and opens the window, each cycle
     void dispatch(System_Message &msg) override;
     void captiveLines(AsyncResponseStream* response) override;
   private:
@@ -98,7 +100,7 @@ class Sensor_Pulse : public Sensor {
     #endif
     void pulse(uint32_t now);
     static void isr(void* arg);
-    void restartWindow();
+    void startWindow();
 };
 
 #endif // SENSOR_PULSE_H

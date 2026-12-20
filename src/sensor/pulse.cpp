@@ -124,12 +124,12 @@ void Sensor_Pulse::wakePinSetup(const uint8_t p) {
 }
 
 // Normal setup: reads scale and tare from the FS, attaches the interrupt if the wake path did not.
+// The first window opens at the first periodic read, straight after this.
 void Sensor_Pulse::setup() {
   Sensor::setup(); // powerUp(), readConfigFromFS() - scale and tarecount
   if (!attached) { // Not registered for wake, or ESP8266 - nothing called wakePinSetup()
     attach();
   }
-  restartWindow();
 }
 
 // Only `words` and the constructor's fields - this may run before setup(), see System_Base::wakePinSetup()
@@ -150,21 +150,22 @@ void Sensor_Pulse::attach() {
   #endif
 }
 
-// Start a new window for the window output from now and the current count.
-void Sensor_Pulse::restartWindow() {
+// Open this cycle's window for the window output, from now and the current count.
+void Sensor_Pulse::startWindow() {
   windowStart = millis();
   windowStartCount = count();
+  windowOpen = true;
 }
 
-// After a light sleep: re-align the ISR's clock and pin level, and drop the window that spanned the sleep.
+// After a light sleep: re-align the ISR's clock and pin level, and drop a window the sleep cut short.
 void Sensor_Pulse::recover() {
   Sensor::recover();
   clockOffset = frugal_iot.powercontroller->sleepSafeMillis() - millis();
   resyncLevel();
-  restartWindow(); // Pulses during the sleep were not counted unless woken for, so a window spanning it would read low
+  windowOpen = false; // Pulses during the sleep were not counted unless woken for, so it would read low; the next periodic read opens a new one
 }
 
-// Every pass: keeps the ISR's clock and pin level current, and publishes the window output when a window ends.
+// Every pass: keeps the ISR's clock and pin level current, and publishes the window output once, when it ends.
 void Sensor_Pulse::loop() {
   // Every pass, so the ISR's clock follows an NTP step within 10ms
   clockOffset = frugal_iot.powercontroller->sleepSafeMillis() - millis();
@@ -186,7 +187,7 @@ void Sensor_Pulse::loop() {
         (unsigned long)words[W_INTERVAL]);
     }
   #endif
-  if (window) {
+  if (window && windowOpen) {
     const unsigned long elapsed = millis() - windowStart;
     if (elapsed >= window_ms) {
       const uint32_t c = count();
@@ -194,13 +195,13 @@ void Sensor_Pulse::loop() {
       #ifdef SENSOR_PULSE_DEBUG
         Serial.printf("%s window: %lu pulses in %lu ms\n", id, (unsigned long)(c - windowStartCount), elapsed);
       #endif
-      windowStart += elapsed;
-      windowStartCount = c;
+      windowOpen = false; // Until the next periodic read - one message per cycle, not one per window
     }
   }
 }
 
-// Each periodic read: sets total from the count, and interval (rate) from the last gap, decaying if overdue.
+// Each periodic read: sets total from the count, interval (rate) from the last gap, decaying if overdue,
+// and opens the window, which loop() publishes when it ends.
 void Sensor_Pulse::readValidateConvertSet() {
   const uint32_t c = count();
   if (total) {
@@ -216,6 +217,9 @@ void Sensor_Pulse::readValidateConvertSet() {
       }
     }
     interval->set(rate);
+  }
+  if (window) {
+    startWindow();
   }
   #ifdef SENSOR_PULSE_DEBUG
     Serial.printf("%s count %lu interval %lu scale %f\n", id, (unsigned long)c, (unsigned long)words[W_INTERVAL], scale);

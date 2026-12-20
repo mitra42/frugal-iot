@@ -14,8 +14,8 @@
  */
 Sensor_Anemometer::Sensor_Anemometer(const char* const id, const char* const name, const uint8_t pin, const bool retain)
 : Sensor_Pulse(id, name, pin, LOW, SENSOR_ANEMOMETER_GAP_MS, SENSOR_ANEMOMETER_SCALE, false, retain) {
-  // "speed": pulses counted in each SENSOR_ANEMOMETER_WINDOW_MS, as pulses per second (per 1000 ms), times the scale.
-  // Published as each window ends, from Sensor_Pulse::loop() - not on the periodic read.
+  // "speed": pulses counted in one SENSOR_ANEMOMETER_WINDOW_MS each cycle, as pulses per second (per 1000 ms), times the scale.
+  // The window opens at the periodic read, and Sensor_Pulse::loop() publishes it once, when it ends.
   addWindow("speed", "Wind speed", 1, DEFAULT_anemometer_speed_min, DEFAULT_anemometer_speed_max, DEFAULT_anemometer_speed_color,
     1000, SENSOR_ANEMOMETER_WINDOW_MS);
   window->unit = "m/s";
