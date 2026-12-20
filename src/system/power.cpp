@@ -77,7 +77,9 @@
 #endif
 //#define SYSTEM_POWER_LOW_MS 10000
 #ifndef SYSTEM_POWER_LOW_MS
-  #define SYSTEM_POWER_LOW_MS (60 * 60 * 1000) // Presume solar - lets go for 1 hour intervals - TODO-194 try longer or shorter levels
+  // Presume solar. 15 min, not an hour, so a node does not lose up to an hour of the morning once the panel
+  // is charging - a check is a boot and an ADC read, small next to the deep sleep current between them
+  #define SYSTEM_POWER_LOW_MS (15 * 60 * 1000) // TODO-194 try longer or shorter levels
 #endif
 
 #ifndef SYSTEM_POWER_LOCK_WAIT_MS
@@ -556,7 +558,7 @@ void System_Power::checkLevel() {
     #ifdef SYSTEM_POWER_LOW_MV
       if ( (vv > SYSTEM_POWER_BAD_READING_MV) && (vv < SYSTEM_POWER_LOW_MV)) {
         Serial.print(vv); Serial.println("mv low voltage going go sleep");
-        // options here could be .... send readings, but with long gaps; just deep sleep now for longer time (so e.g. check every 60 mins for power back)
+        // options here could be .... send readings, but with long gaps; just deep sleep now for longer time (SYSTEM_POWER_LOW_MS, then check for power back)
         /* NO prepare() here, deliberately - do not "fix" this.
          *
          * checkLevel() exists to get to deep sleep FAST when the battery is low, before the rail
