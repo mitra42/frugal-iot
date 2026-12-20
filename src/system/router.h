@@ -68,7 +68,7 @@ struct System_RouterNode {
     return (nodeid == id) || (std::find(relayed.begin(), relayed.end(), id) != relayed.end());
   }
   // What was last told to this node in a "route" frame (see System_Router::loop), so a change is
-  // sent once. Empty means "not told yet". Main task only.
+  // sent once. Empty means "not told yet". Under routerLock, as subscribeFrom clears it on any task.
   String routeTold;
   // millis() of the last send down to it that failed, 0 if the last one got through - see
   // sendDownstreamQueued. Main task only.

@@ -178,6 +178,9 @@ void System_Router::subscribeFrom(const uint64_t from, const String& topicPath) 
       Node* node = nodeAt(from);
       node->lastHeard = millis();
       node->resubscribeAsked = false;
+      // A node sends its subscriptions after a restart or a change of gateway, either of which loses
+      // what we told it - so tell it the route again, from loop()
+      node->routeTold = String();
       bool known = false;
       for (const Subscription& sub : subscriptions) {
         if ((sub.node == node) && (sub.topicPath == topicPath)) {
@@ -242,9 +245,9 @@ void System_Router::forgetNode(const uint64_t address) { // Main task
     node = nodeAt(address);
     subscriptions.remove_if([node](const Subscription& sub) { return sub.node == node; });
     resubscribePending.remove(node);
+    node->routeTold = String(); // If it comes back, tell it again
   }
   downstream.remove_if([node](const Downstream& m) { return m.node == node; });
-  node->routeTold = String(); // If it comes back, tell it again
   // Release its node ids, so /status stops listing them. A node that has moved has already been
   // taken by its new address (relayPermitted); one that comes back claims its own again with its
   // first message. Main task, as relayPermitted reads them on any task -
@@ -259,14 +262,14 @@ void System_Router::forgetNode(const uint64_t address) { // Main task
 }
 
 // Act on what the receive path asked for, and send what is waiting
-/* Tell nodes below our own cost to the broker, in a "route" frame, whenever it changes - and when a
- * node first subscribes. Their uplink's cost is their link's plus this. The payload is
- * "<cost> <hops> <nodeid>": hops and our nodeid are for display (frugal_iot/hops, frugal_iot/uplink),
- * and also sent on a change. A node on older firmware reads it with toInt(), which stops at the first
- * space, so it still gets the cost. Sent at once on a change,
- * which is what lets a node below drop a route that has gone before we could pick it as ours (rule
- * 33 in docs/MESSAGE_ROUTING.md). On mDNS a peer that does not go up through us
- * is told too, and ignores it (rule 37).
+/* Tell nodes below our own cost to the broker, in a "route" frame, whenever it changes - and after
+ * any subscription from the node (subscribeFrom), as one comes after it restarts or changes gateway.
+ * Their uplink's cost is their link's plus this. The payload is "<cost> <hops> <nodeid>": hops and our
+ * nodeid are for display (frugal_iot/hops, frugal_iot/uplink), and also sent on a change. A node on
+ * older firmware reads it with toInt(), which stops at the first space, so it still gets the cost.
+ * Sent at once on a change, which is what lets a node below drop a route that has gone before we
+ * could pick it as ours (rule 33 in docs/MESSAGE_ROUTING.md). On mDNS a peer that does not go up
+ * through us is told too, and ignores it (rule 37).
  * Only to nodes with a subscription - every live node has at least its set/# - so a node that has
  * gone (forgetNode) is not sent to forever.
  */
