@@ -84,8 +84,10 @@
 #endif
 /* Share of airtime a node may transmit. LoRaMesher's own default is 1%, which with a 100-slot
  * superframe gives a node one TX slot a superframe (~1 minute) - too few for a node's readings. 5% is
- * fine at 915MHz and 433MHz; at 868MHz (Europe) 1% is the legal limit, so the examples' platformio.ini
- * carry a commented-out -D LORA_DUTY_CYCLE=0.01f to uncomment there. It appears to be the network
+ * fine at 915MHz (US, Australia) and 866MHz (India). At 868MHz (Europe) and 922MHz (AS923, most of SE
+ * Asia) about 1% is the legal limit - Japan is stricter, requiring listen-before-talk, which LoRaMesher
+ * does not do - so the examples' platformio.ini carry a commented-out -D LORA_DUTY_CYCLE=0.01f, next to
+ * the frequency, to uncomment there. 433MHz in Europe is limited to 10%. It appears to be the network
  * manager's (normally the gateway's) value that shapes the superframe for the whole mesh: raising it
  * on the gateway alone gave the nodes more TX slots.
  */

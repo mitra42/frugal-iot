@@ -2664,6 +2664,7 @@ lib_deps =
     adafruit/Adafruit GFX Library@^1.10.13
 build_flags =
     -D SYSTEM_LORAMESHER_FREQUENCY=915.0F  ; 868.0F Europe, 866.0F India, 922.0F SE Asia/Japan (433.0F needs a 433 MHz radio)
+    ;-D LORA_DUTY_CYCLE=0.01f ; Uncomment for 868.0F (Europe) or 922.0F (SE Asia), legally limited to about 1% of airtime (Japan stricter). Default 5% - see loramesher.cpp
 ```
 
 See `examples/network/` - its ordinary envs serve as gateway or node, found at runtime.
