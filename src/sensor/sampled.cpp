@@ -47,6 +47,13 @@ bool Sensor_Sampled::readMedian(int &result) {
         j--;
       }
       buf[j] = raw;
+      #ifdef SENSOR_SAMPLED_DEBUG
+        Serial.print(F("=")); Serial.print(raw); // After whatever readRaw() printed, e.g. HC-SR04's us
+      #endif
+    } else {
+      #ifdef SENSOR_SAMPLED_DEBUG
+        Serial.print(F("=bad")); // Not raw - readRaw() need not have set it
+      #endif
     }
     reads++;
   }
