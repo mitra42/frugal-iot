@@ -77,6 +77,7 @@ void IO::wireTo(IO* io) {
 }
 void IO::send(const System_Priority priority) { // priority defaults to PRIORITY_URGENT
   frugal_iot.messages->send(path(), StringValue(), MQTT_RETAIN, MQTT_QOS_ATLEAST1, priority);
+  sent = true;
 }
 /* See io.h. The filesystem test is the point of this: a value that is only in RAM looks exactly
  * like one that will come back after a reboot, and on a node in a field that difference is most
@@ -123,7 +124,16 @@ void IO::statusLines(Print* out, bool full) {
 }
 
 void IO::discover() { // Descriptions go behind any reading - rule 10
-  send(PRIORITY_BACKGROUND);
+  /* Send the value only if nothing has since boot. It used to be sent unconditionally, so on LoRa
+   * every reading went out twice - once from the read, once from here. It is still needed when:
+   * - a reading equals the initial value (e.g. rain 0.0), so set() sent nothing;
+   * - the server holds a retained value from before the restart;
+   * - an IN (threshold, setting) - nothing else ever sends those.
+   * "sent" means queued, not delivered, so this no longer backs up a message the queue dropped.
+   */
+  if (!sent) {
+    send(PRIORITY_BACKGROUND);
+  }
   if (wireable) {
     frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "wired"), wiredPath, MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
@@ -775,6 +785,7 @@ void OUTtext::set(const String newvalue) {
 void OUTbool::send(const System_Priority priority) { // priority defaults to PRIORITY_URGENT
   // String(value) will send 0 or 1, while StringValue() would send "true" or "false"
   frugal_iot.messages->send(path(), String(value), MQTT_RETAIN, MQTT_QOS_ATLEAST1, priority);
+  sent = true;
 }
 void OUTbool::set(const bool newvalue) {
   if (changed(newvalue, value)) {

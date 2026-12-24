@@ -28,6 +28,9 @@ class IO {
     const char* unit = nullptr;
     bool const wireable; // True if can wire this to/from others - note this flag is on the control, not on the sensor or actuator
     String wiredPath; // Topic also listening|sending to when wired
+    // Value has been queued by send() since boot, so discover() need not send it again. Echoes of a
+    // set/ (System_Message::maybeEcho) do not set it, so discover() may still send those once.
+    bool sent = false;
     IO();
     IO(const char * const sensorId, const char * const id, const String name, char const *color, const bool w = true);
     // Virtual only because the hierarchy is polymorphic and something deletes through an IO

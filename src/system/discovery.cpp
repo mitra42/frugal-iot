@@ -34,8 +34,13 @@ System_Discovery::System_Discovery()
 { }
 
 void System_Discovery::quickAdvertise() {
-    // Don't RETAIN as other nodes also broadcasting to same topic. BACKGROUND: behind any reading - rule 10
-    frugal_iot.messages->send(projectTopic, frugal_iot.nodeid, MQTT_DONT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
+    // Don't RETAIN as other nodes also broadcasting to same topic.
+    // The first after a restart is URGENT, so the server learns of the node before the descriptions,
+    // which on LoRa can take minutes to drain. Later ones, and any after a deep-sleep wake (which sets
+    // doneFullAdvertise), are BACKGROUND: behind any reading - rule 10
+    const System_Priority priority = (announced || doneFullAdvertise) ? PRIORITY_BACKGROUND : PRIORITY_URGENT;
+    announced = true;
+    frugal_iot.messages->send(projectTopic, frugal_iot.nodeid, MQTT_DONT_RETAIN, MQTT_QOS_ATLEAST1, priority);
 }
 
 // Whether there is an active uplink for sendOutgoingQueued() to send on - the same test
