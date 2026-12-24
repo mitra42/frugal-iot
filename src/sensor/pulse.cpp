@@ -17,7 +17,7 @@
 // Claims three RTC words (RAM if none left) for the count, so it survives deep sleep, and registers the pin to wake the node if `wake`.
 Sensor_Pulse::Sensor_Pulse(const char* const id, const char* const name, const uint8_t pin, const uint8_t activeLevel,
   const uint16_t minGapMs, const float scale, const bool wake, const bool retain)
-: Sensor(id, name, retain), pin(pin), activeLevel(activeLevel), minGapMs(minGapMs), scale(scale),
+: Sensor(id, name, retain), pin(pin), activeLevel(activeLevel), minGapMs(minGapMs), wakes(wake), scale(scale),
   lastLevel(!activeLevel) {
   // Both here, not in setup(): after a deep sleep wokeByPin() is called before setup() - see System_Base
   const uint8_t i = frugal_iot.powercontroller->rtc_next(3);
@@ -121,6 +121,9 @@ uint32_t Sensor_Pulse::count() {
 void Sensor_Pulse::wakePinSetup(const uint8_t p) {
   (void)p;
   attach();
+  #ifdef SENSOR_PULSE_DEBUG
+    attachMs = millis(); // printed from loop() - a USB Serial is not up this soon after a wake
+  #endif
 }
 
 // Normal setup: reads scale and tare from the FS, attaches the interrupt if the wake path did not.
@@ -129,6 +132,9 @@ void Sensor_Pulse::setup() {
   Sensor::setup(); // powerUp(), readConfigFromFS() - scale and tarecount
   if (!attached) { // Not registered for wake, or ESP8266 - nothing called wakePinSetup()
     attach();
+    #ifdef SENSOR_PULSE_DEBUG
+      attachMs = millis();
+    #endif
   }
 }
 
@@ -145,9 +151,6 @@ void Sensor_Pulse::attach() {
   lastEdgeUs = micros();
   attachInterruptArg(digitalPinToInterrupt(pin), isr, this, CHANGE);
   attached = true;
-  #ifdef SENSOR_PULSE_DEBUG
-    attachMs = millis(); // printed from loop() - a USB Serial is not up this soon after a wake
-  #endif
 }
 
 // Open this cycle's window for the window output, from now and the current count.
@@ -157,9 +160,25 @@ void Sensor_Pulse::startWindow() {
   windowOpen = true;
 }
 
-// After a light sleep: re-align the ISR's clock and pin level, and drop a window the sleep cut short.
+// Just before a sleep. Pulses on a pin not woken for are not counted while asleep, so stop the ISR,
+// and pull the pin to the level it is at - a closed switch then draws no current through the pull-up.
+void Sensor_Pulse::prepare() {
+  Sensor::prepare();
+  #ifdef ESP32 // ESP8266 has no pull-downs (but GPIO16), so leave it as it is
+    if (!wakes && attached) {
+      detachInterrupt(digitalPinToInterrupt(pin));
+      pinMode(pin, digitalRead(pin) ? INPUT_PULLUP : INPUT_PULLDOWN);
+      attached = false;
+    }
+  #endif
+}
+
+// After a light sleep: re-attach a pin prepare() parked, re-align the ISR's clock and pin level, and drop a window the sleep cut short.
 void Sensor_Pulse::recover() {
   Sensor::recover();
+  if (!attached) {
+    attach(); // Back to its normal pull, and the ISR
+  }
   clockOffset = frugal_iot.powercontroller->sleepSafeMillis() - millis();
   resyncLevel();
   windowOpen = false; // Pulses during the sleep were not counted unless woken for, so it would read low; the next periodic read opens a new one
@@ -202,6 +221,12 @@ void Sensor_Pulse::loop() {
 
 // Each periodic read: sets total from the count, interval (rate) from the last gap, decaying if overdue,
 // and opens the window, which loop() publishes when it ends.
+// No side effects - see System_Base::okToSleep(). recover() also drops a window, for a sleep that is not asked first.
+bool Sensor_Pulse::okToSleep(const unsigned long ms, const uint16_t how) {
+  (void)ms; (void)how;
+  return !windowOpen;
+}
+
 void Sensor_Pulse::readValidateConvertSet() {
   const uint32_t c = count();
   if (total) {

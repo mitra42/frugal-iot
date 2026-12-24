@@ -10,6 +10,13 @@
  * and the node goes back to sleep - for pulses that are rare, like rain. Without it - too fast to
  * wake for each one, like wind - pulses are only counted while awake.
  *
+ * Sleep, for any subclass:
+ *   - okToSleep() refuses while a window (addWindow) is open, so a wake time shorter than the window
+ *     delays the sleep by up to window_ms rather than losing the reading.
+ *   - Without `wake`, prepare() detaches the ISR and pulls the pin towards the level it is at, so a
+ *     switch left closed (e.g. a normally-closed anemometer reed) draws nothing through the pull-up
+ *     (~73uA at 45k) while asleep. recover() puts both back. ESP32 only - ESP8266 has no pull-downs.
+ *
  * The state is three words claimed with System_Power::rtc_next(), so it survives deep sleep:
  *   count     - pulses since power on
  *   last      - time of the last pulse, sleepSafeMillis()
@@ -57,10 +64,12 @@ class Sensor_Pulse : public Sensor {
       uint16_t minGapMs, float scale, bool wake, bool retain);
     bool wokeByPin(uint8_t pin) override;
     void wakePinSetup(uint8_t pin) override; // attach() early - see System_Base
+    bool okToSleep(unsigned long ms, uint16_t how) override; // not while a window is open
   protected:
     const uint8_t pin;
     const uint8_t activeLevel;
     const uint16_t minGapMs;
+    const bool wakes; // registered with wakeOnPin() - see prepare()
     float scale;
     uint32_t tareCount = 0; // count at the last tare - persisted, see dispatch()
     OUTfloat* total = nullptr;
@@ -81,7 +90,8 @@ class Sensor_Pulse : public Sensor {
     uint32_t count(); // pulses since power on
     void setup() override;
     void loop() override; // publishes the window when it ends
-    void recover() override; // drops a window the sleep cut short
+    void prepare() override; // without wake, parks the pin - see above
+    void recover() override; // re-attaches a parked pin, drops a window the sleep cut short
     void readValidateConvertSet() override; // total and interval, and opens the window, each cycle
     void dispatch(System_Message &msg) override;
     void captiveLines(AsyncResponseStream* response) override;
