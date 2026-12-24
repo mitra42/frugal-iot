@@ -75,17 +75,20 @@ String IO::path() {
 void IO::wireTo(IO* io) {
   wireTo(frugal_iot.messages->path(io->topicTwig)); // Subscribe to the twig of the IO
 }
-void IO::send() {
-  frugal_iot.messages->send(path(), StringValue(), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+void IO::send(const System_Priority priority) { // priority defaults to PRIORITY_URGENT
+  frugal_iot.messages->send(path(), StringValue(), MQTT_RETAIN, MQTT_QOS_ATLEAST1, priority);
+  sent = true;
 }
 /* See io.h. The filesystem test is the point of this: a value that is only in RAM looks exactly
  * like one that will come back after a reboot, and on a node in a field that difference is most
  * of what you want to know.
  */
-// maybeWriteToFS() appends /value for the IO's own value, and uses the bare leaf for a parameter
+// maybeWriteToFS() appends /value for the IO's own value, and uses the bare leaf for a parameter.
+// configPath(), as the writes use - this built the pre-flat "/sht/temperature/value" path, so after
+// the flat layout (c63f5676) nothing was ever marked; caught by test/suites/test_hysteresis.
 bool IO::persisted(const char* param) {
   return frugal_iot.fs_LittleFS
-      && frugal_iot.fs_LittleFS->exists(String("/") + topicTwig + "/" + (param ? param : "value"));
+      && frugal_iot.fs_LittleFS->exists(frugal_iot.fs_LittleFS->configPath(sensorId, String(id) + "/" + (param ? param : "value")));
 }
 
 void IO::statusLine(Print* out, const char* param, const String& value, bool isPersisted, const String& defaultValue) {
@@ -120,10 +123,19 @@ void IO::statusLines(Print* out, bool full) {
   }
 }
 
-void IO::discover() {
-  send();
+void IO::discover() { // Descriptions go behind any reading - rule 10
+  /* Send the value only if nothing has since boot. It used to be sent unconditionally, so on LoRa
+   * every reading went out twice - once from the read, once from here. It is still needed when:
+   * - a reading equals the initial value (e.g. rain 0.0), so set() sent nothing;
+   * - the server holds a retained value from before the restart;
+   * - an IN (threshold, setting) - nothing else ever sends those.
+   * "sent" means queued, not delivered, so this no longer backs up a message the queue dropped.
+   */
+  if (!sent) {
+    send(PRIORITY_BACKGROUND);
+  }
   if (wireable) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "wired"), wiredPath, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "wired"), wiredPath, MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
   /* strcmp, not "color != default_color", which compared the two pointers.
    *
@@ -138,7 +150,7 @@ void IO::discover() {
    * override it" - which is about the values, not about where they are stored.
    */
   if (color && default_color && strcmp(color, default_color)) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "color"), String(color), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "color"), String(color), MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
 }
 
@@ -177,7 +189,7 @@ bool INfloat::isValid() {
 // TODO do we really need all these interconversions, it might be for something we never do 
 String INfloat::StringValue() {
   // Canonical, not String(NAN, width) - see IO_PAYLOAD_INVALID in misc.h for why that pads
-  return std::isnan(value) ? String(F(IO_PAYLOAD_INVALID)) : String(value, (int)width);
+  return std::isnan(value) ? String(F(IO_PAYLOAD_INVALID)) : StringFloat(value, width);
 }
 
 // See the note on IN::convertAndSet in io.h for when an IN has a setter at all
@@ -240,7 +252,7 @@ bool OUTfloat::boolValue() {
 String OUTfloat::StringValue() {
   // This is what goes on the wire, so the invalid form has to be exactly IO_PAYLOAD_INVALID and
   // not whatever dtostrf pads it to - see misc.h.
-  return std::isnan(value) ? String(F(IO_PAYLOAD_INVALID)) : String(value, (int)width);
+  return std::isnan(value) ? String(F(IO_PAYLOAD_INVALID)) : StringFloat(value, width);
 }
 float OUTuint16::floatValue() {
   return value;
@@ -659,19 +671,19 @@ bool INtext::convertAndSet(const String &payload) {
 
 void INfloat::discover() {
   if (min != default_min) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), String(min, (int)width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), StringFloat(min, width), MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
   if (max != default_max) { // Was "min != default_max" - compared the wrong field
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), String(max, (int)width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), StringFloat(max, width), MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
   IN::discover();
 }
 void INuint16::discover() {
   if (min != default_min) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), String(min), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), String(min), MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
   if (max != default_max) { // Was "min != default_max" - compared the wrong field
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), String(max), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), String(max), MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
   IN::discover();
 }
@@ -770,9 +782,10 @@ void OUTtext::set(const String newvalue) {
     sendWired();
   }
 }
-void OUTbool::send() {
+void OUTbool::send(const System_Priority priority) { // priority defaults to PRIORITY_URGENT
   // String(value) will send 0 or 1, while StringValue() would send "true" or "false"
-  frugal_iot.messages->send(path(), String(value), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+  frugal_iot.messages->send(path(), String(value), MQTT_RETAIN, MQTT_QOS_ATLEAST1, priority);
+  sent = true;
 }
 void OUTbool::set(const bool newvalue) {
   if (changed(newvalue, value)) {
@@ -793,10 +806,10 @@ void OUTfloat::setInvalid() {
 void INfloat::statusLines(Print* out, bool full) {
   IN::statusLines(out, full);
   if (full || (min != default_min)) {
-    statusLine(out, "min", String(min, (int)width), persisted("min"), full ? String(default_min, (int)width) : String());
+    statusLine(out, "min", StringFloat(min, width), persisted("min"), full ? StringFloat(default_min, width) : String());
   }
   if (full || (max != default_max)) {
-    statusLine(out, "max", String(max, (int)width), persisted("max"), full ? String(default_max, (int)width) : String());
+    statusLine(out, "max", StringFloat(max, width), persisted("max"), full ? StringFloat(default_max, width) : String());
   }
 }
 void INuint16::statusLines(Print* out, bool full) {
@@ -811,10 +824,10 @@ void INuint16::statusLines(Print* out, bool full) {
 void OUTfloat::statusLines(Print* out, bool full) {
   OUT::statusLines(out, full);
   if (full || (min != default_min)) {
-    statusLine(out, "min", String(min, (int)width), persisted("min"), full ? String(default_min, (int)width) : String());
+    statusLine(out, "min", StringFloat(min, width), persisted("min"), full ? StringFloat(default_min, width) : String());
   }
   if (full || (max != default_max)) {
-    statusLine(out, "max", String(max, (int)width), persisted("max"), full ? String(default_max, (int)width) : String());
+    statusLine(out, "max", StringFloat(max, width), persisted("max"), full ? StringFloat(default_max, width) : String());
   }
 }
 void OUTuint16::statusLines(Print* out, bool full) {
@@ -829,19 +842,19 @@ void OUTuint16::statusLines(Print* out, bool full) {
 
 void OUTfloat::discover() {
   if (min != default_min) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), String(min, (int)width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), StringFloat(min, width), MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
   if (max != default_max) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), String(max, (int)width), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), StringFloat(max, width), MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
   OUT::discover();
 }
 void OUTuint16::discover() {
   if (min != default_min) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), String(min), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "min"), String(min), MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
   if (max != default_max) {
-    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), String(max), MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    frugal_iot.messages->send(frugal_iot.messages->path(sensorId, id, "max"), String(max), MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
   }
   OUT::discover();
 }

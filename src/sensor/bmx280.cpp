@@ -115,23 +115,70 @@ bool Sensor_BMx280::readCalibration() {
   return ok;
 }
 
+// The only two addresses either chip offers, in the order they are tried. 0x76 first: SDO low,
+// what most bare breakouts ship with, and what the library defaulted to before it scanned.
+static const uint8_t BMX280_ADDRESSES[] = { 0x76, 0x77 };
+#define BMX280_ADDRESS_COUNT (sizeof(BMX280_ADDRESSES) / sizeof(BMX280_ADDRESSES[0]))
+
+/* Is the chip this class drives at interface.addr? Reads the id into *readId either way, so a
+ * failure can say what WAS there. Gated on isPresent(), a zero length probe the ESP32 core logs
+ * only at log_v, so an empty address costs no error line in the log.
+ */
+bool Sensor_BMx280::probe(uint8_t* readId) {
+  *readId = 0;
+  if (!interface.isPresent()) return false;
+  interface.sendAndRead(BMX280_REG_CHIP_ID, readId, 1);
+  #ifdef SENSOR_BMX280_DEBUG
+    Serial.print(id); Serial.print(F(" at 0x")); Serial.print(interface.addr, HEX);
+    Serial.print(F(" chip id=0x")); Serial.println(*readId, HEX);
+  #endif
+  return chipIdValid(*readId);
+}
+
 void Sensor_BMx280::setup() {
   Sensor::setup(); // Will readConfigFromFS - do before touching the device
   interface.initialize();
-  delay(10);
-  interface.sendRegister(BMX280_REG_RESET, BMX280_CMD_RESET);
   delay(10); // Datasheet startup time is 2ms; be generous
 
+  /* Find the chip - see the SENSOR_BMX280_ADDRESS_AUTO note in bmx280.h for why the address is
+   * searched at all, and why only when nothing has named one. The chip id is read before the
+   * reset, so nothing is written to a device until it is known to be ours.
+   */
+  const bool autoAddress = (interface.addr == SENSOR_BMX280_ADDRESS_AUTO);
   uint8_t chip_id = 0;
-  interface.sendAndRead(BMX280_REG_CHIP_ID, &chip_id, 1);
-  #ifdef SENSOR_BMX280_DEBUG
-    Serial.print(id); Serial.print(F(" chip id=0x")); Serial.println(chip_id, HEX);
-  #endif
-  if (!chipIdValid(chip_id)) {
+  uint8_t other_id = 0; // A chip id that answered but was not ours, for the error message
+  bool found = false;
+  if (autoAddress) {
+    for (uint8_t i = 0; (i < BMX280_ADDRESS_COUNT) && !found; i++) {
+      interface.addr = BMX280_ADDRESSES[i];
+      found = probe(&chip_id);
+      if (!found && chip_id) other_id = chip_id; // Something else is there, keep looking
+    }
+    if (!found) {
+      interface.addr = BMX280_ADDRESSES[0]; // Leave it somewhere sensible for the status page
+    }
+  } else {
+    found = probe(&chip_id);
+    if (!found) other_id = chip_id;
+  }
+
+  if (found) {
+    interface.sendRegister(BMX280_REG_RESET, BMX280_CMD_RESET);
+    delay(10); // Datasheet startup time is 2ms; be generous
+  }
+  if (!found) {
     // 0x58 is a BMP280 (no humidity), 0x60 a BME280, 0x61 a BME680/BME688
-    Serial.print(id); Serial.print(F(": wrong chip id 0x")); Serial.print(chip_id, HEX);
-    Serial.print(F(" (expected 0x")); Serial.print(chipId, HEX);
-    Serial.println(F(") - check address, wiring, and which chip the sketch asks for"));
+    Serial.print(id); Serial.print(F(": no chip id 0x")); Serial.print(chipId, HEX);
+    Serial.print(F(" found at "));
+    if (autoAddress) {
+      Serial.print(F("0x76 or 0x77"));
+    } else {
+      Serial.print(F("0x")); Serial.print(interface.addr, HEX);
+    }
+    if (other_id) {
+      Serial.print(F(" (found chip id 0x")); Serial.print(other_id, HEX); Serial.print(F(")"));
+    }
+    Serial.println(F(" - check wiring, power, address, and which chip the sketch asks for"));
     setupFailed();
   } else if (!readCalibration()) {
     Serial.print(id); Serial.println(F(": could not read calibration"));

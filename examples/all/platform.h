@@ -19,7 +19,9 @@
 // #define SYSTEM_RS485_RX_PIN 20
 // #define SYSTEM_RS485_TX_PIN 21
 // #define SYSTEM_SD_WANT // Uses LittleFS by default
+// #define SYSTEM_WIFI_SCANPERIOD 50000 // Slow down scanning so can easier debug captive portal
 // #define LORAMESHER_LOG_LEVEL 2 // 0 is LOTS of debugging 2 is less
+// #define DEBUG_DNSSERVER // If captive portal not seeing requests - as happening on ESP8266
 // #define ACTUATOR_LCD_DEBUG
 // #define CONTROL_BLINKEN_DEBUG
 // #define CONTROL_LOGGERFS_DEBUG
@@ -31,17 +33,28 @@
 // #define SENSOR_MS5803_DEBUG
 // #define SENSOR_SHT_DEBUG
 // #define SENSOR_SOIL_DEBUG
+// #define SYSTEM_DISCOVERY_DEBUG
+// #define SYSTEM_FRUGAL_DEBUG
+// #define SYSTEM_FS_DEBUG
 #define SYSTEM_LITTLEFS_SUPPORTDEPRECATED // one-shot migration old to new file format, remove when none left in field
+// #define SYSTEM_FS_DEBUG_DIR // List the whole LittleFS directory tree at boot
+// #define SYSTEM_MEMORY_DEBUG // cos seeing intermittent crash after some period (>7 mins)
 // #define SYSTEM_MESSAGE_DEBUG
 // #define SYSTEM_MQTT_DEBUG
+// #define SYSTEM_OTA_DEBUG
 // #define SYSTEM_POWER_DEBUG
+// #define SYSTEM_TIME_DEBUG
 // #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "all"
+// #define SYSTEM_MDNS_DEBUG
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
 
 // [env:c3_pico] - Tools > Board: LOLIN C3 Pico
 #if defined(ARDUINO_LOLIN_C3_PICO) || defined(C3_PICO)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define ACTUATOR_ANALOG_PIN 10
   #define SYSTEM_OTA_SUFFIX "c3_pico"
   #define ARDUINO_LOLIN_C3_PICO // if using C3_PICO use lolin_c3_mini as board and define here
@@ -51,12 +64,18 @@
 // [env:s2_mini] - Tools > Board: LOLIN S2 Mini
 #if defined(ARDUINO_LOLIN_S2_MINI) || defined(S2_MINI)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "s2_mini"
 #endif // ARDUINO_LOLIN_S2_MINI
 
 // [env:nodemcu-32s] - Tools > Board: NodeMCU-32S
-#if defined(ARDUINO_NodeMCU_32S) || defined(NODEMCU_32S)
+#if defined(ARDUINO_NodeMCU_32S) || defined(NODEMCU_32S_ENV)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SENSOR_SOILMODBUS_WANT
   #define SYSTEM_RS485_RX_PIN 16
   #define SYSTEM_RS485_TX_PIN 17
@@ -67,6 +86,9 @@
 // [env:ff_openmppt_ssd1327] - Tools > Board: ESP32 Dev Module
 #if defined(ARDUINO_ESP32_DEV) || defined(FF_OPENMPPT_SSD1327)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define ACTUATOR_OLED_WANT
   #define ACTUATOR_OLED_IS_SSD1327
   #define ACTUATOR_OLED_SPI_SCLK 18
@@ -93,8 +115,11 @@
 // [env:ttgo-lora32-v21] - Tools > Board: TTGO LoRa32-OLED, with Board Revision = TTGO LoRa32 V2.1 (1.6.1)
 #if defined(ARDUINO_TTGO_LoRa32_v21new) || defined(TTGO_LORA32_V21)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "ttgo-lora32-v21"
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
@@ -107,8 +132,11 @@
 // [env:lilygo_t3_s3_sx127x] - Tools > Board: LilyGo T3-S3. The default of 2 for this board
 #if (defined(ARDUINO_LILYGO_T3_S3_V1_X) && !defined(LILYGO_T3_S3_SX127X_SHT)) || defined(LILYGO_T3_S3_SX127X)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "lilygo_t3_s3_sx127x"
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
@@ -118,23 +146,29 @@
 // [env:lilygo_t3_s3_sx127x_sht] - Tools > Board: LilyGo T3-S3, then -DLILYGO_T3_S3_SX127X_SHT in a build_opt.h beside the .ino (see README.md)
 #if defined(LILYGO_T3_S3_SX127X_SHT)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "lilygo_t3_s3_sx127x_sht"
   #define SENSOR_SHT_WANT // I2C Sensor
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
   // #define RADIOLIB_DEBUG_BASIC // Debugging from RadioLib
 #endif // LILYGO_T3_S3_SX127X_SHT
 
-#if (defined(HELTEC_WIFI_LORA_32_V3) + defined(HELTEC_WIFI_LORA_32_V32)) > 1
-  #error "HELTEC_WIFI_LORA_32_V3, HELTEC_WIFI_LORA_32_V32 are alternative settings for one board - define at most one"
+#if (defined(HELTEC_WIFI_LORA_32_V3_ENV) + defined(HELTEC_WIFI_LORA_32_V32)) > 1
+  #error "HELTEC_WIFI_LORA_32_V3_ENV, HELTEC_WIFI_LORA_32_V32 are alternative settings for one board - define at most one"
 #endif
 // [env:heltec_wifi_lora_32_V3] - Tools > Board: Heltec WiFi LoRa 32(V3). The default of 2 for this board
-#if (defined(ARDUINO_heltec_wifi_lora_32_V3) && !defined(HELTEC_WIFI_LORA_32_V32)) || defined(HELTEC_WIFI_LORA_32_V3)
+#if (defined(ARDUINO_heltec_wifi_lora_32_V3) && !defined(HELTEC_WIFI_LORA_32_V32)) || defined(HELTEC_WIFI_LORA_32_V3_ENV)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "heltec_wifi_lora_32_v3"
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
@@ -144,9 +178,12 @@
 // [env:heltec_wifi_lora_32_V32] - Tools > Board: Heltec WiFi LoRa 32(V3), then -DHELTEC_WIFI_LORA_32_V32 in a build_opt.h beside the .ino (see README.md)
 #if defined(HELTEC_WIFI_LORA_32_V32)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define ARDUINO_heltec_wifi_lora_32_V32 // If using 3.2 board uncomment this
   #define SYSTEM_OTA_SUFFIX "heltec_wifi_lora_32_v32"
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
@@ -159,8 +196,11 @@
 // [env:tbeam] - Tools > Board: T-Beam. The default of 2 for this board
 #if (defined(ARDUINO_T_Beam) && !defined(TBEAM_OLED)) || defined(TBEAM)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "tbeam"
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
@@ -170,10 +210,13 @@
 // [env:tbeam_oled] - Tools > Board: T-Beam, then -DTBEAM_OLED in a build_opt.h beside the .ino (see README.md)
 #if defined(TBEAM_OLED)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define OLED_SDA 21
   #define OLED_SCL 22
   #define SYSTEM_OTA_SUFFIX "tbeam_oled"
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher

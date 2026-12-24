@@ -16,8 +16,12 @@
 // #define SYSTEM_POWER_DEBUG
 // #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "gps"
+#define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
+#define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only
+// #define SYSTEM_MDNS_DEBUG
+// #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
-#define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+#define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
 // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
 // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
 // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
@@ -33,7 +37,7 @@
 #define SENSOR_GPS_RST_PIN 42 // ; GNSS_RST must be driven HIGH to release the module from hardware reset:
 
 // [env:heltec_wifi_lora_32_V4] - Tools > Board: Heltec WiFi LoRa 32(V4)
-#if defined(ARDUINO_heltec_wifi_lora_32_V4) || defined(HELTEC_WIFI_LORA_32_V4)
+#if defined(ARDUINO_heltec_wifi_lora_32_V4) || defined(HELTEC_WIFI_LORA_32_V4_ENV)
   #define FRUGAL_IOT_BOARD_CONFIGURED
 #endif // ARDUINO_heltec_wifi_lora_32_V4
 

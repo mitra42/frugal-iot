@@ -88,6 +88,21 @@ class System_Base {
      * the next loop(), and periodically() still runs every cycle while sleep is being refused.
      */
     virtual bool okToSleep(unsigned long ms, uint16_t how) { return true; }
+    /* A pin this module registered with System_Power::wakeOnPin() woke the node from sleep.
+     *
+     * Do whatever the wake is for - count a rain tip - and return true to go back to sleep for the
+     * rest of the cycle, or false to stay awake and start a normal cycle (a button, say).
+     *
+     * After a DEEP sleep this is called early in System_Frugal::setup(), BEFORE this module's
+     * setup() has run - only its constructor has. So use nothing that setup() initialises.
+     */
+    virtual bool wokeByPin(uint8_t pin) { (void)pin; return true; }
+    /* For a module registered with System_Power::wakeOnPin(): attach its ISR now. Called on every
+     * boot from System_Power::pinWakeFastPath(), at the start of System_Frugal::setup() - after
+     * any wokeByPin(), before any module's setup(), so a pulse during the rest of the boot is not
+     * missed. As for wokeByPin(), only the constructor has run.
+     */
+    virtual void wakePinSetup(uint8_t pin) { (void)pin; }
     /* Switched power belongs to System_SensorActuator, not here - a Control or a System_MQTT is
      * not a piece of hardware and has no rail to switch. This is only the chaining stub, so that
      * powerPins() can be written straight onto a System_Group::add(), which returns System_Base*.
@@ -123,6 +138,7 @@ class System_Base {
     virtual System_Base* wireFrom(OUT* out);           // this->defaultInput() <- out
     virtual System_Base* wireTo(System_Base* other);   // this->defaultOutput() -> other->defaultInput()
     virtual System_Base* wireTo(IN* in);               // this->defaultOutput() -> in
+    void readConfigFromFS(); // Public for test_hysteresis, which replays a saved value as a boot does
   protected:
     /* One line "<id>/<leaf> <value>[ *]" for a module-level setting that is not an IO - the
      * things a system module handles in dispatch() and keeps in a member, such as mqtt/hostname.
@@ -131,7 +147,6 @@ class System_Base {
     void statusLine(Print* out, const char* leaf, const String& value);
     String leaf2path(const char* leaf);  // eg. sht/temperature or sht/temperature/max -> dev/lotus/esp123/sht/temperature ...
     String leaf2path(const String& leaf); 
-    void readConfigFromFS();
 }; // Class System_Base
 
 /* A module that IS a piece of hardware - a Sensor or an Actuator - and so may have a pin that

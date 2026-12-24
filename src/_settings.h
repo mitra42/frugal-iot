@@ -102,7 +102,7 @@
   #define SENSOR_SHT_DEBUG
   #define SYSTEM_DISCOVERY_DEBUG
   #define SYSTEM_FRUGAL_DEBUG
-  #define SYSTEM_LITTLEFS_DEBUG
+  #define SYSTEM_FS_DEBUG
   #define SYSTEM_MQTT_DEBUG
   #define SYSTEM_TIME_DEBUG
   #define SYSTEM_POWER_DEBUG
@@ -183,7 +183,7 @@
 #if defined(SENSOR_ANALOG_DEBUG) || defined(SENSOR_ULTRASONIC_DEBUG)
   #define SENSOR_SAMPLED_DEBUG // Sensor_Sampled's median loop - frames each subclass's per-reading output
 #endif
-#if defined(SENSOR_BH1750_DEBUG) || defined(SENSOR_LOADCELL_DEBUG) || defined(SENSOR_SAMPLED_DEBUG) || defined(SENSOR_ULTRASONIC_DEBUG) || defined(SENSOR_HCSR04_DEBUG) || defined(SENSOR_A01NYUB_DEBUG)
+#if defined(SENSOR_BH1750_DEBUG) || defined(SENSOR_LOADCELL_DEBUG) || defined(SENSOR_RAIN_DEBUG) || defined(SENSOR_SAMPLED_DEBUG) || defined(SENSOR_ULTRASONIC_DEBUG) || defined(SENSOR_HCSR04_DEBUG) || defined(SENSOR_A01NYUB_DEBUG)
   #define SENSOR_FLOAT_DEBUG
 #endif
 #if defined(SENSOR_UINT16_DEBUG) || defined(SENSOR_FLOAT_DEBUG) || defined(SENSOR_SHT_DEBUG) || defined(SENSOR_DHT_DEBUG) || defined(SENSOR_BMX280_DEBUG) || defined(SENSOR_BME680_DEBUG) || defined(SENSOR_AHT_DEBUG) || defined(SENSOR_ENS160_DEBUG) || defined(SENSOR_GPS_DEBUG) || defined(SENSOR_INA219_DEBUG) || defined(SENSOR_SOILMODBUS_DEBUG) || defined(SENSOR_DS18B20_DEBUG) || defined(SENSOR_SDS011_DEBUG) || defined(SENSOR_HM3301_DEBUG)
@@ -211,9 +211,6 @@
   #define SYSTEM_TIME_DEBUG
   #define SYSTEM_FS_DEBUG
 #endif
-#if defined(SYSTEM_SD_DEBUG) || defined(SYSTEM_LITTLEFS_DEBUG)
-  #define SYSTEM_FS_DEBUG
-#endif
 #if defined(CONTROL_LOGGERFS_DEBUG) || defined(CONTROL_GSHEETS_DEBUG)
   #define CONTROL_LOGGER_DEBUG 
 #endif
@@ -221,7 +218,7 @@
   #define CONTROL_DEBUG
 #endif
 // TO_ADD_SYSTEM - there is no class hierarchy
-#if defined(SYSTEM_WIFI_DEBUG) || defined(SYSTEM_MQTT_DEBUG) || defined(SYSTEM_DISCOVERY_DEBUG) || defined(SYSTEM_OTA_DEBUG) || defined(SYSTEM_LORA_DEBUG) || defined(SYSTEM_FS_DEBUG) || defined(SYSTEM_TIME_DEBUG) || defined(SYSTEM_SPI_DEBUG) || defined(SYSTEM_LORAMESHER_DEBUG) || defined(SYSTEM_MODBUS_DEBUG) || defined(SYSTEM_POWER_DEBUG) || defined(SYSTEM_ONEWIRE_DEBUG)
+#if defined(SYSTEM_WIFI_DEBUG) || defined(SYSTEM_MQTT_DEBUG) || defined(SYSTEM_DISCOVERY_DEBUG) || defined(SYSTEM_OTA_DEBUG) || defined(SYSTEM_LORA_DEBUG) || defined(SYSTEM_FS_DEBUG) || defined(SYSTEM_TIME_DEBUG) || defined(SYSTEM_SPI_DEBUG) || defined(SYSTEM_LORAMESHER_DEBUG) || defined(SYSTEM_MESSAGE_DEBUG) || defined(SYSTEM_MDNS_DEBUG) || defined(SYSTEM_MODBUS_DEBUG) || defined(SYSTEM_POWER_DEBUG) || defined(SYSTEM_ONEWIRE_DEBUG) || defined(SYSTEM_FRUGAL_LOOP_DEBUG)
   #define SYSTEM_DEBUG
 #endif
 
@@ -264,7 +261,7 @@
 
 // Define boards which have LoRa and should include LoRaMesher automatically
 // was defined(SYSTEM_LORAMESHER_FREQUENCY) // but that is a touch tricky to convert for arduino IDE
-#if defined(ARDUINO_TTGO_LoRa32) || defined(ARDUINO_LILYGO_T3_S3_V1_X) || defined(ARDUINO_heltec_wifi_lora_32_V3) || defined(ARDUINO_T_Beam) || defined(ARDUINO_heltec_wifi_lora_32_V4)
+#if defined(ARDUINO_TTGO_LoRa32) || defined(ARDUINO_LILYGO_T3_S3_V1_X) || defined(ARDUINO_heltec_wifi_lora_32_V3) || defined(ARDUINO_T_Beam) || defined(ARDUINO_heltec_wifi_lora_32_V4) || defined(ARDUINO_FIOT03)
   #define SYSTEM_LORAMESHER_WANT
 #endif
 
@@ -301,6 +298,100 @@
   #elif defined(ARDUINO_LILYGO_T3_S3_V1_X) // e.g. lilygo_t3_s3_sx127x which defines BUTTON_1 as a const so can't test that
     #define BUTTON_BUILTIN BUTTON_1
   #endif
+#endif
+
+// Frugal-IoT sensor board V0.2 (frugal_iot_sensor_v02, github.com/mitra42/frugal-iot-hw-sensor).
+// Built on the stock esp32c3 variant (PlatformIO esp32-c3-devkitm-1, Arduino "ESP32C3 Dev Module");
+// these are its differences from that variant. The LED (GPIO8, plain, LOW-on) is in actuator/ledbuiltin.h.
+// Has to come before the I2C defaults below, and after platform.h, which defines ARDUINO_FIOT02 in the IDE.
+#ifdef ARDUINO_FIOT02
+  #ifndef I2C_SDA
+    #define I2C_SDA 6               // J2 pin 2; pull-ups on 3V3_SW
+  #endif
+  #ifndef I2C_SCL
+    #define I2C_SCL 7               // J2 pin 3
+  #endif
+  #ifndef SYSTEM_POWER0_PIN
+    #define SYSTEM_POWER0_PIN 5     // nRAIL_EN: LOW = 3V3_SW on - every sensor, the I2C pull-ups and RS485
+  #endif
+  #if !defined(SENSOR_BATTERY_PIN) && !defined(SENSOR_BATTERY_NONE)
+    #define SENSOR_BATTERY_PIN 3    // VBAT_SENSE
+  #endif
+  #ifndef SENSOR_BATTERY_VOLTAGE_DIVIDER
+    #define SENSOR_BATTERY_VOLTAGE_DIVIDER 2 // 1M / 1M
+  #endif
+  #ifdef SYSTEM_MODBUS_WANT
+    // RS485 (SP3485 fitted) on J3 pins 2 (A) / 3 (B). System_RS485 releases these pins in its
+    // powerDown() - the transceiver is on 3V3_SW, which they would otherwise back-power.
+    #ifndef SYSTEM_RS485_RX_PIN
+      #define SYSTEM_RS485_RX_PIN 20
+    #endif
+    #ifndef SYSTEM_RS485_TX_PIN
+      #define SYSTEM_RS485_TX_PIN 21
+    #endif
+    #ifndef SYSTEM_RS485_DE_PIN
+      #define SYSTEM_RS485_DE_PIN 10  // HIGH = transmit; RE tied to DE; pulled to receive at reset
+    #endif
+    #ifndef SYSTEM_RS485_UART
+      #define SYSTEM_RS485_UART Serial1 // Serial is the USB
+    #endif
+  #else
+    /* Not using RS485: GPIO20/21 are UART0, which the ROM bootloader leaves as RX and a TX idling
+     * HIGH. Through the transceiver's input diodes that held the "off" 3V3_SW rail at 2.28V in
+     * deep sleep. See SYSTEM_RELEASE_PINS in system/power.h.
+     */
+    #ifndef SYSTEM_RELEASE_PINS
+      #define SYSTEM_RELEASE_PINS 20, 21
+    #endif
+  #endif
+  // Sensor inputs, not defaulted - set per sketch: SENS1 = GPIO0 (J2 pin 6, 4.7k pull-up fitted, e.g.
+  // DS18B20), SENS2 = GPIO1 (J2 pin 9, 100nF filter fitted, e.g. analog soil), and spares on J13:
+  // GPIO2 (strapping pin, must not be pulled low at reset) and GPIO4.
+#endif
+
+// Frugal-IoT LoRa board V0.3 (frugal_iot_v03, github.com/mitra42/frugal-iot-hw-lora), ESP32-S3-WROOM-1U-N4
+// and an Ai-Thinker Ra-01SH (SX1262). Built on the stock esp32s3 variant (PlatformIO esp32-s3-devkitc-1,
+// Arduino "ESP32S3 Dev Module") - these are its differences, from the board's DECISIONS.md L3/L19. The
+// LED (GPIO21, LOW-on) is in actuator/ledbuiltin.h, the radio pins in system/loramesher.cpp.
+#ifdef ARDUINO_FIOT03
+  #ifndef I2C_SDA
+    #define I2C_SDA 17              // J2 pin 2; pull-ups on 3V3_SW
+  #endif
+  #ifndef I2C_SCL
+    #define I2C_SCL 18              // J2 pin 3
+  #endif
+  #ifndef SYSTEM_POWER0_PIN
+    #define SYSTEM_POWER0_PIN 15    // nRAIL_EN: LOW = 3V3_SW on - sensors, I2C pull-ups and RS485. Not the radio
+  #endif
+  #if !defined(SENSOR_BATTERY_PIN) && !defined(SENSOR_BATTERY_NONE)
+    #define SENSOR_BATTERY_PIN 6    // VBAT_SENSE
+  #endif
+  #ifndef SENSOR_BATTERY_VOLTAGE_DIVIDER
+    #define SENSOR_BATTERY_VOLTAGE_DIVIDER 2 // R8/R9, 1M / 1M
+  #endif
+  #ifdef SYSTEM_MODBUS_WANT
+    // RS485 (SP3485 fitted) on J3 pins 2 (A) / 3 (B), as on V0.2
+    #ifndef SYSTEM_RS485_RX_PIN
+      #define SYSTEM_RS485_RX_PIN 44
+    #endif
+    #ifndef SYSTEM_RS485_TX_PIN
+      #define SYSTEM_RS485_TX_PIN 43
+    #endif
+    #ifndef SYSTEM_RS485_DE_PIN
+      #define SYSTEM_RS485_DE_PIN 38  // HIGH = transmit; RE tied to DE
+    #endif
+    #ifndef SYSTEM_RS485_UART
+      #define SYSTEM_RS485_UART Serial1 // Serial is the USB
+    #endif
+  #else
+    // UART0 (GPIO43/44) idles as on V0.2, so would back-power the off 3V3_SW through the transceiver
+    #ifndef SYSTEM_RELEASE_PINS
+      #define SYSTEM_RELEASE_PINS 43, 44
+    #endif
+  #endif
+  // Sensor inputs, not defaulted - set per sketch: SENS1 = GPIO4 (J2 pin 6, 4.7k pull-up fitted, e.g.
+  // DS18B20), SENS2 = GPIO5 (J2 pin 9, 100nF filter fitted). Spares GPIO1, GPIO2 (J13 pins 6, 9) and
+  // 36, 39, 41, 42, 47, 48 (J5). All the sensor and spare inputs are on ADC1, none are strapping pins.
 #endif
 
 // A number of sensors will want to default to the boards I2C, 
@@ -356,5 +447,14 @@
   #endif
 #endif
 
+// 802.11 LR (docs/MESSAGE_ROUTING.md) is only used by ESP-NOW, and the ESP32-C2 has none
+#ifdef SYSTEM_WIFI_LR_WANT
+  #ifndef SYSTEM_ESPNOW_WANT
+    #error "SYSTEM_WIFI_LR_WANT only changes how ESP-NOW sends - it needs SYSTEM_ESPNOW_WANT"
+  #endif
+  #if defined(CONFIG_IDF_TARGET_ESP32C2) && CONFIG_IDF_TARGET_ESP32C2
+    #error "SYSTEM_WIFI_LR_WANT: the ESP32-C2 has no 802.11 LR"
+  #endif
+#endif
 
 #endif // _SETTINGS_H

@@ -39,7 +39,9 @@ void System_Captive::setupLanguages() {
     F("not set"),
     F("Probe"),
     F("not selected"),
-    F("Back")
+    F("Back"),
+    F("Uplink"),
+    F("Scale")
   };
 
   T = TT[Language_EN];
@@ -76,7 +78,9 @@ void System_Captive::setupLanguages() {
       F("non reglee"),
       F("Sonde"),
       F("non selectionnee"),
-      F("Retour")
+      F("Retour"),
+      F("Liaison montante"),
+      F("Échelle")
       };
   #endif //LANGUAGE_FR
 
@@ -112,7 +116,9 @@ void System_Captive::setupLanguages() {
       F("sin ajustar"),
       F("Sonda"),
       F("sin seleccionar"),
-      F("Volver")
+      F("Volver"),
+      F("Enlace ascendente"),
+      F("Escala")
  };
   #endif //LANGUAGE_SP
 
@@ -148,7 +154,9 @@ void System_Captive::setupLanguages() {
       F("nicht gesetzt"),
       F("Fuehler"),
       F("nicht gewaehlt"),
-      F("Zurueck")
+      F("Zurueck"),
+      F("Uplink"),
+      F("Skalierung")
       };
   #endif //LANGUAGE_DE
 
@@ -184,7 +192,9 @@ void System_Captive::setupLanguages() {
       F("niet ingesteld"),
       F("Sensor"),
       F("niet gekozen"),
-      F("Terug")
+      F("Terug"),
+      F("Uplink"),
+      F("Schaal")
       };
   #endif //LANGUAGE_NL
 
@@ -220,7 +230,9 @@ void System_Captive::setupLanguages() {
       F("belum diatur"),
       F("Probe"),
       F("belum dipilih"),
-      F("Kembali")
+      F("Kembali"),
+      F("Jalur naik"),
+      F("Skala")
       };
   #endif //LANGUAGE_ID
 
@@ -256,7 +268,9 @@ void System_Captive::setupLanguages() {
       F("सेट नहीं है"),
       F("प्रोब"),
       F("चयनित नहीं"),
-      F("वापस")
+      F("वापस"),
+      F("अपलिंक"),
+      F("स्केल")
       };
   #endif //LANGUAGE_HI
 }

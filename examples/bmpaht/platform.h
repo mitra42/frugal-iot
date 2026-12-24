@@ -18,11 +18,15 @@
 // #define SYSTEM_POWER_DEBUG
 // #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "bmpaht"
+// #define SYSTEM_MDNS_DEBUG
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
 
 // [env:c3_pico] - Tools > Board: LOLIN C3 Pico
 #if defined(ARDUINO_LOLIN_C3_PICO) || defined(C3_PICO)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "c3_pico"
   #define ARDUINO_LOLIN_C3_PICO // if using C3_PICO use lolin_c3_mini as board and define here
   // #define RGB_BUILTIN_LED_COLOR_ORDER LED_COLOR_ORDER_RGB
@@ -31,12 +35,18 @@
 // [env:s2_mini] - Tools > Board: LOLIN S2 Mini
 #if defined(ARDUINO_LOLIN_S2_MINI) || defined(S2_MINI)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "s2_mini"
 #endif // ARDUINO_LOLIN_S2_MINI
 
 // [env:nodemcu-32s] - Tools > Board: NodeMCU-32S
-#if defined(ARDUINO_NodeMCU_32S) || defined(NODEMCU_32S)
+#if defined(ARDUINO_NodeMCU_32S) || defined(NODEMCU_32S_ENV)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "nodemcu-32s"
 #endif // ARDUINO_NodeMCU_32S
 
@@ -55,9 +65,12 @@
 // [env:heltec_wifi_lora_32_V32] - Tools > Board: Heltec WiFi LoRa 32(V3)
 #if defined(ARDUINO_heltec_wifi_lora_32_V3) || defined(HELTEC_WIFI_LORA_32_V32)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define ARDUINO_heltec_wifi_lora_32_V32 // If using 3.2 board uncomment this
   #define SYSTEM_OTA_SUFFIX "heltec_wifi_lora_32_v32"
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher

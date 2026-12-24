@@ -51,8 +51,9 @@
  *
  * Required: nothing beyond the Frugal-IoT library itself
  * Optional:
- *   SENSOR_BME280_ADDRESS (0x76) - 0x77 if SDO is tied high
- *   SENSOR_BMP280_ADDRESS (0x76) - as above; the BMP280's alternate address is also 0x77
+ *   SENSOR_BME280_ADDRESS        - leave undefined to try 0x76 then 0x77; define it to pin the
+ *                                  sensor to one address and have anything else be an error
+ *   SENSOR_BMP280_ADDRESS        - as above, for the BMP280
  *   SENSOR_BME280_DEBUG          - Serial debug output
  *   SENSOR_BMP280_DEBUG          - as above (either flag turns on the shared debug output)
  *
@@ -69,11 +70,29 @@
 #include "system/i2c.h"
 #include "sensor/sensor.h"
 
+/* The I2C address, or SENSOR_BMX280_ADDRESS_AUTO when nothing has said which - as Sensor_SHT.
+ *
+ * Both chips use 0x76 or 0x77, set by SDO on the breakout, and boards are sold with either
+ * (the common AHT20+BMP280 board has SDO high, 0x77; most bare BMP280/BME280 boards are 0x76). So:
+ *
+ *   SENSOR_BMx280_ADDRESS undefined - setup() tries 0x76, then 0x77, and takes the first whose
+ *                                     chip id is right for this class
+ *   SENSOR_BMx280_ADDRESS defined,
+ *   or an address passed to the
+ *   constructor                     - ONLY that address is tried, and not finding it is an error
+ *
+ * Checking the chip id, not just an ACK, is what lets a scan pass over another Bosch part on the
+ * same pair of addresses - a BME680 (0x61) at 0x76 alongside a BMP280 at 0x77, or a BMP280
+ * beside a BME280. Pin the address once a board is known: a mis-set SDO then gets reported
+ * instead of silently working. Has to be in .h, so it can be used in a sketch's constructor call.
+ */
+#define SENSOR_BMX280_ADDRESS_AUTO 0x00 // Not usable as a device address, so unambiguous as a flag
+
 #ifndef SENSOR_BME280_ADDRESS
-  #define SENSOR_BME280_ADDRESS 0x76
+  #define SENSOR_BME280_ADDRESS SENSOR_BMX280_ADDRESS_AUTO
 #endif
 #ifndef SENSOR_BMP280_ADDRESS
-  #define SENSOR_BMP280_ADDRESS 0x76
+  #define SENSOR_BMP280_ADDRESS SENSOR_BMX280_ADDRESS_AUTO
 #endif
 // Default power control pins, for powerPins() in a sketch - none unless platformio.ini sets them.
 // The rail is the I2C bus's, as for every I2C sensor - see system/interface.h.
@@ -116,6 +135,7 @@ class Sensor_BMx280 : public Sensor {
     void readValidateConvertSet() override;
 
     virtual bool chipIdValid(uint8_t readId); // BMP280 widens this to its engineering samples
+    bool probe(uint8_t* readId); // Read the chip id at interface.addr; true if it is ours
     bool readCalibration();
     // Ported from Bosch bme280.c - see the licence note at the top of this file
     double compensateTemperature(int32_t raw); // Must be called before the other two

@@ -34,27 +34,31 @@ System_Discovery::System_Discovery()
 { }
 
 void System_Discovery::quickAdvertise() {
-    frugal_iot.messages->send(projectTopic, frugal_iot.nodeid, MQTT_DONT_RETAIN, MQTT_QOS_ATLEAST1); // Don't RETAIN as other nodes also broadcasting to same topic
+    // Don't RETAIN as other nodes also broadcasting to same topic.
+    // The first after a restart is URGENT, so the server learns of the node before the descriptions,
+    // which on LoRa can take minutes to drain. Later ones, and any after a deep-sleep wake (which sets
+    // doneFullAdvertise), are BACKGROUND: behind any reading - rule 10
+    const System_Priority priority = (announced || doneFullAdvertise) ? PRIORITY_BACKGROUND : PRIORITY_URGENT;
+    announced = true;
+    frugal_iot.messages->send(projectTopic, frugal_iot.nodeid, MQTT_DONT_RETAIN, MQTT_QOS_ATLEAST1, priority);
 }
 
-// Exactly the condition System_Message::queuedMessage() uses to accept a message. If neither
-// transport is up, nothing fullAdvertise() queues can ever leave the node - it just sits in
-// System_Messages::outgoing, which is only ever drained by a successful send.
+// Whether there is an active uplink for sendOutgoingQueued() to send on - the same test
+// System_Messages::publishRoute() makes. With none, nothing fullAdvertise() queues can ever leave the
+// node - it just sits in System_Messages::outgoing, which is only ever drained by a successful send.
+// Until 2026-12-12 this asked only MQTT and LoRaMesher, so a node whose one way up was ESP-NOW or
+// mDNS sent its uplink, cost and hops but never described its modules, and the dashboard showed
+// nothing for them.
 static bool transportAvailable() {
-  bool ok = frugal_iot.canMQTT();
-  #ifdef SYSTEM_LORAMESHER_WANT
-    if (!ok) {
-      ok = (frugal_iot.loramesher && frugal_iot.loramesher->connected());
-    }
-  #endif
-  return ok;
+  System_Uplink* const uplink = frugal_iot.messages->activeUplink();
+  return uplink && uplink->connected();
 }
 
   // Tell broker what I've got at start (has to be before quickAdvertise; after sensor & actuator*::setup so can't be inside xDiscoverSetup
   // Relying on short messages from modules instead of large message which won't go thru LoRaMesher
   void System_Discovery::fullAdvertise() {
     //heap_print(F("Discovery::fullAdvertise before"));
-    frugal_iot.discover(); // Incremental - does as much as the outgoing queue has room for
+    frugal_iot.discover(); // Incremental - does as much as the outgoing queue has room for. Sends at PRIORITY_BACKGROUND
     //heap_print(F("Discovery::fullAdvertise after"));
     doneFullAdvertise = frugal_iot.discovered; // Only true once the whole tree has been described
   }

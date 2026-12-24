@@ -14,7 +14,7 @@
 // #define SENSOR_HM3301_WARMUP_MS 30000 // after a power-on only - it never sleeps. Default 30000, as Seeed
 // #define SENSOR_HM3301_READING_MS 5000 // readings averaged (one a second)
 #define SENSOR_BME280_WANT // BME280 - as in the airRohr kit. temperature, humidity, pressure
-// #define SENSOR_BME280_ADDRESS 0x77 // default 0x76; 0x77 if SDO is tied high
+// #define SENSOR_BME280_ADDRESS 0x77 // default: scan 0x76 then 0x77; set to pin one address
 // #define SENSOR_SHT_WANT // SHT3x or SHT4x - found at 0x44 or 0x45 automatically
 // #define SENSOR_DHT_DEBUG
 // #define SENSOR_SDS011_DEBUG
@@ -27,6 +27,10 @@
 // #define SYSTEM_POWER_DEBUG
 // #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "particulates"
+#define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
+#define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only
+// #define SYSTEM_MDNS_DEBUG
+// #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
 // #define SENSOR_DHT_PIN 4 // D2 - uncomment for a DHT22 as the humidity sensor
 

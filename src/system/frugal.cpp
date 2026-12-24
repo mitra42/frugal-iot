@@ -136,11 +136,11 @@ void System_Frugal::dispatch(System_Message &msg) {
 
 void System_Frugal::discover() {
   if (!discoveredSelf) {
-    messages->send(leaf2path("name"), name, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
-    messages->send(leaf2path("description"), description, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+    messages->send(leaf2path("name"), name, MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
+    messages->send(leaf2path("description"), description, MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
     // A node that has never been given a location publishes nothing for it
     if (location.length()) {
-      messages->send(leaf2path("location"), location, MQTT_RETAIN, MQTT_QOS_ATLEAST1);
+      messages->send(leaf2path("location"), location, MQTT_RETAIN, MQTT_QOS_ATLEAST1, PRIORITY_BACKGROUND);
     }
     discoveredSelf = true;
   }
@@ -166,6 +166,13 @@ void System_Frugal::statusLines(Print* out, bool full) {
     // Distinguishes "no clock" from "clock says 1970", which look the same in a bare timestamp
     out->println(F("time not set"));
   }
+  // How this node reaches the broker - the first question about a node on ESP-NOW or LoRa
+  out->print(F("uplink ")); out->print(messages->ownUplink());
+  if (messages->activeUplink()) {
+    out->print(F(" cost ")); out->print(messages->ownCost());
+    out->print(F(" hops ")); out->print(messages->ownHops());
+  }
+  out->println();
   out->println();
   System_Group::statusLines(out, full);
 }
@@ -204,6 +211,9 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
   #endif
   #ifdef SYSTEM_LORAMESHER_WANT
     loramesher(new System_LoraMesher()),
+  #endif
+  #ifdef SYSTEM_ESPNOW_WANT
+    espnow(new System_ESPNow()),
   #endif
   #ifdef SYSTEM_MDNS_WANT
     mdns(new System_MDNS()),
@@ -250,24 +260,32 @@ System_Frugal::System_Frugal(const char* org, const char* project, const char* n
   #endif // SYSTEM_LORA_WANT
   #ifdef SYSTEM_LORAMESHER_WANT
     system->add(loramesher);
+    messages->addUplink(loramesher->uplink); // Behind MQTT's - see System_Messages::addUplink
   #endif // SYSTEM_LORAMESHER_WANT
   system->add(captive); // Must come before mdns — captive starts the server
+  #ifdef SYSTEM_ESPNOW_WANT
+    system->add(espnow);  // After wifi and captive, which start the radio it needs
+    messages->addUplink(espnow->uplink);
+  #endif // SYSTEM_ESPNOW_WANT
   #ifdef SYSTEM_SERIALCONFIG_WANT
     system->add(new System_SerialConfig());
   #endif
   #ifdef SYSTEM_MDNS_WANT
     system->add(mdns);  // setup() adds its STA route to captive's server
+    messages->addUplink(mdns->uplink); // Up through a peer on the same WiFi - see mdns.h
   #endif // SYSTEM_MDNS_WANT
   add(system);
 }
 
 void System_Frugal::configure_mqtt(const char* hostname, const char* username, const char* password) {
-  system->add(mqtt = new System_MQTT(hostname, username, password));  
+  system->add(mqtt = new System_MQTT(hostname, username, password));
+  messages->addUplink(mqtt->uplink);
 }
 // No username or password in the image: the node asks the server for its own at first boot, and
 // keeps it in LittleFS. The enrolment secret it presents grants only enrolment.
 void System_Frugal::configure_mqtt_enrolled(const char* hostname, const char* enrolment_secret) {
   system->add(mqtt = new System_MQTT(hostname, nullptr, nullptr));
+  messages->addUplink(mqtt->uplink);
   mqtt->configure_enrolment(enrolment_secret);
 }
 void System_Frugal::configure_power(System_Power_Type t, unsigned long cycle_ms, unsigned long wake_ms) {
@@ -338,6 +356,10 @@ void System_Frugal::pre_setup() {
   readConfigFromFS(); // Reads config (project, name) and passes to our dispatch - note this just reads frugal_iot/ not other directories which are read in actuator,sensor,control,system_xxx.setup
 }
 void System_Frugal::setup() {
+  /* First: a deep-sleep wake by a wakeOnPin() pin - a rain tip - is handled and, usually, goes
+   * straight back to sleep from in here. The modules are constructed by now, so have registered.
+   */
+  powercontroller->pinWakeFastPath();
   // By the time this is run, mqtt should have been added, and serial started in main.cpp -> pre_setup
   #ifdef SYSTEM_FRUGAL_DEBUG
     Serial.print(F("Setup: "));
@@ -402,8 +424,44 @@ void System_Frugal::periodically() {
 }
 
 // Main loop() - call this from main.cpp
+#ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+  #ifndef SYSTEM_FRUGAL_LOOP_REPORT_MS
+    #define SYSTEM_FRUGAL_LOOP_REPORT_MS 10000
+  #endif
+/* Every SYSTEM_FRUGAL_LOOP_REPORT_MS: the longest loop() pass in that time, and the slowest single
+ * module call - everything else on the main task, ESP-NOW answers included, waits that long.
+ * Excludes the delay(10) at the end of each pass.
+ */
+static void loopReport(const unsigned long passMs) {
+  static unsigned long longestMs = 0;
+  static unsigned long passes = 0;
+  static unsigned long reportAt = 0;
+  passes++;
+  if (passMs > longestMs) { longestMs = passMs; }
+  if (millisReached(reportAt)) {
+    Serial.print(F("loop: longest pass ")); Serial.print(longestMs); Serial.print(F("ms of "));
+    Serial.print(passes); Serial.print(F(" passes, slowest call "));
+    if (System_Group::slowestFn) {
+      Serial.print(System_Group::slowestGroup); Serial.print(F("/")); Serial.print(System_Group::slowestMember);
+      Serial.print(F(" ")); Serial.print(System_Group::slowestFn); Serial.print(F("() "));
+      Serial.print(System_Group::slowestMs); Serial.println(F("ms"));
+    } else {
+      Serial.println(F("none"));
+    }
+    longestMs = 0;
+    passes = 0;
+    System_Group::slowestMs = 0;
+    System_Group::slowestFn = nullptr;
+    reportAt = millis() + SYSTEM_FRUGAL_LOOP_REPORT_MS;
+  }
+}
+#endif
+
 void System_Frugal::loop() {
   //Serial.print(F("⏳1"));
+  #ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+    const unsigned long passStart = millis();
+  #endif
   // Held for the whole pass so an external sleep (LoRaMesher) cannot freeze it part way - see
   // "External sleep" in power.cpp. Keep the delay() below OUTSIDE it: that is the only time an
   // external sleeper can get in, and without it every request would be refused.
@@ -420,6 +478,9 @@ void System_Frugal::loop() {
     timeForPeriodic = true; // reset after sleep (note deep sleep comes in at top again)
   }
   powercontroller->unlockLoop();
+  #ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+    loopReport(millis() - passStart);
+  #endif
   delay(10); // Slow down and let other things run
 }
 void System_Frugal::startSerial(uint32_t baud, uint16_t serial_delay) {

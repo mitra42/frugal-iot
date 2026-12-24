@@ -13,7 +13,6 @@
 // #define ACTUATOR_LCD_ROWS 4
 // #define SENSOR_BATTERY_PIN 0 // Read battery voltage on pin 0 as its external (note pin 5 failed for some reason)
 // #define SENSOR_BATTERY_VOLTAGE_DIVIDER 2 // Typically use a 100k+100k voltage divider on external power supplies
-// #define ACTUATOR_LCD_DEBUG
 // #define SENSOR_LOADCELL_DEBUG
 // #define CONTROL_MENU_DEBUG
 // #define CONTROL_MENU_CAPTIVE_WANT // the menu on the captive portal page as well
@@ -24,6 +23,7 @@
 // #define SYSTEM_POWER_DEBUG
 // #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "loadcell"
+// #define SYSTEM_MDNS_DEBUG
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096 // defaults to 16384 and additional to RAM size figure in build
 
 #if (defined(S2_MINI) + defined(S2_MINI_LCD) + defined(S2_MINI_OLED)) > 1
@@ -32,6 +32,9 @@
 // [env:s2_mini] - Tools > Board: LOLIN S2 Mini. The default of 3 for this board
 #if (defined(ARDUINO_LOLIN_S2_MINI) && !defined(S2_MINI_LCD) && !defined(S2_MINI_OLED)) || defined(S2_MINI)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "s2_mini"
   #define SENSOR_LOADCELL_DOUTPIN 33
   #define SENSOR_LOADCELL_SCKPIN 35
@@ -44,6 +47,9 @@
 // [env:s2_mini_lcd] - Tools > Board: LOLIN S2 Mini, then -DS2_MINI_LCD in a build_opt.h beside the .ino (see README.md)
 #if defined(S2_MINI_LCD)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "s2_mini_lcd"
   #define SENSOR_LOADCELL_DOUTPIN 16
   #define SENSOR_LOADCELL_SCKPIN 18
@@ -57,6 +63,9 @@
 // [env:s2_mini_oled] - Tools > Board: LOLIN S2 Mini, then -DS2_MINI_OLED in a build_opt.h beside the .ino (see README.md)
 #if defined(S2_MINI_OLED)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "s2_mini_oled"
   #define SENSOR_LOADCELL_DOUTPIN 16
   #define SENSOR_LOADCELL_SCKPIN 18
@@ -79,6 +88,9 @@
 // [env:c3_oled_72x40] - Tools > Board: LOLIN C3 Mini. The default of 4 for this board
 #if (defined(ARDUINO_LOLIN_C3_MINI) && !defined(TEST1) && !defined(TEST3) && !defined(TEST4)) || defined(C3_OLED_72X40)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "c3_oled_72x40"
   #define SENSOR_LOADCELL_DOUTPIN 0
   #define SENSOR_LOADCELL_SCKPIN 1
@@ -93,6 +105,9 @@
 // [env:test1] - Tools > Board: LOLIN C3 Mini, then -DTEST1 in a build_opt.h beside the .ino (see README.md)
 #if defined(TEST1)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "test1"
   #define ARDUINO_C3_OLED_72x40
   #define ACTUATOR_OLED_WANT
@@ -103,6 +118,9 @@
 // [env:test3] - Tools > Board: LOLIN C3 Mini, then -DTEST3 in a build_opt.h beside the .ino (see README.md)
 #if defined(TEST3)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "test3"
   #define ARDUINO_C3_OLED_72x40
   #define ACTUATOR_OLED_WANT
@@ -114,6 +132,9 @@
 // [env:test4] - Tools > Board: LOLIN C3 Mini, then -DTEST4 in a build_opt.h beside the .ino (see README.md)
 #if defined(TEST4)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define SYSTEM_OTA_SUFFIX "test4"
   #define ARDUINO_C3_OLED_72x40
   #define ACTUATOR_OLED_WANT
@@ -147,8 +168,16 @@
 // [env:test2] - Tools > Board: Heltec WiFi LoRa 32(V3)
 #if defined(ARDUINO_heltec_wifi_lora_32_V3) || defined(TEST2)
   #define FRUGAL_IOT_BOARD_CONFIGURED
+  #define SYSTEM_ESPNOW_WANT // ESP32 only - build_unflags_esp8266 removes it on ESP8266, about 10k of flash
+  #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only - build_unflags_esp8266 removes it on ESP8266
+  // #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
   #define ARDUINO_heltec_wifi_lora_32_V32
   #define SYSTEM_OTA_SUFFIX "test2"
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
+  // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
+  // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
+  // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
+  // #define RADIOLIB_DEBUG_BASIC // Debugging from RadioLib
   #define SENSOR_BUTTON_ONE_PIN 0 // PRG - BUTTON_BUILTIN in _settings.h
   #define CONTROL_MENU_DEBUG
 #endif // ARDUINO_heltec_wifi_lora_32_V3

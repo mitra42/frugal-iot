@@ -16,6 +16,7 @@ class System_Discovery : public System_Base {
   private: 
     uint8_t timer_index;
     String projectTopic;
+    bool announced = false; // quickAdvertise() has sent once since restart - see there
     void quickAdvertise();
 };
 

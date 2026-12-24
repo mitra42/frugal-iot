@@ -53,8 +53,15 @@
 #include "system/power.h"
 #include "system/interface.h"
 #include "misc.h" // pinsPowerUp / pinsPowerDown - System_Power is not a System_SensorActuator
+#include <initializer_list> // for (pin : {SYSTEM_RELEASE_PINS})
 #ifdef ESP32
-  #include "driver/gpio.h" // gpio_deep_sleep_hold_en
+  #include "driver/gpio.h" // gpio_deep_sleep_hold_en, gpio_wakeup_enable
+  #include "soc/soc_caps.h"
+  #include "hal/gpio_ll.h" // pinFired() - inline, so usable from an ISR in IRAM
+  #include "soc/gpio_struct.h"
+  #if SOC_PM_SUPPORT_EXT1_WAKEUP
+    #include "driver/rtc_io.h" // The RTC pulls for an ext1 wake
+  #endif
 #endif
 #include "system/frugal.h"
 
@@ -65,12 +72,14 @@
 #ifndef SYSTEM_POWER_BAD_READING_MV
   // Any readings below this point are likely bad readings as device wouldnt be alive at 2.5V 
   // This may need tweaking with experience
-  // Examples seen: C3Pico pin3 floating = 1792 
+  // A floating pin is caught before this on ESP32 (Sensor_Battery::floating); this still covers ESP8266 and input-only pins
   #define SYSTEM_POWER_BAD_READING_MV 2500.0
 #endif
 //#define SYSTEM_POWER_LOW_MS 10000
 #ifndef SYSTEM_POWER_LOW_MS
-  #define SYSTEM_POWER_LOW_MS (60 * 60 * 1000) // Presume solar - lets go for 1 hour intervals - TODO-194 try longer or shorter levels
+  // Presume solar. 15 min, not an hour, so a node does not lose up to an hour of the morning once the panel
+  // is charging - a check is a boot and an ADC read, small next to the deep sleep current between them
+  #define SYSTEM_POWER_LOW_MS (15 * 60 * 1000) // TODO-194 try longer or shorter levels
 #endif
 
 #ifndef SYSTEM_POWER_LOCK_WAIT_MS
@@ -144,6 +153,21 @@ void printTaskList() {
 #else
   uint32_t timers[TIMER_LENGTH] = {0,0,0,0,0,0,0,0}; // Array used by entities
 #endif
+
+/* Words for modules - see rtc_next() in power.h. Not shifted with the timers. On ESP8266 only RAM -
+ * it has no GPIO wake, so a pulse count is only kept while awake anyway; RTC user memory would be
+ * the place if that is ever wanted.
+ */
+#ifdef ESP32
+  RTC_DATA_ATTR static uint32_t rtcWords[SYSTEM_POWER_RTC_WORDS] = {0};
+  // When the current deep sleep is due to end, as sleepSafeMillis() - so a pin wake can sleep the rest
+  RTC_DATA_ATTR static uint32_t rtcWakeDueMs = 0;
+  // The wake pins armed - so idle - for the current deep sleep; 0 if none. See pinWakeCount().
+  RTC_DATA_ATTR static uint64_t rtcArmedPins = 0;
+#else
+  static uint32_t rtcWords[SYSTEM_POWER_RTC_WORDS] = {0};
+#endif
+volatile bool System_Power::wakeRequested = false;
 //TODO-23 think about roll-over of timers and routines that test against a number maybe not rolled over
 
 // ======
@@ -259,6 +283,249 @@ void System_Power::timers_clampFuture(const uint32_t max_secs) {
   }
 }
 
+// ================== RTC words and wake-on-pin - see power.h ==================
+
+uint8_t System_Power::rtc_next(const uint8_t n) {
+  if (((uint16_t)rtc_index + n) > SYSTEM_POWER_RTC_WORDS) {
+    Serial.println(F("ERROR - SYSTEM_POWER_RTC_WORDS too small")); // From a constructor, so may be lost if Serial not started
+    return SYSTEM_POWER_RTC_NONE;
+  }
+  const uint8_t i = rtc_index;
+  rtc_index += n;
+  return i;
+}
+volatile uint32_t* System_Power::rtc_word(const uint8_t i) {
+  return (volatile uint32_t*)&rtcWords[i];
+}
+
+#ifdef ESP32
+// The GPIO interrupt type for an attachInterrupt() mode. Inline, so pinFired() stays in IRAM.
+static inline gpio_int_type_t intrTypeFor(const uint8_t mode) {
+  return (mode == CHANGE) ? GPIO_INTR_ANYEDGE : (mode == RISING) ? GPIO_INTR_POSEDGE : GPIO_INTR_NEGEDGE;
+}
+#endif
+
+bool System_Power::wakeOnPin(const uint8_t pin, const uint8_t level, System_Base* module, const uint8_t mode) {
+  #ifdef ESP32
+    if (wakePinCount >= SYSTEM_POWER_WAKE_PINS) {
+      Serial.println(F("ERROR - SYSTEM_POWER_WAKE_PINS too small"));
+      return false;
+    }
+    wakePins[wakePinCount++] = { pin, level, mode ? mode : (uint8_t)((level == LOW) ? FALLING : RISING), module };
+    #if SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP // C3, C6: a fixed set, GPIO0-5 on a C3
+      return (SOC_GPIO_DEEP_SLEEP_WAKE_VALID_GPIO_MASK >> pin) & 1;
+    #elif SOC_PM_SUPPORT_EXT1_WAKEUP      // ESP32, S2, S3: any RTC GPIO
+      return rtc_gpio_is_valid_gpio((gpio_num_t)pin);
+    #else
+      return false;
+    #endif
+  #else // ESP8266 - no GPIO wake
+    (void)pin; (void)level; (void)module; (void)mode;
+    return false;
+  #endif
+}
+
+void IRAM_ATTR System_Power::pinFired(const uint8_t pin, const uint8_t mode) {
+  #ifdef ESP32
+    // gpio_ll is inline, so this stays in IRAM; gpio_set_intr_type() is in flash
+    gpio_ll_set_intr_type(&GPIO, pin, intrTypeFor(mode));
+  #else
+    (void)pin; (void)mode;
+  #endif
+}
+
+void IRAM_ATTR System_Power::requestWake() {
+  wakeRequested = true;
+}
+
+/* Wait up to wait_ms for each pin to be idle - a reed still closed from the pulse that woke us -
+ * then arm it. A pin still held is left out of this sleep: armed, it would wake the chip at once,
+ * over and over. The pulse that ends the hold is then missed, but not the next one.
+ */
+uint64_t System_Power::armWakePins(const bool deep, const unsigned long wait_ms) {
+  uint64_t mask = 0;
+  #ifdef ESP32
+    #if SOC_PM_SUPPORT_EXT1_WAKEUP
+      uint64_t ext1 = 0;
+      uint8_t ext1Level = LOW; // ext1 has one level for all its pins - the first pin's, others of the other level are skipped
+    #endif
+    for (uint8_t i = 0; i < wakePinCount; i++) {
+      const WakePin& w = wakePins[i];
+      const unsigned long start = millis();
+      while ((digitalRead(w.pin) == w.level) && ((millis() - start) < wait_ms)) {
+        delay(1);
+      }
+      if (digitalRead(w.pin) == w.level) {
+        continue;
+      }
+      if (deep) {
+        #if SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
+          if (!((SOC_GPIO_DEEP_SLEEP_WAKE_VALID_GPIO_MASK >> w.pin) & 1)) {
+            continue;
+          }
+          // The IDF sets the pull to the opposite of the level, and holds the pin, as it sleeps
+          esp_deep_sleep_enable_gpio_wakeup(1ULL << w.pin,
+            (w.level == LOW) ? ESP_GPIO_WAKEUP_GPIO_LOW : ESP_GPIO_WAKEUP_GPIO_HIGH);
+        #elif SOC_PM_SUPPORT_EXT1_WAKEUP
+          if (!rtc_gpio_is_valid_gpio((gpio_num_t)w.pin) || (ext1 && (w.level != ext1Level))) {
+            continue;
+          }
+          ext1Level = w.level;
+          ext1 |= (1ULL << w.pin);
+          // The digital pull-up is off in deep sleep - use the RTC one, and keep its domain powered
+          if (w.level == LOW) {
+            rtc_gpio_pullup_en((gpio_num_t)w.pin);
+            rtc_gpio_pulldown_dis((gpio_num_t)w.pin);
+          } else {
+            rtc_gpio_pulldown_en((gpio_num_t)w.pin);
+            rtc_gpio_pullup_dis((gpio_num_t)w.pin);
+          }
+        #else
+          continue;
+        #endif
+      } else {
+        gpio_wakeup_enable((gpio_num_t)w.pin, (w.level == LOW) ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL);
+      }
+      mask |= (1ULL << w.pin);
+    }
+    #if SOC_PM_SUPPORT_EXT1_WAKEUP
+      if (ext1) {
+        esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON); // For the RTC pulls
+        #if CONFIG_IDF_TARGET_ESP32 // The original ESP32 has ALL_LOW but no ANY_LOW - the same for one pin
+          esp_sleep_enable_ext1_wakeup(ext1, (ext1Level == LOW) ? ESP_EXT1_WAKEUP_ALL_LOW : ESP_EXT1_WAKEUP_ANY_HIGH);
+        #else
+          esp_sleep_enable_ext1_wakeup(ext1, (ext1Level == LOW) ? ESP_EXT1_WAKEUP_ANY_LOW : ESP_EXT1_WAKEUP_ANY_HIGH);
+        #endif
+      }
+    #endif
+    if (!deep && mask) {
+      esp_sleep_enable_gpio_wakeup();
+    }
+  #else
+    (void)deep; (void)wait_ms;
+  #endif
+  return mask;
+}
+
+// After a light sleep. gpio_wakeup_enable() left the interrupt on the LEVEL - put the edge back,
+// whether or not the ISR has already done so through pinFired().
+void System_Power::disarmWakePins() {
+  #ifdef ESP32
+    for (uint8_t i = 0; i < wakePinCount; i++) {
+      const WakePin& w = wakePins[i];
+      gpio_wakeup_disable((gpio_num_t)w.pin);
+      gpio_set_intr_type((gpio_num_t)w.pin, intrTypeFor(w.mode));
+    }
+  #endif
+}
+
+bool System_Power::wokeByPins(const uint64_t mask) {
+  bool sleepAgain = true;
+  for (uint8_t i = 0; i < wakePinCount; i++) {
+    const WakePin& w = wakePins[i];
+    if ((mask >> w.pin) & 1) {
+      #ifdef SYSTEM_POWER_DEBUG
+        Serial.print(F("Power: woken by pin ")); Serial.println(w.pin);
+      #endif
+      if (!w.module->wokeByPin(w.pin)) {
+        sleepAgain = false;
+      }
+    }
+  }
+  if (wakeRequested) {
+    wakeRequested = false;
+    sleepAgain = false;
+  }
+  return sleepAgain;
+}
+
+/* See power.h. pre_setup() has run - Serial, the rail, the battery check, the filesystem - but no
+ * module's setup(), and not WiFi. Going back to sleep here costs a boot, a rail switch and its
+ * SYSTEM_POWER_ON_DELAY: a fraction of a second, a few hundred times an hour in heavy rain.
+ */
+void System_Power::pinWakeFastPath() {
+  fastPathMs = millis(); // printed later by Sensor_Pulse under SENSOR_PULSE_DEBUG - USB is not up yet
+  pinWakeCount(); // Does not return if back to sleep
+  // After the count: the ISR attached sooner might take the release of the pulse that woke it
+  for (uint8_t i = 0; i < wakePinCount; i++) {
+    wakePins[i].module->wakePinSetup(wakePins[i].pin);
+  }
+}
+
+void System_Power::pinWakeCount() {
+  #ifdef ESP32
+    if (!wakePinCount || !wokeFromDeepSleep()) {
+      return;
+    }
+    uint64_t mask = 0;
+    const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    #if SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
+      if (cause == ESP_SLEEP_WAKEUP_GPIO) {
+        mask = esp_sleep_get_gpio_wakeup_status();
+      }
+    #endif
+    #if SOC_PM_SUPPORT_EXT1_WAKEUP
+      if (cause == ESP_SLEEP_WAKEUP_EXT1) {
+        mask = esp_sleep_get_ext1_wakeup_status();
+      }
+    #endif
+    for (uint8_t i = 0; i < wakePinCount; i++) {
+      gpio_hold_dis((gpio_num_t)wakePins[i].pin); // Held through the sleep by the IDF (C3) - free it to be read
+    }
+    /* A timer wake, but a pin that was idle when it went to sleep is active now: the pulse began
+     * during the boot, before anything could see it - the wake source is not armed while booting,
+     * and the ISR not attached yet. Treat it as a pin wake, except for going back to sleep. Not a
+     * pin that was not armed - a bucket resting on the reed would be counted on every wake.
+     * Measured on fiot02: the fast path runs \~115ms after the app starts, and a reed is closed
+     * for 75-210ms per tip, so most pulses in the boot are still in progress here.
+     */
+    bool duringBoot = false;
+    if (!mask && (cause == ESP_SLEEP_WAKEUP_TIMER) && rtcArmedPins) {
+      for (uint8_t i = 0; i < wakePinCount; i++) {
+        const WakePin& w = wakePins[i];
+        if ((rtcArmedPins >> w.pin) & 1) {
+          pinMode(w.pin, (w.level == LOW) ? INPUT_PULLUP : INPUT_PULLDOWN);
+          if (digitalRead(w.pin) == w.level) {
+            mask |= (1ULL << w.pin);
+          }
+        }
+      }
+      if (mask) {
+        // Not a filter capacitor still charging through the pull-up (\~4.5ms on fiot02 SENS2)
+        delay(SYSTEM_POWER_BOOT_PULSE_SETTLE_MS);
+        for (uint8_t i = 0; i < wakePinCount; i++) {
+          const WakePin& w = wakePins[i];
+          if (((mask >> w.pin) & 1) && (digitalRead(w.pin) != w.level)) {
+            mask &= ~(1ULL << w.pin);
+          }
+        }
+      }
+      duringBoot = (mask != 0);
+    }
+    rtcArmedPins = 0;
+    #ifdef SYSTEM_POWER_DEBUG
+      fastPathCaught = duringBoot ? 2 : mask ? 1 : 0;
+    #endif
+    if (!mask) {
+      return; // The timer - a normal wake
+    }
+    const bool sleepAgain = wokeByPins(mask);
+    if (duringBoot) {
+      return; // The timer woke it - the cycle is due anyway
+    }
+    const long remaining = (long)(rtcWakeDueMs - sleepSafeMillis());
+    #ifdef SYSTEM_POWER_DEBUG
+      Serial.print(F("Power: pin wake, ")); Serial.print(sleepAgain ? F("back to sleep for ") : F("staying awake, cycle had "));
+      Serial.println(remaining);
+    #endif
+    if (sleepAgain && (remaining >= (long)SYSTEM_POWER_MIN_SLEEP_MS)) {
+      pinsPowerDown(SYSTEM_POWER3v3_PIN, SYSTEM_POWER0_PIN); // pre_setup() turned the rail on
+      sleep(Power_Deep, (unsigned long)remaining);           // Does not return
+    }
+    // Else stay awake: a normal boot from here, as if the timer had woken it - a new cycle starts
+  #endif
+}
+
 
 // ================== setup =========== called from main.cpp::setup ========
 // Board level power - a board with one pin gating its peripherals sets SYSTEM_POWER3v3_PIN (see
@@ -274,11 +541,12 @@ void System_Power::periodically() {
 
 void System_Power::checkLevel() {
   // Note Serial is not enabled at this point
-  // TODO-194 handle case where no battery measurement possible
+  // No battery measurement possible - a floating pin - reads as NAN, which no comparison below is true for
   if (frugal_iot.battery) {
     const float vv = frugal_iot.battery->readValidateConvert(); // Millivolts
     #ifdef SYSTEM_POWER_DEBUG
       Serial.print(F("Checking power at startup ")); Serial.println(vv);
+      if (isnan(vv)) Serial.println(F("Battery: no reading, pin floating - not sleeping on it"));
     #endif
     #ifdef SYSTEM_POWER_PANIC_MV // Not currently using
       if ( (vv > 1.0) && (vv < SYSTEM_POWER_PANIC_MV)) { // If its less than 1 (typically 0) then its a bad reading, ignore it
@@ -290,7 +558,7 @@ void System_Power::checkLevel() {
     #ifdef SYSTEM_POWER_LOW_MV
       if ( (vv > SYSTEM_POWER_BAD_READING_MV) && (vv < SYSTEM_POWER_LOW_MV)) {
         Serial.print(vv); Serial.println("mv low voltage going go sleep");
-        // options here could be .... send readings, but with long gaps; just deep sleep now for longer time (so e.g. check every 60 mins for power back)
+        // options here could be .... send readings, but with long gaps; just deep sleep now for longer time (SYSTEM_POWER_LOW_MS, then check for power back)
         /* NO prepare() here, deliberately - do not "fix" this.
          *
          * checkLevel() exists to get to deep sleep FAST when the battery is low, before the rail
@@ -304,7 +572,7 @@ void System_Power::checkLevel() {
          * few register writes, but it would also hold a valve OPEN on a flat battery, so it is
          * not obviously the safer choice and has not been done.
          */
-        sleep(Power_Deep, SYSTEM_POWER_LOW_MS);
+        sleep(Power_Deep, SYSTEM_POWER_LOW_MS, false); // Not woken by pins - nothing should spend the battery
       }
     #endif
   }
@@ -320,6 +588,15 @@ void System_Power::checkLevel() {
  * setup(). See SYSTEM_POWER3v3_PIN in power.h.
  */
 void System_Power::pre_setup() {
+  #ifdef SYSTEM_RELEASE_PINS // See power.h - pins left driven by e.g. the ROM, that would back-power a rail
+    for (const uint8_t pin : {SYSTEM_RELEASE_PINS}) {
+      #ifdef ESP32
+        pinMode(pin, INPUT_PULLDOWN);
+      #else
+        pinMode(pin, INPUT); // ESP8266 has no pull-downs, except on GPIO16
+      #endif
+    }
+  #endif
   #ifdef ESP8266 // The timers and the clock across deep sleep - see TIMER_LENGTH above
     if (wokeFromDeepSleep()) {
       struct timeval tv; // The clock, from the time the wake was due
@@ -344,6 +621,12 @@ void System_Power::pre_setup() {
   #endif
 }
 void System_Power::setup() {
+  // Config first: recover() and LightWifi_setup() use mode, and recover() reports wake_ms - which,
+  // read after, was the compiled-in value on every wake whatever power/wake had been set to
+  readConfigFromFS(); // Reads config (mode, wake, cycle) and passes to our dispatch
+  #ifdef SYSTEM_POWER_DEBUG
+    Serial.printf("Setup %s: %lu of %lu\n", name.c_str(), wake_ms, cycle_ms);
+  #endif
   if (wokeFromDeepSleep()) {
     // Only a deep sleep reboots - recovering from other modes doesn't run setup() at all.
     Serial.println(F("Power: Waking from deep"));
@@ -356,12 +639,6 @@ void System_Power::setup() {
       if (mode & DelaySleepBit) { // We'll use conditions to auto enter sleep (doesnt work yet)
         LightWifi_setup();
       }
-    #endif
-  }
-  {
-    readConfigFromFS(); // Reads config (mode, wake, cycle) and passes to our dispatch
-    #ifdef SYSTEM_POWER_DEBUG
-      Serial.printf("Setup %s: %lu of %lu\n", name.c_str(), wake_ms, cycle_ms); 
     #endif
   }
   // esp_log_level_set("*", ESP_LOG_DEBUG); // Optional aggressive debugging! 
@@ -470,7 +747,7 @@ void System_Power::prepare() {
 }
 // ================== sleep =========== called from maybeSleep ========= TO-ADD-POWERMODE
 
-void System_Power::sleep(System_Power_Type forceMode, unsigned long sleep_millisecs) {
+void System_Power::sleep(System_Power_Type forceMode, unsigned long sleep_millisecs, const bool wakePinsOn) {
   // forceMode and sleep_millisecs override default sleep - used for example to deep sleep for an hour when power low
   if (!forceMode) {
     forceMode = mode; 
@@ -481,37 +758,71 @@ void System_Power::sleep(System_Power_Type forceMode, unsigned long sleep_millis
   if (forceMode) { // != Power_Loop
     #ifdef ESP32
       if (forceMode & LightSleepBit) {
-        if (forceMode & WakeOnTimerBit) {
-          #ifdef SYSTEM_POWER_DEBUG
-            Serial.print(F("Sleeping for ")); Serial.println(sleep_millisecs);
+        /* A loop only for wakeOnPin() pins: a pin wake whose modules all want to sleep again goes
+         * back to sleep for the rest of the time, rather than ending the cycle. millis() runs on
+         * through a light sleep, so it measures what is left.
+         */
+        const unsigned long sleepStart = millis();
+        unsigned long remaining = sleep_millisecs;
+        bool again;
+        do {
+          again = false;
+          if (forceMode & WakeOnTimerBit) {
+            #ifdef SYSTEM_POWER_DEBUG
+              Serial.print(F("Sleeping for ")); Serial.println(remaining);
+            #endif
+            // 64 bit: in 32, microseconds overflow for any sleep over ~71 minutes
+            esp_sleep_enable_timer_wakeup((uint64_t)remaining * 1000ULL); // Wake on clock
+          }
+          if (forceMode & WakeOnWiFiBit) { // I don't think this is working yet
+            esp_sleep_enable_wifi_wakeup();
+          }
+          const uint64_t armed = wakePinsOn ? armWakePins(false, SYSTEM_POWER_WAKE_RELEASE_MS) : 0;
+          /* The sleep itself. This call went missing in January 2026 (45afe69) - the wakeups were still
+           * armed but nothing slept, so Power_Light ran prepare() and recover() back to back.
+           * Flush first: the UART stops with the clocks, cutting off whatever is still in its buffer.
+           */
+          Serial.flush();
+          /* Serial on the chip's own USB (USB Serial/JTAG - e.g. C3 Pico), not a USB-UART chip, stops
+           * answering the host while asleep and does not recover on its own: the port stays open on
+           * the computer but nothing more arrives. So unplug it cleanly first - end() drives D+/D-
+           * low, which the host sees as a disconnect - and re-attach after, so the host re-enumerates
+           * and a monitor that reconnects (PlatformIO's does by default) picks it up again. The sleep
+           * itself is the gap the host needs to notice, and the D+ pull-up is off meanwhile.
+           * Note HWCDC::begin() has a re-enumeration of its own commented out, as it hung a terminal.
+           */
+          #if defined(ANY_DEBUG) && ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+            Serial.end();
           #endif
-          // 64 bit: in 32, microseconds overflow for any sleep over ~71 minutes
-          esp_sleep_enable_timer_wakeup((uint64_t)sleep_millisecs * 1000ULL); // Wake on clock
-        }
-        if (forceMode & WakeOnWiFiBit) { // I don't think this is working yet
-          esp_sleep_enable_wifi_wakeup();
-        }
-        /* The sleep itself. This call went missing in January 2026 (45afe69) - the wakeups were still
-         * armed but nothing slept, so Power_Light ran prepare() and recover() back to back.
-         * Flush first: the UART stops with the clocks, cutting off whatever is still in its buffer.
-         */
-        Serial.flush();
-        /* Serial on the chip's own USB (USB Serial/JTAG - e.g. C3 Pico), not a USB-UART chip, stops
-         * answering the host while asleep and does not recover on its own: the port stays open on
-         * the computer but nothing more arrives. So unplug it cleanly first - end() drives D+/D-
-         * low, which the host sees as a disconnect - and re-attach after, so the host re-enumerates
-         * and a monitor that reconnects (PlatformIO's does by default) picks it up again. The sleep
-         * itself is the gap the host needs to notice, and the D+ pull-up is off meanwhile.
-         * Note HWCDC::begin() has a re-enumeration of its own commented out, as it hung a terminal.
-         */
-        #if defined(ANY_DEBUG) && ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
-          Serial.end();
-        #endif
-        // https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/sleep_modes.html#_CPPv421esp_light_sleep_startv
-        esp_light_sleep_start();
-        #if defined(ANY_DEBUG) && ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
-          Serial.begin();
-        #endif
+          // https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/sleep_modes.html#_CPPv421esp_light_sleep_startv
+          esp_light_sleep_start();
+          #if defined(ANY_DEBUG) && ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+            Serial.begin();
+          #endif
+          if (armed) {
+            disarmWakePins();
+            if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+              #if SYSTEM_POWER_LIGHT_WAKE_ISR // The ISRs have done the work - see power.h
+                again = !wakeRequested;
+                wakeRequested = false;
+              #else // Ask the modules whose pins are still at their level
+                uint64_t active = 0;
+                for (uint8_t i = 0; i < wakePinCount; i++) {
+                  if (((armed >> wakePins[i].pin) & 1) && (digitalRead(wakePins[i].pin) == wakePins[i].level)) {
+                    active |= (1ULL << wakePins[i].pin);
+                  }
+                }
+                again = wokeByPins(active);
+              #endif
+              const unsigned long slept = millis() - sleepStart;
+              if (again && ((slept + SYSTEM_POWER_MIN_SLEEP_MS) <= sleep_millisecs)) {
+                remaining = sleep_millisecs - slept;
+              } else {
+                again = false;
+              }
+            }
+          }
+        } while (again);
       }
     #endif
     #ifdef ESP32
@@ -535,6 +846,11 @@ void System_Power::sleep(System_Power_Type forceMode, unsigned long sleep_millis
         #if !SOC_GPIO_SUPPORT_HOLD_SINGLE_IO_IN_DSLP
           gpio_deep_sleep_hold_en();
         #endif
+        rtcArmedPins = 0;
+        if (wakePinsOn && (forceMode & WakeOnTimerBit)) { // Not the Power_Panic sleep
+          rtcArmedPins = armWakePins(true, SYSTEM_POWER_WAKE_RELEASE_MS);
+          rtcWakeDueMs = sleepSafeMillis() + sleep_millisecs; // So a pin wake can sleep the rest - pinWakeFastPath()
+        }
         if (forceMode & WakeOnTimerBit) {
           // millis() and esp_timer_get_time() both reset to 0 after deep sleep - see sleepSafeSecs().
           esp_deep_sleep((uint64_t)sleep_millisecs * 1000ULL); // 64 bit - see the light sleep above
@@ -722,7 +1038,14 @@ bool System_Power::externalSleepRequest(const unsigned long ms) {
     }
     if (externalHold) {
       allow = sleepPermitted(ms, ExternalSleepBit | LightSleepBit | WakeOnTimerBit);
-      if (!allow) { // Let loop() go now - OnWakeUp may never come, and if it does externalWake() copes
+      if (allow) {
+        /* Armed for every slot: an ISR that fired between slots set its pin back to the edge
+         * (pinFired()), which would not wake it. No waiting for a held pin - LoRaMesher wants this
+         * fast - so it is left out of this slot. Nothing asks wokeByPin(): the pin is on its LEVEL
+         * while armed, so the ISR fires as soon as the CPU is awake, and does the work.
+         */
+        armWakePins(false, 0);
+      } else { // Let loop() go now - OnWakeUp may never come, and if it does externalWake() copes
         externalHold = false;
         xSemaphoreGive(loopLock);
       }
@@ -733,6 +1056,7 @@ bool System_Power::externalSleepRequest(const unsigned long ms) {
 }
 void System_Power::externalWake() {
   #ifdef ESP32
+    disarmWakePins();
     if (externalHold) {
       externalHold = false;
       xSemaphoreGive(loopLock);

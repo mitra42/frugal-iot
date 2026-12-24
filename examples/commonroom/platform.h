@@ -20,6 +20,10 @@
 // #define SYSTEM_POWER_DEBUG
 // #define SYSTEM_WIFI_DEBUG
 #define SYSTEM_OTA_PREFIX "commonroom"
+#define SYSTEM_ESPNOW_WANT // ESP32 only, about 10k of flash
+#define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only
+// #define SYSTEM_MDNS_DEBUG
+// #define SYSTEM_WIFI_LR_WANT // 802.11 LR for ESP-NOW, ESP32 but not C2. Off: in a range walk it reached only a quarter to a half
 #define CONFIG_ASYNC_TCP_STACK_SIZE 4096
 
 // [env:s2_mini] - Tools > Board: LOLIN S2 Mini
@@ -39,7 +43,7 @@
 // [env:nodemcu_tambak] - Tools > Board: NodeMCU-32S. The default of 2 for this board
 #if (defined(ARDUINO_NodeMCU_32S) && !defined(NODEMCU_LAUT)) || defined(NODEMCU_TAMBAK)
   #define FRUGAL_IOT_BOARD_CONFIGURED
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
@@ -77,7 +81,7 @@
   #define SENSOR_INA219_MAX_CURRENT 3.2 // A - at 0.1 ohm the hardware ceiling is 0.32V/0.1 = 3.2A
   // #define SENSOR_INA219_CONFIG 0x3FFF // 32V, gain /8, 128-sample averaging, continuous
   // #define SENSOR_INA219_DEBUG
-  // #define SENSOR_BME280_ADDRESS 0x77 // default is 0x76; 0x77 if SDO tied high
+  // #define SENSOR_BME280_ADDRESS 0x77 // default: scan 0x76 then 0x77; set to pin one address
   // #define SENSOR_BME280_DEBUG
   #define LORA_IRQ 2 // from lpooking at schematic
   #define LORA_RADIO_TYPE loramesher::RadioType::kSx1276
@@ -92,7 +96,7 @@
 // [env:nodemcu_laut] - Tools > Board: NodeMCU-32S, then -DNODEMCU_LAUT in a build_opt.h beside the .ino (see README.md)
 #if defined(NODEMCU_LAUT)
   #define FRUGAL_IOT_BOARD_CONFIGURED
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
@@ -111,7 +115,7 @@
   #define I2C_SDA 21 // nodemcu default is 18
   #define I2C_SCL 22 // nodemcu default is 17
   #define SENSOR_BME280_WANT // this board has a BME280 - add it in main.cpp
-  // #define SENSOR_BME280_ADDRESS 0x76 // wiki says 0x76, which is the default
+  // #define SENSOR_BME280_ADDRESS 0x76 // wiki says 0x76; default scans 0x76 then 0x77
   #define SENSOR_INA219_WANT // this board has an INA219 - add it in main.cpp
   #define SENSOR_INA219_ADDRESS 0x41 // NOT the 0x40 default - wiki says 0x41 (A0 linked)
   #define SENSOR_INA219_SHUNT_OHMS 0.1
@@ -132,7 +136,7 @@
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define ARDUINO_heltec_wifi_lora_32_V32 // If using 3.2 board uncomment this
   #define SYSTEM_OTA_SUFFIX "heltec_wifi_lora_32_v32"
-  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F for Europe, 915.0F for US/AU; 433.0F for Asia
+  #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
   // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher

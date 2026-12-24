@@ -120,6 +120,21 @@ static void statusMQTT(Print* out) {
     frugal_iot.mqtt->captiveStatus(out);
   }
 }
+// The way to the broker in use - MQTT, or through a relay or gateway - with its cost and hops.
+// Nothing while there is none: the WiFi and MQTT lines already say why.
+static void statusUplink(Print* out) {
+  if (frugal_iot.messages->activeUplink() && frugal_iot.messages->activeUplink()->connected()) {
+    out->print(F("<p class=i>"));
+    out->print(T->Uplink);
+    out->print(F(": "));
+    out->print(html_entities(frugal_iot.messages->ownUplink()));
+    out->print(F(" (cost "));
+    out->print(frugal_iot.messages->ownCost());
+    out->print(F(", hops "));
+    out->print(frugal_iot.messages->ownHops());
+    out->print(F(")</p>"));
+  }
+}
 
 // A JSON string literal. UTF-8 passes through; only what JSON forbids raw is escaped.
 static void printJson(Print* out, const String& s) {
@@ -259,13 +274,15 @@ class CaptiveRequestHandler : public AsyncWebHandler {
        */
       response->print(String(F("<p><a href=\"http://")) + ip + F("/status\">Status</a> &middot; <a href=\"http://") + ip + F("/status?full\">Status (full)</a></p><hr>"));
 
-      // WiFi and MQTT status, refreshed in place as the connection progresses - innerHTML (data-h),
+      // WiFi, MQTT and uplink status, refreshed in place as the connection progresses - innerHTML (data-h),
       // as each is a whole <p>. Wrapped here rather than by System_Group, as it is not in captiveLines()
       frugal_iot.captive->startRefresh(response, frugal_iot.captive->id, SYSTEM_CAPTIVE_STATUS_REFRESH_MS);
       response->print(F("<div data-t=captive/wifi data-h>"));
       statusWiFi(response);
       response->print(F("</div><div data-t=captive/mqtt data-h>"));
       statusMQTT(response);
+      response->print(F("</div><div data-t=captive/uplink data-h>"));
+      statusUplink(response);
       response->print(F("</div></div>"));
       String selectSSID = pendingSSID.length() ? pendingSSID : WiFi.SSID();
       //Dropdown of SSIDs (see WiFiSettings.cpp ~L310)
@@ -598,6 +615,9 @@ void System_Captive::captiveValues(Captive_Values* values, const String& moduleI
     StringPrint mqtt;
     statusMQTT(&mqtt);
     values->add("captive/mqtt", mqtt.s);
+    StringPrint uplink;
+    statusUplink(&uplink);
+    values->add("captive/uplink", uplink.s);
   }
 }
 

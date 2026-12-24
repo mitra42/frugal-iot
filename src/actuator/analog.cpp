@@ -28,11 +28,11 @@ void Actuator_Analog::act() {
   float v = input->floatValue();
   if (v < 0) { v = 0; }
   if (v > vref) { v = vref; }
-  const uint32_t raw = (uint32_t)((v / vref) * (ACTUATOR_ANALOG_STEPS - 1) + 0.5f); // round, not truncate
+  const uint32_t raw = (uint32_t)((v / vref) * ACTUATOR_ANALOG_FULLSCALE + 0.5f); // round, not truncate. FULLSCALE: see analog.h
   #ifdef ACTUATOR_ANALOG_DEBUG
     Serial.print(F("Actuator_Analog ")); Serial.print(id); Serial.print(F(" = "));
     Serial.print(v, 3); Serial.print(F("V raw=")); Serial.print(raw);
-    Serial.print(F("/")); Serial.println(ACTUATOR_ANALOG_STEPS - 1);
+    Serial.print(F("/")); Serial.println(ACTUATOR_ANALOG_FULLSCALE);
   #endif
   #if defined(ACTUATOR_ANALOG_IS_DAC)
     dacWrite(pin, (uint8_t)raw);

@@ -7,9 +7,6 @@
 // defines SENSOR_SHT_ADDRESS if dont define here or in platformio.ini
 #include "Frugal-IoT.h"
 
-#ifdef ACTUATOR_OLED_WANT
-  #include "control_oled_ht.h" // Custom display handler
-#endif
 // Change the parameters here to match your ... 
 // organization, project, id, description
 System_Frugal frugal_iot(SYSTEM_FRUGAL_ORG, SYSTEM_FRUGAL_PROJECT, "sht", "SHT Sensor");

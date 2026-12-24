@@ -28,6 +28,9 @@ class IO {
     const char* unit = nullptr;
     bool const wireable; // True if can wire this to/from others - note this flag is on the control, not on the sensor or actuator
     String wiredPath; // Topic also listening|sending to when wired
+    // Value has been queued by send() since boot, so discover() need not send it again. Echoes of a
+    // set/ (System_Message::maybeEcho) do not set it, so discover() may still send those once.
+    bool sent = false;
     IO();
     IO(const char * const sensorId, const char * const id, const String name, char const *color, const bool w = true);
     // Virtual only because the hierarchy is polymorphic and something deletes through an IO
@@ -40,7 +43,7 @@ class IO {
     virtual void setup();
     virtual bool dispatch(System_Message &msg);
     virtual String StringValue();
-    virtual void send();
+    virtual void send(System_Priority priority = PRIORITY_URGENT); // BACKGROUND from discover() - rule 10
     #ifdef CONTROL_DEBUG
       virtual void debug(const char* const where);
     #endif
@@ -299,7 +302,7 @@ class OUTbool : public OUT {
     virtual String StringValue();
   protected:
     bool dispatch(System_Message &msg) override;
-    void send() override;
+    void send(System_Priority priority = PRIORITY_URGENT) override;
     void debug(const char* const where);
     // void discover() override; // Use OUT::discover
 };

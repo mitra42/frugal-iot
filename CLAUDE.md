@@ -12,13 +12,28 @@ Every example `.ino` file must work in **both**:
 - **Arduino IDE** — open the `.ino` directly; dependencies installed via Library Manager
 - **PlatformIO** — referenced via `lib_deps = Frugal-IoT@^2.0.0` in `platformio.ini`
 
+And on **both ESP32 cores**:
+- **Arduino-ESP32 3.3.13** (pioarduino `55.03.313`, ESP-IDF 5.5) is the default. It is the
+  `platform_esp32` line that is on in every `platformio.ini`.
+- **4.0.0** (pioarduino `61.04.00`, ESP-IDF 6.1) is the commented-out line beside it. It builds
+  everywhere, but has not yet been run on hardware - issue #238.
+- Code that differs between the two is guarded with `#if ESP_ARDUINO_VERSION_MAJOR >= 4`, so 3.3.13
+  is unchanged (`actuator/analog.h`).
+- pioarduino keeps one copy of each package in `~/.platformio`. A 4.0 build replaces the framework
+  libs and toolchain that 3.3.13 projects use, and switching back reinstalls them, so give 4.0
+  experiments their own `PLATFORMIO_CORE_DIR`.
+
 Each example directory contains a `platform.h` file alongside the `.ino`. This file is
 **auto-generated** from the example's `platformio.ini` by running `scripts/prerelease.bash`
 (which calls `scripts/generate_platform_h.py`). It holds **only what PlatformIO would pass as
 `-D`**: each `[env:]`'s `build_flags` with every `${common.x}` reference followed and `extends =`
 honoured, as `#define` lines - a commented-out `;-D` as `// #define`, so a user can switch it on -
 inside an `#if` on that board's `ARDUINO_*` macro. Flags every env shares are written once at the
-top. Nothing else from the `.ini` (`lib_deps`, `platform`, `board`, the prose) is copied in: the
+top. A `-D` in the env's `build_unflags` is left out, matched as PlatformIO does (`-D X` drops X
+whatever its value, `-D X=1` only that), which is how an example turns a flag on for every board
+but a few: `SYSTEM_ESPNOW_WANT` is in `build_flags_library` and `build_unflags_esp8266` takes it
+off the ESP8266 envs, as `system/espnow.h` `#error`s there. A commented-out `;-D` that an unflag
+matches is left out as well, so `;-D SYSTEM_WIFI_LR_WANT` is not offered on ESP8266. Nothing else from the `.ini` (`lib_deps`, `platform`, `board`, the prose) is copied in: the
 first version echoed the whole file as comments, which made a 400-line `platform.h` nobody could
 follow and leaked `build_flags_loramesher` onto every board.
 
@@ -104,6 +119,20 @@ their PlatformIO one — `c3_pico` is `board = lolin_c3_mini` in PlatformIO, whi
 definition, but Arduino has a real `esp32:esp32:lolin_c3_pico` defining `ARDUINO_LOLIN_C3_PICO`
 natively. Some boards also need a menu option: TTGO LoRa32-OLED picks its variant through
 `Revision=TTGO_LoRa32_v21new`, and without it you silently get the V1 default.
+
+### Releasing OTA firmware: `scripts/OTA_RELEASE.md`
+
+How firmware for the keys an organization's nodes run is built and published: `ota_keys.py` and
+`ota_upload.py` (in the demo's `scripts/`) and `ota_build.py` (here). It has the runbook and why
+builds are staged outside the library tree.
+
+### Tests: `test/`, on a board, through messages
+
+`cd test && pio test -e c3_pico`. Each `test/suites/test_*` folder is one firmware/node built
+from the working tree (`symlink://..`), with `Sensor_Fake` for readings. Tests talk to it only
+through messages: `inject()` in, `System_Messages::outgoing` out (public for this reason). The
+board's LittleFS is **formatted** by every suite. ESP32 envs only. See `test/README.md` for the
+helpers and the PlatformIO quirks. When adding a module, add a suite for its message behaviour.
 
 ### Partitions: getting min_spiffs in the Arduino IDE
 
@@ -283,6 +312,11 @@ anything that is not `[A-Za-z0-9_]` turned into `_`:
 #if defined(S2_MINI_4X)
 ```
 
+**A selector that is a board's own name gets `_ENV` added**, so `[env:heltec_wifi_lora_32_V3]`'s is
+`HELTEC_WIFI_LORA_32_V3_ENV`. The Heltec boards' `build.defines` end in `-D{build.board}`, so the
+bare name is always defined on that board, and asking for the V3.2 env set off the "at most one"
+`#error` (found 2026-12-11). `get_env_selector()` checks against the `board_defines` table.
+
 Selecting a non-default env is then **one `#define`**, added at the top of the generated file
 above the first `// [env:` block. It replaced a scheme where the non-default env was emitted
 inside `#if 0` and choosing it meant editing two `#if` lines.
@@ -365,12 +399,11 @@ Frugal-IoT/
 │   │                       #   hcsr04, a01nyub, pm, sds011, hm3301, sensor [base class]…)
 │   ├── actuator/          # LED, digital output, OLED, LCD (actuator.h is the base class)
 │   └── control/           # Logic blocks (hysteresis, logger, logger_fs, blinken, carousel,
-│                           #   oled, oled_loramesher, httppost, gsheets, control.h [base class]…)
+│                           #   oled, oled_ht, oled_network, httppost, gsheets, control.h [base class]…)
 ├── examples/              # One subdirectory per example application
 │   ├── sht/             # Temperature + humidity with optional OLED
 │   ├── loadcell/          # HX711 weight scale, with a local menu - buttons, OLED/LCD/portal
 │   ├── soil/              # Soil moisture
-│   ├── loramesher/        # LoRa mesh gateway + node
 │   ├── agri/              # Agricultural multi-sensor
 │   ├── all/               # All sensors demo
 │   ├── blinken/           # LED blink patterns
@@ -378,6 +411,8 @@ Frugal-IoT/
 │   ├── bmpaht/            # BMP280 pressure + AHT20 temperature/humidity
 │   ├── datalogger/        # LittleFS data logging
 │   ├── ensaht/            # ENS160 air quality + AHT21
+│   ├── espnow/            # ESP-NOW relay, and a deep-sleeping node below it with no WiFi
+│   ├── network/           # LoRa node/gateway showing its links (Control_Oled_Network), and a range test
 │   ├── gps/               # GPS location via NMEA serial module + OLED
 │   ├── gsheets/           # Google Sheets integration
 │   ├── ultrasonic/        # Ultrasonic distance - any of the three drivers, by build flag
@@ -406,8 +441,8 @@ extra step and what to do when a build overflows the partition. Only the part be
 <!-- END generated -->
 ```
 
-is rewritten: text above or below it is left alone, which is how `loramesher/README.md` keeps its
-hand-written gateway/node instructions and still gets the board table. An example with no README
+is rewritten: text above or below it is left alone, which is how `network/README.md` keeps its
+hand-written walk instructions and still gets the board table. An example with no README
 gets one whose title and description come from `[platformio] name`/`description`, outside the
 markers so they stay editable. The board table is built from the same `group_envs()` `platform.h`
 is, so it cannot name a different env as the board's default than the header actually configures.
@@ -454,6 +489,11 @@ System_Frugal frugal_iot("org", "project", "Name", "Description"); // Name (e.g.
 | `loop()` | Only call in `loop()` | Drives the whole system |
 
 **`loop()`** does **not** block; return quickly. The watchdog resets if `loop()` stalls.
+`-D SYSTEM_FRUGAL_LOOP_DEBUG` prints, every 10 s, the longest pass and the slowest single module
+call (`loop: longest pass 8ms of 890 passes, slowest call system/power periodically() 4ms`) - the
+first thing to look at when a node answers slowly. It is what found the MQTT stall (see "MQTT, and
+the upstream queue" in `docs/MESSAGE_ROUTING.md`); the OTA check (~3.7 s, an HTTPS request) still
+blocks it.
 
 ### The node's name, its nodeid, and the access point's SSID
 
@@ -545,7 +585,7 @@ bits that will actually be applied, so a module objects only to what affects it:
 
 | Module | Refuses when |
 |---|---|
-| `System_MQTT` | connected, the last publish/subscribe got through, and either messages are still queued or something arrived in the last `SYSTEM_MQTT_QUIET_MS` (2s) - MQTT has no "end of retained messages" marker, so a quiet period is the test. A connection that cannot deliver does not hold the node awake |
+| `System_MQTT` | connected, the last publish/subscribe got through, and either messages are still queued or in flight or something arrived in the last `SYSTEM_MQTT_QUIET_MS` (2s) - MQTT has no "end of retained messages" marker, so a quiet period is the test. A connection that cannot deliver does not hold the node awake |
 | `System_Captive` | for `SYSTEM_CAPTIVE_STARTUP_MS` (3 min) after a reset - not a deep-sleep wake - so the AP can be found and joined; and while a client is on the AP **and** made a request in the last `SYSTEM_CAPTIVE_ACTIVE_MS` (2 min) |
 | `System_LoraMesher` | it is the gateway - found out at runtime, so a gateway built with `Power_Lora` just stays awake; and LoRaMesher's own light sleep until the node has fully joined (not while `JOINING`, when its slot timing is not yet the network's) |
 | `System_Power` | a LoRaMesher request (`ExternalSleepBit` in `how`) outside `Power_Lora`'s dormant period, or one that would end within `SYSTEM_POWER_EXTERNAL_MARGIN_MS` of the cycle's end |
@@ -562,6 +602,20 @@ inside `loop()`, so nothing can sleep during it.
 - **CPU**: LoRaMesher light-sleeps it between its own slots, from its own task, after asking
   `OnSleep` -> `System_Power::externalSleepRequest()`. `OnSleep`/`OnWakeUp` do **not** call
   `prepare()`/`recover()` - the peripherals are already off, and LoRaMesher wants them fast.
+
+The callbacks are registered on every LoRaMesher node, whatever its power mode: outside
+`Power_Lora`'s dormant period `externalSleepRequest()` refuses, so a `Power_Loop` node just says no
+to every slot. Until 2026-12-13 they were registered only under `SYSTEM_LORAMESHER_SLEEP`, which no
+`platformio.ini` had defined since October - so `Power_Lora` nodes went dormant but the CPU never
+slept. First seen working on a fiot03 node below gateway A (`sleep rq ... allowed`).
+
+**On a board using native USB for `Serial`** (`ARDUINO_USB_CDC_ON_BOOT` + `ARDUINO_USB_MODE`, e.g.
+fiot03, C3 Supermini), light sleep leaves the USB link dead until a reset - the monitor goes silent
+for good though the node keeps running. `System_Power::sleep()` has always detached (`Serial.end()`)
+before a `Power_Light` sleep and re-attached after; since 2026-12-13 `OnSleep`/`OnWakeUp` do the same
+for LoRaMesher's sleeps, in any build with a debug flag (`ANY_DEBUG`). USB stays detached for a whole
+run of sleep slots, so only the first `sleep rq ... allowed` of a run is printed, and the monitor
+reconnects once per run. Deep sleep needs nothing: its wake is a restart.
 
 `esp_light_sleep_start()` stops both cores, so `System_Frugal::loop()` holds `loopLock` (a FreeRTOS
 mutex) for its whole body and lets go only around its `delay(10)` - keep that delay outside the
@@ -796,6 +850,7 @@ esp32-a41f3c dev/lotus
 SHT Sensor - Temperature and humidity
 awake 412s
 time 12/09/26 14:07:33 GMT
+uplink MQTT frugaliot.naturalinnovation.org cost 1 hops 1
 
 sht/temperature 21.5
 sht/temperature/min 0.0 *
@@ -809,8 +864,10 @@ controlhysteresis/limit/wired esp32-a41f3c/sht/temperature
 **The `*` means the filesystem holds it**, so it survives a restart. That is the one thing on the
 page you cannot find out any other way — a value that is only in RAM looks identical to one that
 will come back after a reboot, and on a node in a field that difference is most of what you want
-to know. It is tested against the path `maybeWriteToFS()` would have written to:
-`/<topicTwig>/<param>`, or `/<topicTwig>/value` for the IO's own value.
+to know. It is tested against the file `maybeWriteToFS()` would have written, built the same
+way with `configPath()`: `/<module>.<io>.<param>`, or `/<module>.<io>.value` for the IO's own
+value. Until 2026-11-18 all three checks built the pre-flat `/<module>/<io>/<param>` path, so
+after the flat layout no `*` ever appeared - found by `test/suites/test_hysteresis`.
 
 **What the short form shows:** the value; the wired path when there is one; and min/max/color only
 when they **differ from the default** — the same test `discover()` makes. A parameter persisted at
@@ -819,15 +876,23 @@ its default value is a no-op, since it changes nothing at setup, so a line sayin
 **System modules report what they hold too.** `System_Base::statusLines` gives every module its
 `name` when that has been persisted (i.e. renamed — the compiled-in name is already in the header),
 and `System_Base::statusLine(out, leaf, value)` prints a module-level setting that is not an IO,
-checked against the `/<id>/<leaf>` path `writeConfigToFS()` uses. The rule is that the short form
+checked against the `configPath(id, leaf)` file `writeConfigToFS()` uses. The rule is that the short form
 carries whatever `dispatch()` handles and keeps in a member:
 
 | Module | Short form | Full form adds |
 |---|---|---|
-| `mqtt` | `hostname` | `connected` |
+| `mqtt` | `hostname` | `connected`; `inflight` (ESP32: handed to the MQTT task, not yet confirmed) |
 | `power` | `wake`, `cycle`, `mode` | |
 | `captive` | `language_code` | |
 | `wifi` | nothing — credentials live in `/wifi/<ssid>`, not in a member | `ssid`, `bars`, `status` |
+| `espnow` | `relay` if set; `below <nodeid> <address>` per live node below | `relaying`, `uplink` (relay, cost, hops, channel), `children`, `lr` (peers sent to at LR, with `SYSTEM_WIFI_LR_WANT`) |
+| `loramesher` | `below <nodeid> <address>` per live node below | `gateway` (nodeid, address, cost, hops, LoRa hops to it) |
+| `mdns` | `below <nodeid> <address>` per node going up through this one | `peers` (how many), `uplink` (the peer gone up through, cost, hops) |
+
+The header's `uplink` line is `System_Messages::ownUplink()` - the active uplink and what is at its
+other end (relay or gateway nodeid, or the broker) - with its cost and hops; the same three go up as
+`frugal_iot/uplink`, `frugal_iot/cost` and `frugal_iot/hops` whenever they change, and the portal
+shows them under the WiFi and MQTT lines. See rule 39 in `docs/MESSAGE_ROUTING.md`.
 
 `System_MQTT::statusLines` is the shape to copy. The full form is meant to be edited: when a
 feature is misbehaving, adding a `statusLine(out, "whatever", ...)` under `if (full)` is a
@@ -959,7 +1024,11 @@ controls whether the UX offers rewiring it at all.
    `Control_Hysteresis::act()` reads `inputs[0..3]->floatValue()`/`boolValue()` and calls
    `((OUTbool*)outputs[0])->set(...)`).
 4. `id`/`sensorId` matching happens inside `dispatch()` itself (`msg.module() == sensorId`), so it's
-   safe to call `dispatch()` on every `IN`/`OUT` for every message — most just no-op.
+   safe to call `dispatch()` on every `IN`/`OUT` for every message — most just no-op. It also has to
+   be done that way: a wired `IN` matches on `wiredPath`, a topic of another module or node, so a
+   container that tests `msg.module() == id` before calling its inputs never delivers a wired value.
+   `Actuator::dispatch()` did exactly that until 2026-12-07 (hardware check 1); `Control` and the
+   Sensors with an `IN` dispatch inputs outside the test.
 
 **Wiring one component to another** — either at construction/setup time in code, or later at runtime
 via MQTT (`.../wired` topic), or from the captive portal / LittleFS config:
@@ -1077,7 +1146,7 @@ needs nothing — `lib/data-loader.js` already filters `isNaN` out of the graph 
 | `Sensor_AHT21` | sensor/aht | Temperature + humidity (AHT21), as on the ENS160+AHT21 breakout |
 | `Sensor_Soil` | sensor/soil | Soil moisture (capacitive) |
 | `Sensor_Voltage` | sensor/voltage | Any DC voltage through a resistor divider (mV). Uses the calibrated `analogReadMilliVolts()`, unlike `Sensor_Analog` |
-| `Sensor_Battery` | sensor/battery | Battery voltage - `Sensor_Voltage` with this board's pin/divider defaults, and the instance `checkLevel()` consults |
+| `Sensor_Battery` | sensor/battery | Battery voltage - `Sensor_Voltage` with this board's pin/divider defaults, and the instance `checkLevel()` consults. On ESP32 a floating pin reads NAN (`floating()`; the measured thresholds are in `battery.h`) |
 | `Sensor_BH1750` | sensor/bh1750 | Light (lux) |
 | `Sensor_BMx280` | sensor/bmx280 | Base class for the BMP280/BME280 — not instantiated directly |
 | `Sensor_BMP280` | sensor/bmx280 | Temperature + pressure (hPa). Freestanding, no external library |
@@ -1089,6 +1158,7 @@ needs nothing — `lib/data-loader.js` already filters `isNaN` out of the graph 
 | `Sensor_ENS160` | sensor/ens160 | Air quality — AQI, TVOC, eCO2 (+ aqi500 on an ENS161). Takes temperature and humidity as **`IN`s** for its compensation |
 | `Sensor_Button` | sensor/button | Button press events |
 | `Sensor_Analog` | sensor/analog | Raw ADC. `takeMedian(n)` (chainable, from `Sensor_Sampled`) makes every read the median of n samples |
+| `Sensor_Rain` | sensor/rain | Accumulated rain (mm) from an LM393-based analog rain board; linear approximation, tare/calibrate against a manual gauge |
 | `Sensor_INA219` | sensor/ina219 | Current/voltage/power monitor — shunt (mV), bus (V), current (mA), power (mW), load (V). Freestanding, no external library |
 | `Sensor_DissolvedOxygen` | sensor/dissolvedoxygen | Dissolved oxygen (mg/L) from an analog probe, temperature compensated; extends `Sensor_Analog`. Has an `IN` (as `Sensor_ENS160` does) |
 | `Sensor_Float` | sensor/float | Arbitrary float value |
@@ -1184,10 +1254,11 @@ Three kinds of colour literal are deliberately still there, and are not the same
 - **Leaves the schema does not describe.** `Sensor_Button` publishes `click`/`long`/`double`/
   `triple` against a schema with only `button`; `Sensor_DissolvedOxygen`'s water-temperature input
   and `Control_Gsheets` are not described at all. Those are schema decisions, not conversions.
-  (The display controls - `control_oled_ht`, `control_oled_gps`, `control_oled_loramesher`,
-  `control_oled_single`, `control_lcd_ht` - are in the schema, so the UX can offer their inputs
-  for wiring. The examples' copies of `control_oled_ht`/`control_oled_gps`/`control_lcd_ht` still
-  carry literals, as code outside the library cannot assume `defaults.h` is current.)
+  (The display controls - `control_oled_ht`, `control_oled_gps`, `control_oled_single`,
+  `control_lcd_ht` - are in the schema, so the UX can offer their inputs for wiring. The
+  examples' copies of `control_oled_gps`/`control_lcd_ht` still carry literals, as code outside the
+  library cannot assume `defaults.h` is current. `control_oled_ht` moved into the library in
+  2026-12, and so uses `IO_DEFAULTS`.)
 
 **Adding a sensor means adding to `modules.yaml` too.** A module id with no entry there gets no
 UX labels, and `generate-defaults.js` emits no `DEFAULT_<module>_*` macros for it. Every module
@@ -1411,7 +1482,7 @@ assumed sea-level reference, better derived downstream from `<id>/pressure`.
 ; platformio.ini — the classes are always compiled; these flags are main.cpp's per-board switch
 build_flags =
     -D SENSOR_BME280_WANT
-    ;-D SENSOR_BME280_ADDRESS=0x77   ; default 0x76; 0x77 if SDO is tied high
+    ;-D SENSOR_BME280_ADDRESS=0x77   ; default: scan 0x76 then 0x77; set to pin one address
     ;-D SENSOR_BMP280_ADDRESS=0x77   ; ditto for the BMP280
     ;-D SENSOR_BME280_DEBUG          ; either DEBUG flag turns on the shared debug output
     ;-D SENSOR_BMP280_DEBUG
@@ -1420,7 +1491,7 @@ build_flags =
 ```cpp
 frugal_iot.sensors->add(new Sensor_BME280("BME280"));   // bme280/temperature|humidity|pressure
 frugal_iot.sensors->add(new Sensor_BMP280("BMP280"));   // bmp280/temperature|pressure
-// or: new Sensor_BME280("BME280", 0x77, &I2C_WIRE, true)
+// or pin the address, so anything else is an error: new Sensor_BME280("BME280", 0x77, &I2C_WIRE, true)
 ```
 
 Verification: the port was cross-checked against Bosch's functions on the host over 200,000
@@ -1807,6 +1878,25 @@ Enabled by `SYSTEM_MODBUS_WANT`, which `_settings.h` derives from any sensor tha
 transceiver auto-switches direction), `SYSTEM_RS485_RE_PIN` (0xFF = tied to DE),
 `SYSTEM_RS485_BAUD` (9600), `SYSTEM_MODBUS_RETRY_CYCLES` (10), `SYSTEM_MODBUS_DEBUG`.
 
+**`System_RS485::scan(slave_id)`** prints everything a slave will say about itself - the two
+identification functions, holding registers 0x00-0x3F, 0x100-0x107, 0x200-0x207, 0x7D0-0x7D7 and
+input registers 0x00-0x1F, each as a value, an exception or silence - for fingerprinting an
+unlabelled probe. It sends its own frames (CRC and all) rather than using ModbusMaster, whose fixed
+2 s timeout would make a sweep of mostly-silent registers take minutes:
+`SYSTEM_MODBUS_SCAN_TIMEOUT_MS` (200) per request, `SYSTEM_MODBUS_SCAN_GAP_MS` (100) between them.
+Blocking, ~15-25 s - call it once from `setup()` after `frugal_iot.setup()`, never from `loop()`.
+`System_Modbus::scan()` and `Sensor_SoilModbus::scan()` pass on their own slave id, so a sketch
+can say `soil->scan()`; scanning a probe still at the factory id needs the bus form,
+`rs485->scan(1)`. Exceptions print with their meaning (`exception 2 (illegal address)`), and the
+identification lines say `not supported` rather than dumping an exception frame.
+
+**Reading other people's mbpoll notes.** mbpoll numbers registers from 1 unless given `-0`, so
+`-r 0x7D1` is protocol address 0x07D0 and `-r 0x1`/`-r 0x2` are 0x0000/0x0001 - check before
+concluding a probe uses a different register. A friend's "Slice tex" probe (2026-12-02) turned out
+to match OSPIT's: moisture first, address at 0x07D0, baud code at 0x07D1 (writing 2 moved it from
+4800 to 9600). It shipped at **4800 baud**, which `SYSTEM_RS485_BAUD` (9600) will not hear - such a
+probe has to be switched to 9600 with mbpoll first, or the bus built at 4800.
+
 **Timing.** `ModbusMaster::ku16MBResponseTimeout` is `static const uint16_t = 2000` —
 compile-time, no setter — so a slave that does not answer blocks `loop()` for a full 2 s.
 Fine for a device that is really there (the watchdog is 180 s), but it would be paid every
@@ -2031,6 +2121,20 @@ could now use `extends`, which `generate_platform_h.py` and `arduino_compile.bas
 2026-11-15 (`[env:c3_pico_no_battery]` in `sht` is the case: it inherits `c3_pico`'s board, and
 its Arduino board and label with it, and comes out as a second env on the C3 Pico).
 
+Since 2026-12-13 the generator walks `extends` exactly as PlatformIO's `ProjectConfig.walk_options`
+does (`walk_sections()`): a parent may be any section, not only an `[env:]`, and with
+`extends = a, b` it is **b**, the last named, that wins. Before that it followed `env:` parents only,
+so an env taking `build_unflags` from a plain section kept the unflagged defines in `platform.h`.
+Every example's `platformio.ini` uses the pattern (since 2026-12-14): `[esp32]` (platform,
+min_spiffs), `[esp8266]` (platform, `build_unflags_esp8266`) and `[lora]` (platform,
+`build_unflags_loramesher`) sections that each board's env extends, each placed directly above its
+own boards so the inherited lines are on screen while reading them; `sht` also has
+`s2_mini_4x`/`d1_mini_4x` extending their siblings. `network` is the exception - all its boards are
+LoRa, so its `[env]` base already plays that part. A new env should extend its family rather than
+repeat these lines. `extends` replaces a key and never appends, so an env that sets
+`build_flags` still starts them with `${common.build_flags}`; the saving is the per-family lines,
+not the flags.
+
 ```cpp
 frugal_iot.sensors->add(new Sensor_SDS011("PM", &Serial1, SENSOR_SDS011_RX_PIN, SENSOR_SDS011_TX_PIN));
 frugal_iot.sensors->add(new Sensor_HM3301("PM"));  // address, wire, retain all defaulted
@@ -2053,8 +2157,8 @@ boundary at 0xFFFF (-0.1 °C) and both ends of the datasheet range.
 
 ```cpp
 System_RS485* rs485 = new System_RS485(&Serial2);   // one transceiver, shared
-frugal_iot.sensors->add(new Sensor_SoilModbus("soil1", "Sector 1", 1, rs485, true));
-frugal_iot.sensors->add(new Sensor_SoilModbus("soil2", "Sector 2", 2, rs485, true));
+frugal_iot.sensors->add(new Sensor_SoilModbus("soilmodbus1", "Sector 1", 2, Sensor_SoilModbus::MOISTURE_FIRST, rs485, true));
+frugal_iot.sensors->add(new Sensor_SoilModbus("soilmodbus2", "Sector 2", 3, Sensor_SoilModbus::TEMP_FIRST, rs485, true));
 ```
 
 **Slave ids are constructor arguments, not a build flag.** `Sensor_UltrasonicModbus` is enabled by
@@ -2074,6 +2178,77 @@ a value from one moment with a value from another.
 
 `SENSOR_SOILMODBUS_REGISTER` (default `0x0000`) moves the pair, since DFRobot's soil range varies
 by part - some add conductivity and pH.
+
+**The register order is a required constructor argument, `MOISTURE_FIRST` or `TEMP_FIRST`.** The
+first probe tried on hardware (fiot02, 2026-11-28, a cheap unlabelled one - likely what most users
+buy) put temperature first: raw `293,34` in air was 29.3 °C beside an SHT at 30.6 °C and 3.4 %
+moisture, and in warm water the moisture landed in the temperature slot and failed `validate()`.
+OSPIT's probes put moisture first. It has no default, and the old five-argument constructor is
+`= delete`d with a comment saying what to add, because:
+
+- **The numbers cannot tell you.** Moisture is 0..1000 raw, temperature -400..850, so almost every
+  reading fits either. Only a negative (temperature) or >850 (moisture) is decisive, and ordinary
+  soil gives neither. Comparing with another thermometer works on a bench and silently swaps the
+  values in a field where soil and air differ.
+- **The probe cannot be asked.** `System_RS485::scan()` (added for this) on that probe:
+  "illegal function" to 0x2B Read Device Identification, to 0x11 Report Server ID and to every
+  input register (function 0x04), only 0x0000/0x0001 non-zero among holding registers 0x00-0x0F,
+  and a fixed-looking 0x1100, 0x1200, 0x1400, 0x3700, 0x3800, 0x3900 at 0x0010-0x0015. Nothing to
+  recognise a model by.
+
+It was briefly a build flag, `SENSOR_SOILMODBUS_TEMP_FIRST`; per probe is better as one bus can
+carry both kinds. Water tells them apart: the register that heads towards 1000 is moisture.
+
+**Its address register is 0x0030, not 0x07D0 - and `provision()` finds which.** A manual for the
+cheap probe (section 8.1) gave 0x0030 = address (1-253), 0x0031 = baud; a scan of 0x00-0x3F on
+2026-12-02 confirmed 0x0030 = 1 and 0x0031 = 0x9600 (baud as hex digits). 0x07D0
+(`SENSOR_SOILMODBUS_IDREGISTER`, OSPIT's) answers "illegal address". Unlike the register order
+this is detectable: a probe at the factory id has its address register reading back the factory
+id, so `findIdRegister()` tries 0x07D0 then `SENSOR_SOILMODBUS_IDREGISTER_ALT` (0x0030), and
+falls back to 0x07D0 if neither reads back (in case OSPIT's is write-only). An earlier scan only
+reached 0x1F, which is why this probe was briefly documented as unprovisionable. `provision()`
+also waits `SYSTEM_MODBUS_SCAN_GAP_MS` between its transactions - without that this probe would
+drop the write - and then reads at the new id, which is the real test of success. The write's own
+result is not: this probe switches id at once and acknowledges from the NEW id, so ModbusMaster
+reports 0xE0 (invalid slave id) for a write that worked. On success it also clears the sensor's
+retry backoff, so the probe is read next cycle rather than ten cycles later.
+
+**Its manual** (Mitra has it: "Multi-function Soil Sensor Four-pin Probe RS485") is for the
+8-value NPK family; this probe answers only the first two. It confirms temperature first, the
+address at 0x0030 (1-253), the baud at 0x0031 as the first four digits in hex (4800 = 0x4800,
+9600 = 0x9600, 19200 = 0x1920, 57600 = 0x5760, 115200 = 0x1152), and a **broadcast address of
+0xFE**, not 0. No factory-reset procedure.
+
+**Baud rescue - `fixBaud()` - confirmed on hardware 2026-12-02.** When `provision()` finds
+nothing at the factory id at 9600, it tries `SENSOR_SOILMODBUS_SLOW_BAUD` (4800); if a probe
+answers, it reads the candidate baud registers and writes 9600 only to the one that reads back
+4800 in its own encoding (`{0x07D1, 1, 2}` OSPIT/Slicetex code - 1 = 4800 is ASSUMED;
+`{0x0031, 0x4800, 0x9600}` this probe), then checks at 9600 before going on to the address. Run
+end to end: probe at id 1/4800 -> 9600 -> id 2 -> reading, all in one autoProvision() call.
+
+**The dead time after a reply scales badly with baud - `SENSOR_SOILMODBUS_GAP_MS` (1000).** This
+probe ignores any request arriving too soon after its own reply: ~15 ms at 9600, but more than
+100 ms at 4800. With 100 ms gaps every second request at 4800 was ignored, which for four rounds
+of diagnostics looked exactly like "this probe ignores writes at 4800" - no-op writes, real
+writes, function 0x10 (that one got exception 3) - and nearly ended in giving up on the probe.
+What gave it away was that every request that worked had followed a long silence. So
+`provision()` and `fixBaud()` wait a full second before each request; they only run while a
+probe is being fitted. `scan()` still uses `SYSTEM_MODBUS_SCAN_GAP_MS` (100), fine at 9600 but
+NOT enough to scan a 4800 bus. Unexplained (seen once): the first ordinary read ~10 s after a
+successful provision got no reply, costing one 10-cycle backoff; the next read was fine.
+
+**Its firmware is sloppy, which `scan()` allows for.** It ignores a request sent within ~15 ms of
+its last reply (`SYSTEM_MODBUS_SCAN_GAP_MS` is 100), and its exception replies put the last byte
+of the *request's* CRC, with the top bit set, where the function code belongs - `scan()` reports
+any well-formed exception and flags the function byte as malformed. ModbusMaster would call such a
+reply an invalid function (0xE1); in normal reads it does not matter, as only an exception carries
+it and reads are a cycle apart.
+
+**`no reply` versus `not asked`.** `System_Modbus::readRegisters()` returns false both when the
+read failed and on the `SYSTEM_MODBUS_RETRY_CYCLES` cycles it skips afterwards, and the debug line
+used to say `no reply` for both - so one failed read at boot (the probe still starting up after
+the rail came on) looked like nine more. `retry_countdown` is public so the sensor can tell them
+apart: a read that was really tried has just reset it to the full count.
 
 ## Available Actuators
 
@@ -2240,6 +2415,18 @@ to key a board `#elif` on - chip, interface and pins all come from build flags i
 Omitting `ACTUATOR_OLED_SPI_CS` selects the I2C form instead, and size defaults to the SSD1327's
 native 128x128.
 
+An external I2C SSD1306 is the same idea - see `s2_mini_oled` in `examples/loadcell` and `fiot02`
+in `examples/remotedisplay` (a Wemos/LOLIN OLED 0.96 shield, whose SSD1315 runs on the SSD1306
+driver).
+
+**The I2C address is found, as for `Sensor_SHT` and `Sensor_BMx280`:** with
+`ACTUATOR_OLED_I2C_ADDRESS` undefined, `setup()` tries 0x3C then 0x3D (that shield has a jumper for
+either); defined, only that address is tried. Nothing answering is reported at setup, because the
+Adafruit driver's `begin()` never checks for an ACK - before the scan, a wrong address "succeeded"
+and showed only as `i2c_master_transmit failed: ESP_ERR_INVALID_STATE` (a NACK, on the ESP-IDF 5
+driver) on every redraw, and a blank panel. `begin()` is still called then, at the first candidate,
+because it allocates the buffer every control draws into.
+
 **There is deliberately no default chip.** Every board either names one in its `#elif` in
 `oled.h` or has one in its build flags; anything else stops at `#error have not defined OLED
 chip driver`. For the same reason every place the two chips diverge - the driver include, the
@@ -2290,7 +2477,8 @@ env for a board that already has one, check which of the two `platform.h` marks
 | `Control_Blinken` | control/blinken | LED blink pattern generator |
 | `Control_Carousel` | control/carousel | Cycles through a list of child `Control*`s, selected via an `INuint16` |
 | `Control_OLED` | control/oled | Base class for custom OLED displays |
-| `Control_Oled_LoRaMesher` | control/oled_loramesher | `Control_OLED` subclass showing LoRa mesh status + battery |
+| `Control_Oled_HT` | control/oled_ht | `Control_OLED` subclass showing wired temperature and humidity large, battery small. Three inputs, no default. Only declared with `ACTUATOR_OLED_WANT` |
+| `Control_Oled_Network` | control/oled_network | `Control_OLED` subclass showing each link - uplink, WiFi, ESP-NOW, LoRaMesher (`L gateway, n nodes` on the gateway) - redrawn each second, and a `net` line to Serial. In a `Control_Carousel` it draws only while selected |
 | `Control_Oled_Single` | control/oled_single | `Control_OLED` subclass showing one wired value large, with optional unit and label - `(name, unit, label, decimals)`. Only declared with `ACTUATOR_OLED_WANT`; sizes text from the visible height, so fits 128x64 and 72x40 |
 | `Control_LoggerFS` | control/logger_fs | LittleFS CSV data logger |
 | `Control_Logger` | control/logger | Serial logger |
@@ -2413,7 +2601,7 @@ the serial port instead. And `Actuator_Analog` (a DAC, not a GPIO) is not covere
 
 ## Debug Flags
 
-Passed as `-D FLAG` in `platformio.ini` or `#define FLAG` before the include in Arduino IDE.
+Passed as `-D FLAG` in `build_flags_local` in `platformio-local.ini` (PlatformIO), or as `#define FLAG` near the top of the sketch's `platform.h` (Arduino IDE), which `_settings.h` includes. A `#define` in the `.ino` reaches only the sketch, not the library.
 
 `SYSTEM_POWER_DEBUG` also prints a line for every power pin driven or released, wherever it is —
 node, bus or device.
@@ -2421,7 +2609,7 @@ node, bus or device.
 ```
 SYSTEM_DISCOVERY_DEBUG
 SYSTEM_FRUGAL_DEBUG
-SYSTEM_LITTLEFS_DEBUG
+SYSTEM_FS_DEBUG
 SYSTEM_MEMORY_DEBUG
 SYSTEM_MQTT_DEBUG
 SYSTEM_OTA_DEBUG
@@ -2441,6 +2629,7 @@ SENSOR_ENS160_DEBUG
 SENSOR_HM3301_DEBUG
 SENSOR_LOADCELL_DEBUG
 SENSOR_MS5803_DEBUG
+SENSOR_RAIN_DEBUG
 SENSOR_SDS011_DEBUG
 SENSOR_SHT_DEBUG
 SENSOR_SOIL_DEBUG
@@ -2511,10 +2700,217 @@ lib_deps =
     adafruit/Adafruit SSD1306@^2.5.0
     adafruit/Adafruit GFX Library@^1.10.13
 build_flags =
-    -D SYSTEM_LORAMESHER_FREQUENCY=915.0F  ; 868.0F Europe, 433.0F Asia
+    -D SYSTEM_LORAMESHER_FREQUENCY=915.0F  ; 868.0F Europe, 866.0F India, 922.0F SE Asia/Japan (433.0F needs a 433 MHz radio)
+    ;-D LORA_DUTY_CYCLE=0.01f ; Uncomment for 868.0F (Europe) or 922.0F (SE Asia), legally limited to about 1% of airtime (Japan stricter). Default 5% - see loramesher.cpp
 ```
 
-See `examples/loramesher/` for a gateway + node pair.
+See `examples/network/` - its ordinary envs serve as gateway or node, found at runtime.
+
+## Routing: uplinks and routers
+
+`docs/MESSAGE_ROUTING.md` has the rules the code must follow, numbered, how each link works, the
+decisions with their reasons, and the known limits. Messages go **up** a tree towards the broker and subscribed messages come **down** it. Each link
+plays one or both of two roles, as plain classes it HAS - not as base classes, as there is no
+multiple inheritance here:
+
+| Link module (in `frugal_iot.system`) | Has an uplink (`system/uplink.h`) | Has a router (`system/router.h`) |
+|---|---|---|
+| `System_MQTT` | `System_Uplink_MQTT`, cost 1 | - |
+| `System_LoraMesher` | `System_Uplink_LoRaMesher`, cost 10 per LoRa hop + the gateway's | `System_Router_LoRaMesher` - for the nodes below a gateway |
+| `System_ESPNow` (`SYSTEM_ESPNOW_WANT`, ESP32) | `System_Uplink_ESPNow`, cost 2 + the relay's | `System_Router_ESPNow` - for the nodes below a relay |
+| `System_MDNS` (`SYSTEM_MDNS_WANT`, ESP32) | `System_Uplink_MDNS`, cost 1 + the peer's | `System_Router_MDNS` - for peers on the LAN |
+
+**Uplinks and route cost.** Each uplink's `cost()` is its link's cost (`SYSTEM_COST_MQTT` 1,
+`SYSTEM_COST_ESPNOW` 2, `SYSTEM_COST_LORAMESHER` 10 per LoRa hop to the gateway, from LoRaMesher's
+routing table) plus the cost of the route behind it, which the
+relay or gateway tells it - or `SYSTEM_ROUTE_NONE` (255) for no route; `routeCost()` in
+`system/uplink.h` adds them, saturating. `System_Messages::chooseUplink()`, every `loop()`, makes
+the connected uplink with the lowest cost the active one (a tie goes to the one added first, with
+`addUplink()` in `System_Frugal`), with hysteresis (`SYSTEM_UPLINK_SWITCH_MS`, 30 s) and a hold-down
+after losing a route (`SYSTEM_UPLINK_HOLDDOWN_MS`, 5 s), and resends every subscription on a switch.
+An uplink with no route is still used when it is all there is: it reaches the node it is linked to,
+which is how two nodes with no broker anywhere still wire to each other (the "LCD case"). The choice
+takes `now` as a parameter so `test_router` need not wait. `sendOutgoingQueued()` sends through
+`activeUplink()`'s `send()`.
+
+`hops()` and `parent()` are display only - nothing chooses by them. `System_Messages::publishRoute()`
+publishes `frugal_iot/uplink` (`ownUplink()`: link name and parent), `cost` and `hops` on any change;
+`/status` and the portal show the same.
+
+**A router tells its nodes below its route** - `"<cost> <hops> <nodeid>"`, from `System_Router::loop()`
+whenever that changes, and to a node first heard from (`routeTold`). LoRaMesher and mDNS send it as a
+`route` frame; ESP-NOW as a route advert
+(`system/advert.h`). A node below on older firmware reads only the cost, through `toInt()`.
+
+**ESP-NOW** (`system/espnow.h`; "ESP-NOW" in `docs/MESSAGE_ROUTING.md`). A node with no relay, and nothing
+better than ESP-NOW could give it, broadcasts a probe on each channel in turn; relays answer with
+their cost, hops, channel and capacity, after a random wait; it takes the best whose cost is lower
+than its own would be (`advertChooseRelay()`), moves to its channel if its station is not connected,
+and keeps the relay's MAC and cost in RTC memory, so a `Power_Deep` leaf goes straight back to it on
+each wake. Things worth knowing:
+
+- **It listens `SYSTEM_ESPNOW_PROBE_WINDOW_MS` (200 ms) for answers on each channel**, but
+  `SYSTEM_ESPNOW_PROBE_WINDOW_ONE_MS` (2 s) when its station is connected and so searches only that
+  channel. A gateway publishing to MQTT took that long to answer when MQTT ran in `loop()`; with the
+  MQTT task it answers in 17-71 ms, the random wait included.
+  The 2 s stays for a synchronous gateway, and for the OTA check's stall.
+  The log says when an answer came after the search ended, and a relay logs how long after the probe
+  it answered.
+- **Relaying is on by default only under `Power_Loop`**, since the other modes turn the radio off and
+  a relay would miss its nodes' frames; `set/espnow/relay` overrides it. A relay with live nodes below
+  refuses sleep that stops the radio, and every node refuses sleep in the middle of a search.
+- **No search in the first `SYSTEM_ESPNOW_STARTUP_MS` (20 s) after boot**, so MQTT can come up first -
+  except on a deep-sleep wake when ESP-NOW was the last uplink used (`rtcUsedESPNow`), or a 20 s-awake
+  leaf that lost its relay could never search again.
+- **Dropping the relay**: `SYSTEM_ESPNOW_FAILS` (5) sends in a row with no ack, spread over at least
+  `SYSTEM_ESPNOW_FAIL_MS` (3 s) and not counting a radio that is still scanning or connecting
+  (`radioBusy()`); the relay sending up through us (a loop of two); or a cheaper uplink without it.
+- **A WiFi scan moves the channel**, and a node with no WiFi of its own rescans now and then, so
+  `loop()` puts the radio back on `relayChannel` when the station is not connected and nothing is
+  scanning or searching. Without it a leaf lost its relay after every scan (found 2026-12-07).
+- **A refused node is told**: ESP-NOW acks every frame in the radio, so a relay that will not take
+  a node (not relaying, full, or relaying just switched off) sends it a route advert with the
+  relaying flag clear (`refuse()`), and the node drops it. Without that, `espnow/relay 0` left every
+  node already below still relayed, and a refused node would never have noticed (found 2026-12-07).
+- **Loops between nodes with no route**: a relay does not answer a probe from the relay it is using,
+  and `relayPermitted()` refuses a topic claiming this node's own id.
+- **Received frames are queued** by the WiFi task and handled in `loop()`, so `sendTo()` can wait for
+  the send callback without a lock-order stall.
+- **Nodes below** are forgotten after `SYSTEM_ESPNOW_CHILD_TIMEOUT_MS` (30 min) of silence, with their
+  subscriptions. `expireChildren()` must be given `millis()` taken *after* the frames were handled:
+  given an earlier `now`, `now - lastHeard` wrapped and every node was forgotten as soon as it was heard
+  (found 2026-12-07).
+- `/status` lists `espnow/below <nodeid> <address>` per live node; `?full` adds the relay.
+- **A relay sees its nodes' messages pass through**, so `System_Message::parse()` fills in `module()`,
+  `leaf()`, `topicTwig()` and `isSet()` only for topics starting with this node's prefix. It used to
+  cut the prefix's length off any topic, and every nodeid in a project is the same length, so a relay
+  took a `set/` meant for a node below as its own (fixed 2026-12-07, `test_set_for_other_node_not_applied`).
+
+- **A relay speaks for several node ids**, so `relayPermitted()` lets one address claim more than one
+  (`System_RouterNode::nodeid`, then `relayed`), while each id still belongs to one address until
+  `forgetNode()` releases it. It was one id per address, from when a LoRa node was always a leaf, and
+  a gateway then refused everything a LoRa node relayed for its ESP-NOW nodes (hardware check 3,
+  2026-12-07, `test_relay_released_on_forget`). An id belongs to the last address to claim it, so a
+  node that moves relay is relayed at once through the new one (`test_node_moves`).
+- **LoRa forgets silent nodes too**: `System_Router::expireNodes(SYSTEM_LORAMESHER_NODE_TIMEOUT_MS)`
+  (2 hours, long for nodes that sleep an hour or more), from `System_LoraMesher::loop()`. A node the
+  router holds no subscriptions for is asked for them by its first message (once until it sends one;
+  any discovery packet asks again), so a forgotten node that wakes gets them back. `lastHeard` is
+  set and read under `routerLock` - see the ESP-NOW expiry wrap below (`test_expire_nodes`,
+  `test_resubscribe_on_any_message`).
+- **A LoRa gateway drops the role 3 s after losing MQTT** (`SYSTEM_LORAMESHER_MQTTWAIT`, was 60 s),
+  checked from `loop()` while it has the role and no MQTT. A LoRa node takes its gateway to be on MQTT
+  until told otherwise, and is only told if the gateway holds its subscriptions - not when it went up
+  another way - so a gateway keeping the role made a loop in hardware check 4 (2026-12-07).
+- **A relay with nodes below and a route still searches**, every `SYSTEM_ESPNOW_RESEARCH_MS` (10 min),
+  while a relay could be cheaper - so one that fell back to LoRa returns to a cheaper ESP-NOW route.
+- **Every node's discovery is one topic**, `org/project` with the nodeid as payload, so
+  `System_Messages::sendRemote` replaces a queued one only for the same nodeid. A relay's own and its
+  node's used to replace each other (`test_discovery_not_coalesced`).
+- **`outgoing` is in priority order** (rule 10), first in first out within each class:
+  `PRIORITY_URGENT` (the default - readings, wired `set/`s, subscriptions, route/uplink/cost/hops),
+  `PRIORITY_NORMAL` (`maybeEcho` of a `set/` while running), `PRIORITY_BACKGROUND` (descriptions from
+  `quickAdvertise`, every `discover()`, and `maybeEcho` of a value read back from the filesystem). A
+  last parameter on `System_Messages::send()`/`sendRemote()` and on `IO::send()`, defaulting to
+  urgent, so only the non-urgent senders pass it: `IO::discover()` calls `send(PRIORITY_BACKGROUND)`,
+  the same `send()` a reading uses. The enum is above `message.h`'s includes, as `io.h` includes
+  `message.h` and uses it. A newer value of a queued topic
+  takes the more urgent of the two classes and moves forward with it. **A message relayed up from a
+  node below is urgent whatever it is**, since the frame does not say (`test_priority_*`).
+  **Urgent ones do not starve the rest**: a countdown (`urgentBeforeNext`) lets a non-urgent message go
+  after the urgent ones queued before it - armed when one is first waiting, re-armed with the urgent
+  count each time one goes. Coalescing bounds that count to one per topic, so one noisy reading
+  alternates with the descriptions. Without it a LoRa node (one message every ~13 s) with a noisy
+  battery never sent its descriptions or discovery (hardware check 3, `test_priority_takes_turns`).
+
+- **A message an uplink has taken but not confirmed is in `System_Messages::inFlight`**
+  (rule 11 in `docs/MESSAGE_ROUTING.md`). `System_Uplink::send()` returns `SEND_NOT_NOW`, `SEND_DONE` (the
+  default, wrapping `publish()`/`subscribe()` - every uplink so far) or `SEND_IN_FLIGHT`, and the
+  uplink later calls `System_Messages::confirmed(this, id, ok)` from any task; `loop()` applies it.
+  Failed, timed out (`confirmTimeoutMs()`), or its uplink no longer active or connected: back to the
+  front of its priority, unless a newer value of the topic is queued, which wins. A late confirmation
+  is ignored, so the message goes twice. `checkInFlight(now)` takes the time, like `chooseUplink()`,
+  so the tests step it (`test_inflight_*`).
+- **On ESP32, MQTT runs in a FreeRTOS task of its own** (`SYSTEM_MQTT_TASK`; `SYSTEM_MQTT_SYNCHRONOUS`
+  turns it off), which alone touches the `MQTTClient` - it is not thread-safe. Its uplink's `send()`
+  queues a copy (`System_MQTT_Job`) and returns `SEND_IN_FLIGHT`, up to `SYSTEM_MQTT_INFLIGHT` (2) at
+  once. `System_MQTT::connected()` is a flag the task keeps; anything the main task wants done to the
+  client (a new hostname, a disconnect) is a request under `requestLock`; `setup_after_mqtt()` runs
+  from `loop()` on the task's `freshConnection` flag. ESP8266 is unchanged: `service()` from `loop()`.
+  Every function in `mqtt.cpp` that runs in the task is marked `// MQTT TASK` - do not call those
+  from the main task. The client's ack timeout is `SYSTEM_MQTT_TIMEOUT_MS` (5 s) in the task:
+  arduino-mqtt's 1 s, against a ~500 ms round trip, failed publishes with -9 and reconnected. On a
+  gateway the longest `loop()` pass went from ~500 ms (1.7 s after connecting) to under 10 ms.
+
+- **802.11 LR, `SYSTEM_WIFI_LR_WANT`, off by default** ("802.11 LR" in `docs/MESSAGE_ROUTING.md` has the measurements). An
+  Espressif-only 500/250 kbps mode of the WiFi radio, nothing to do with LoRa despite the headers'
+  `WIFI_PHY_RATE_LORA_*` names. In a range walk with two Heltec V3s it reached only a quarter to a half
+  further than 1 Mbps, and lossily over that extra distance, hence off. With it on:
+  - LR goes into the **station** bitmap only (an AP with LR beacons at LR, and phones cannot see it).
+    That costs nothing: an LR station still hears ordinary rates and still joins a router at 802.11n.
+  - **An LR frame reaches only a receiver with LR on**, so frames go at `SYSTEM_ESPNOW_LR_RATE` (500K)
+    only to a peer known to have it: one heard at an LR rate (`rx_ctrl->rate` 0x19/0x1A, measured on S3
+    and C3 only), or an answer/route advert with `SYSTEM_ADVERT_FLAG_LR`. An advert without the flag
+    takes the mark away, as does a probe at the ordinary rate whose LR copy does not follow within
+    `SYSTEM_ESPNOW_LR_DOUBT_MS` (100). Unmarking on the ordinary probe at once logged an off-and-on
+    pair for every probe.
+  - **Probes go twice**, ordinary rate first, then LR: a near node without LR hears the first, a far
+    node with LR only the second. A relay that hears both marks the prober for LR on the second.
+  - Sends to an LR peer wait `SYSTEM_ESPNOW_SEND_TIMEOUT_LR_MS` (150) for their callback: a failed
+    send retries at LR, and took up to 88 ms at 500K (170 at 250K) against the usual 50.
+  - **The station bitmap is kept in NVS** (Arduino's WiFi storage is flash), so `start()` sets LR in or
+    out, as built, whenever it differs, and `loop()` retries it once a second until it takes: the IDF
+    refuses it with `ESP_ERR_INVALID_ARG` until WiFi's first scan has finished. Without that, a board
+    that once ran an LR build kept LR.
+  - About 3 KB of flash. `_settings.h` `#error`s without `SYSTEM_ESPNOW_WANT`, or on an ESP32-C2. The
+    examples carry it commented out, and in `build_unflags_esp8266`.
+
+See `examples/espnow` for a relay and a node below it.
+
+**`System_Router`** is everything about serving nodes below that is not about the radio: a node table
+(`System_RouterNode`, records never erased, so a pointer to one never dangles), subscriptions with
+`+`/`#` matching, a downstream queue that keeps only the newest value per node and topic and holds at
+most `SYSTEM_ROUTER_DOWNSTREAM_MAX` (16; was `SYSTEM_LORAMESHER_DOWNSTREAM_MAX`), the resubscribe
+handshake, and the identity checks (`relayPermitted()`, see SECURITY-REVIEW.md S7). The link module
+calls `router->dispatch(msg)` from its `dispatch()` and `router->loop()` from its `loop()`; its receive
+path calls `subscribeFrom()`/`upstreamFrom()`; it implements `sendDown()`, returning false to leave a
+message queued.
+
+- **No broker needed.** `upstreamFrom()` sends through `messages->send()`, whose loopback reaches the
+  router's `dispatch()`, so node A's reading reaches subscriber B below the same router - and a local
+  module's output does too - with no uplink connected.
+- **Split horizon.** The loopback carries `System_Message::fromNode`, and `dispatch()` never sends a
+  message back down to the node it came from. The broker's echo carries no node and does come back
+  down; duplicates are left to the application (a sequence number), since two button clicks look the
+  same.
+- **A subscription is checked for org/project only** (`subscribePermitted()`). It used to go through
+  `relayPermitted()`, which took the node id from the topic - the node being *listened to* - and so
+  refused, or bound the wrong address for, a wired input on one node reading another node's sensor.
+- **mDNS is one router, like the others** (`System_Router_MDNS`; rules 5 and 24 in
+  `docs/MESSAGE_ROUTING.md`). A subscription goes to every peer as a `subscribe` frame; a new peer
+  is sent them all and a `resubscribe`. One made for a peer is marked `MsgFromMDNS`, never sent to
+  peers, and not sent up a WiFi uplink (`overWiFi()`: MQTT, mDNS) unless that peer goes up through us. `passesOn()` holds back what came over WiFi (MQTT or mDNS),
+  except from MQTT to a node going up through us; `below()` - a claimed node id - is what counts as
+  going up through us, for `/status` and `okToSleep()`. A peer's address is an FNV-1a hash of its
+  nodeid; `onPeerLost()` calls `forgetNode()`. Everything on mDNS is a frame, one acknowledged UDP datagram each (`sendDatagram`, `packetReceived`).
+
+**Lock order.** A link may call `subscribeFrom()`/`upstreamFrom()` from its own task (LoRaMesher's
+`App_LoRa_Recv`, the async_udp task for mDNS). `routerLock` is taken inside `System_Messages`'
+`listsLock` (dispatch runs under it), so it is **never held while calling into
+`frugal_iot.messages`**. The downstream queue is main task only and not locked.
+
+**The LoRa frame** is in `system/frame.h/.cpp`: `<qos><retain><topic>:<payload>\0`, qos `12`
+(`QOS_DOWNSTREAM`) marking a frame going down. `frameDecode()` copies into a terminated buffer, as
+nothing guarantees a NUL in bytes off the air.
+
+**Adding a link:** a `System_Base` module in the system group; a `System_Uplink` subclass if it can
+reach the broker, added with `addUplink()`; a `System_Router` subclass if nodes can reach the broker
+through it, with `sendDown()` and the receive path calling `subscribeFrom()`/`upstreamFrom()`.
+
+**Tests:** `test/suites/test_router` drives a router through `Link_Fake`/`Router_Fake` and the uplink
+choice through `Uplink_Fake` (all in `test/lib/FrugalTest`), with no radio; `test_advert` the probe and
+answer codec and the relay choice. It found a bug in
+`sendRemote()`, which folded a new value into a queued *subscription* on the same topic and lost it.
 
 ## Filesystem (LittleFS)
 

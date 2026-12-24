@@ -15,7 +15,7 @@
  *
  * Text sizes come from the display's visible height, so the same code suits both panels in common
  * use - the 128x64 on the LoRa boards and the 72x40 HW675 - and the 128x128 SSD1327. Compare
- * examples/remotedisplay/control_oled_ht, which it is modelled on.
+ * control/oled_ht, which it is modelled on.
  *
  * Only declared with ACTUATOR_OLED_WANT, so wrap its use in the sketch in #ifdef ACTUATOR_OLED_WANT.
  * One per node, as the module id is fixed.

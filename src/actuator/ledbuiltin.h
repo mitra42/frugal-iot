@@ -72,13 +72,24 @@
   #define LED_BUILTIN 6
 #endif
 
-/* Frugal-IoT V0.2 - also on the stock esp32c3 variant, whose LED is a WS2812 on GPIO8. This board
- * has a plain LED on GPIO8, LOW-on; ARDUINO_ESP32C3_DEV below inverts it.
+/* Frugal-IoT sensor board V0.2 (ARDUINO_FIOT02) - also on the stock esp32c3 variant, whose LED is a
+ * WS2812 on GPIO8. This board has a plain LED on GPIO8, LOW-on; ARDUINO_ESP32C3_DEV below inverts it.
+ * Its other pins are in _settings.h.
  */
-#ifdef ARDUINO_FRUGAL_IOT_V02
+#ifdef ARDUINO_FIOT02
   #undef RGB_BUILTIN
   #undef LED_BUILTIN
   #define LED_BUILTIN 8
+#endif
+
+/* Frugal-IoT LoRa board V0.3 (ARDUINO_FIOT03) - on the stock esp32s3 variant, whose LED is a WS2812 on
+ * GPIO48. This board has a plain LED on GPIO21, LOW-on. Its other pins are in _settings.h.
+ */
+#ifdef ARDUINO_FIOT03
+  #undef RGB_BUILTIN
+  #undef LED_BUILTIN
+  #define LED_BUILTIN 21
+  #define ACTUATOR_LEDBUILTIN_INVERT
 #endif
 
 /* Everything below needs LED_BUILTIN, and a board is allowed not to have one.
@@ -118,7 +129,7 @@ class Actuator_Ledbuiltin : public Actuator_Digital {
     Actuator_Ledbuiltin(const uint8_t p, uint8_t brightness = 255, const char* color = "0xFFFFFF");
     IN* defaultInput() override { return input; } // "on" - color and brightness are settings. See System_Base
   protected:
-    void act() override;
+    void writeOutput(const bool on) override; // RGB or plain, inverted or not
     INuint16* brightness; // Brightness of LED  0-255  // TODO-INuint8
     #ifdef RGB_BUILTIN
       INcolor* color;

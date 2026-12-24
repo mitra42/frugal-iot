@@ -114,6 +114,7 @@ fqbn_for_board() {
     lolin_s2_mini)          echo "esp32:esp32:lolin_s2_mini" ;;
     nodemcu-32s)            echo "esp32:esp32:nodemcu-32s" ;;
     esp32-c3-devkitm-1)     echo "esp32:esp32:esp32c3" ;;
+    esp32-s3-devkitc-1)     echo "esp32:esp32:esp32s3" ;;            # "ESP32S3 Dev Module", 4MB default
     seeed_xiao_esp32c3)     echo "esp32:esp32:XIAO_ESP32C3" ;;
     ttgo-lora32-v21)        echo "esp32:esp32:ttgo-lora32" ;;
     lilygo-t3-s3)           echo "esp32:esp32:lilygo_t3s3" ;; # note: t3s3, not t3_s3
@@ -224,7 +225,8 @@ scheme_for_partitions() {
 }
 
 # Both ask generate_platform_h.py, which resolves a setting the way PlatformIO does: the env's
-# own, else the env it `extends`, else the [env] base section. An awk over the env's own lines
+# own, else whatever it `extends` (another env, or a family section such as [esp32]), else the
+# [env] base section. An awk over the env's own lines
 # used to do this and could not see an env built with extends at all.
 value_for_env() { # $1 = platformio.ini  $2 = env  $3 = key
   python3 - "$SCRIPTS_DIR" "$1" "$2" "$3" <<'PYEOF'

@@ -20,10 +20,6 @@
   #include <esp_log.h>
 #endif
 
-#if defined(SYSTEM_SD_DEBUG) || defined(SYSTEM_LITTLEFS_DEBUG)
-  #define SYSTEM_FS_DEBUG
-#endif
-
 #include <FS.h>    // ~/Documents/Arduino/hardware/esp8266com/esp8266/cores/esp8266/FS.h
 #include <SPI.h>  // SD shield for D1 mini uses SPI. https://www.arduino.cc/en/Reference/SD
 #include <SD.h>   // Defines "SD" object ~/Documents/Arduino/hardware/esp8266com/esp8266/libraries/SD/src/SD.h
@@ -411,7 +407,7 @@ void System_SD::setup() {
  * The first mount on ESP32 is begin(false), not begin(true), so that a format is OURS to report.
  * begin(true) formats silently after the core has already logged "Failed to initialise LittleFS",
  * so on a first boot the log showed only that error and never that it had been dealt with - which
- * looked like a broken board. Hence the unconditional print below, not under SYSTEM_LITTLEFS_DEBUG.
+ * looked like a broken board. Hence the unconditional print below, not under SYSTEM_FS_DEBUG.
  *
  * Even so the component logs its own errors on that path, so ESP32 logging is silenced across the
  * mount and format, and restored before anything is said. Only a real failure lets it speak again.

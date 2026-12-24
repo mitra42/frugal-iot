@@ -48,6 +48,11 @@ public:
      * exist - which matters, because the conversion that a shared bus does once costs 750ms.
      */
     Sensor_DS18B20(const char* id, const char* name, uint8_t pin, bool retain);
+    /* Same, for a pin given as an int. Without it a literal 0 (GPIO0, e.g. -D SENSOR_DS18B20_PIN=0)
+     * is also a null pointer constant, so the call is ambiguous with the System_OneWire* form below.
+     */
+    Sensor_DS18B20(const char* id, const char* name, int pin, bool retain)
+      : Sensor_DS18B20(id, name, (uint8_t)pin, retain) { }
     // Explicit bus, matching how Sensor_UltrasonicModbus takes its System_RS485
     Sensor_DS18B20(const char* id, const char* name, System_OneWire* bus, bool retain);
     /* Explain, on Serial, why this sensor has no probe to read. Called by readFloat() when the bus

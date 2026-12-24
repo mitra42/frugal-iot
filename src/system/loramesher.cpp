@@ -44,7 +44,7 @@
 #include "system/loramesher.h"
 #include "loramesher.hpp"
 #include "system/frugal.h"
-#include "misc.h"  // for lprintf
+#include "system/frame.h"
 // These are board specific - check if in board or variant files and if not define in platformio.ini for each board
 // TODO-189 Jamie: This is a section, that IMHO should be inside LoraMesher, so it works with all the different boards with 
 // inconsistent pins_arduino.h
@@ -67,10 +67,13 @@
   #define SYSTEM_LORAMESHER_TXQUEUE_MAX 2
 #endif
 
-// Most messages a gateway holds for nodes it cannot reach yet. Bounded because a node that has gone
-// for good (or come back with a new address, see TODO-152A) would otherwise collect them forever.
-#ifndef SYSTEM_LORAMESHER_DOWNSTREAM_MAX
-  #define SYSTEM_LORAMESHER_DOWNSTREAM_MAX 16
+/* A node below not heard from for this long is forgotten, with its subscriptions and its node ids
+ * (System_Router::expireNodes), so a node that moves to another LoRa relay is not refused for ever.
+ * Long, for nodes that sleep an hour or more: one that comes back is asked for its subscriptions,
+ * but a set/ sent while it was forgotten is not kept for it. Rule 28.
+ */
+#ifndef SYSTEM_LORAMESHER_NODE_TIMEOUT_MS
+  #define SYSTEM_LORAMESHER_NODE_TIMEOUT_MS 7200000 // 2 hours
 #endif
 
 #ifndef SYSTEM_LORAMESHER_MAXMESSAGESIZE
@@ -81,8 +84,10 @@
 #endif
 /* Share of airtime a node may transmit. LoRaMesher's own default is 1%, which with a 100-slot
  * superframe gives a node one TX slot a superframe (~1 minute) - too few for a node's readings. 5% is
- * fine at 915MHz and 433MHz; at 868MHz (Europe) 1% is the legal limit, so the examples' platformio.ini
- * carry a commented-out -D LORA_DUTY_CYCLE=0.01f to uncomment there. It appears to be the network
+ * fine at 915MHz (US, Australia) and 866MHz (India). At 868MHz (Europe) and 922MHz (AS923, most of SE
+ * Asia) about 1% is the legal limit - Japan is stricter, requiring listen-before-talk, which LoRaMesher
+ * does not do - so the examples' platformio.ini carry a commented-out -D LORA_DUTY_CYCLE=0.01f, next to
+ * the frequency, to uncomment there. 433MHz in Europe is limited to 10%. It appears to be the network
  * manager's (normally the gateway's) value that shapes the superframe for the whole mesh: raising it
  * on the gateway alone gave the nodes more TX slots.
  */
@@ -108,11 +113,33 @@
   #define LORA_IRQ DIO0         // Bizarre swap with Busy - not sure if documentation error or what but heltecs have notoriously faulty docs
   #define LORA_IO1 BUSY_LoRa
   #define LORA_TCXO_VOLTAGE 1.8F
+#elif defined(ARDUINO_FIOT03)
+  // Frugal-IoT LoRa board V0.3: an Ra-01SH on the same GPIOs as the Heltec V3, so the same mapping
+  // (IRQ = the SX1262's DIO1, IO1 = BUSY). The stock esp32s3 variant's SCK/MISO/MOSI are other pins, so
+  // the SPI pins go in PinConfig. Plain crystal - no LORA_TCXO_VOLTAGE (DECISIONS.md L6 in the board repo).
+  #define LORA_RADIO_TYPE loramesher::RadioType::kSx1262
+  #define LORA_CS 8
+  #define LORA_RST 12
+  #define LORA_IRQ 14
+  #define LORA_IO1 13
+  #define SYSTEM_LORAMESHER_SCK_PIN 9
+  #define SYSTEM_LORAMESHER_MISO_PIN 11
+  #define SYSTEM_LORAMESHER_MOSI_PIN 10
 #elif defined(ARDUINO_T_Beam)
   // variants/tbeam/pins_arduino.h defines LORA_SCK/MISO/MOSI/CS/RST/IRQ/IO1; T-Beam uses the SX1276
   #define LORA_RADIO_TYPE loramesher::RadioType::kSx1276
 #elif !defined(LORA_CS) || !defined(LORA_IRQ) || !defined(LORA_RADIO_TYPE) || !defined(LORA_IO1) || !defined(LORA_RST) || !defined(LORA_MOSI) || !defined(LORA_MISO)
   #error LORA parameters not defined, but defined SYSTEM_LORAMESHER_WANT
+#endif
+// SPI pins for a board whose variant's SCK/MISO/MOSI are not the radio's; -1 = LoRaMesher's default
+#ifndef SYSTEM_LORAMESHER_SCK_PIN
+  #define SYSTEM_LORAMESHER_SCK_PIN -1
+#endif
+#ifndef SYSTEM_LORAMESHER_MISO_PIN
+  #define SYSTEM_LORAMESHER_MISO_PIN -1
+#endif
+#ifndef SYSTEM_LORAMESHER_MOSI_PIN
+  #define SYSTEM_LORAMESHER_MOSI_PIN -1
 #endif
 
 // This set of variables are specific to the Frugal-IoT mesh network, all devices should have the same.
@@ -131,7 +158,7 @@
 #define LORA_PREAMBLE_LENGTH 8U
 #define LORA_FREQUENCY SYSTEM_LORAMESHER_FREQUENCY // Intentionally defined in platformio.ini as user MUST decide which to use
 
-#define QOS_DOWNSTREAM 12 // Special value of retain when downstream message (MQTT broker->gateway->LoRa->modules)
+// QOS_DOWNSTREAM, which marks a downstream frame, is in system/frame.h
 #ifndef SYSTEM_LORAMESHER_MAXLEGITPACKET
   #define SYSTEM_LORAMESHER_MAXLEGITPACKET 256 // Seeing some big (1Mb) bad packets from sender
 #endif
@@ -146,18 +173,23 @@ struct AppMessage {
 loramesher::os::QueueHandle_t receive_queue = nullptr;
 loramesher::os::TaskHandle_t receive_task_handle = nullptr;
 
-// =========== MeshSubscription class - only used by LoRaMesher to track subs ====
+// =========== The router half - see System_Router (system/router.h) ====
 
-// TODO-152A Consider timeout of LM subscriptions - since a node may get a different id each time it power cycles, and thus have multiple entries in the gateway's meshsubscription table.
+// TODO-152A Consider timeout of LM subscriptions - since a node may get a different id each time it power cycles, and thus have multiple entries in the gateway's subscription table.
 // Resending when the gateway changes or loses them is done - see resubscribeRequested in loramesher.h
-MeshSubscription::MeshSubscription(const String topicPath, const uint16_t src) 
-: topicPath(topicPath), src(src) {}
+System_Router_LoRaMesher::System_Router_LoRaMesher(System_LoraMesher* link)
+: System_Router("LoRaMesher"), link(link) {}
+
+// Downstream: gateway => node. TODO dispatch handles a false return by retrying from loop().
+bool System_Router_LoRaMesher::sendDown(Node* const node, const String& topicPath, const String& payload) {
+  return link->buildAndSend(node->address, topicPath, payload, false, QOS_DOWNSTREAM); // QOS_DOWNSTREAM comes out as "<"
+}
 
 // ====== CALLBACKS AND CODE OUTSIDE CLASS =============
 
 #ifdef SYSTEM_LORAMESHER_DEBUG
-  // If you want to debug, provide a function in our .ino (or main.cpp) that implements this, 
-  // see examples/loramesher/loramesher.ino for an example that writes to OLED
+  // If you want to debug, provide a function in our .ino (or main.cpp) that implements this
+  // (control/oled_network.cpp shows the same state on an OLED without one)
   // Weak, so that not providing one is a choice rather than a link error: a sketch that turns
   // SYSTEM_LORAMESHER_DEBUG on without writing a printAppData() gets a null here and the calls
   // below skip it. Declared, never defined - which is what lets the address be null. Do not give
@@ -190,15 +222,44 @@ void ReceiveTask(void* /*pvParameters*/) { // Runs on App_LoRa_Recv
 /* LoRaMesher asks before light-sleeping the CPU between its slots, from its protocol task.
  * System_Power decides, and peripherals are not touched here - see "External sleep" in power.cpp.
  */
+/* Serial on the chip's own USB (USB Serial/JTAG - fiot03, C3 Supermini) stops answering the host in
+ * light sleep and never recovers on its own: the monitor went silent at the first allowed sleep and
+ * stayed silent until a USB reset. System_Power::sleep() handles this for Power_Light by detaching
+ * around the sleep; LoRaMesher calls esp_light_sleep_start() itself, so the same is done here.
+ * OnSleep comes once per sleep slot but OnWakeUp only after the whole run of them, so USB stays
+ * detached for the run - an allowed slot is therefore not printed, and the monitor reconnects
+ * once per run. Deep sleep needs none of this: the wake is a restart, which re-attaches.
+ */
+#if defined(ANY_DEBUG) && ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+  #define LORAMESHER_USB_DETACH
+  static bool usbDetached = false; // Only touched from LoRaMesher's protocol task
+#endif
+
 loramesher::power::SleepResult OnSleep(const loramesher::power::SleepContext& sc) {
   const bool allow = frugal_iot.powercontroller->externalSleepRequest(sc.sleep_duration_ms);
   #ifdef SYSTEM_POWER_DEBUG
+    #ifdef LORAMESHER_USB_DETACH
+      if (!usbDetached)
+    #endif
     Serial.printf("LoraMesher sleep rq: ms %" PRIu32 " slot %d messages %d - %s\n",
       sc.sleep_duration_ms, sc.current_slot, sc.has_pending_messages, allow ? "allowed" : "refused");
+  #endif
+  #ifdef LORAMESHER_USB_DETACH
+    if (allow && !usbDetached) {
+      Serial.flush();
+      Serial.end(); // The host sees a clean unplug - see above
+      usbDetached = true;
+    }
   #endif
   return loramesher::power::SleepResult{.allow_sleep = allow, .max_sleep_duration_ms = sc.sleep_duration_ms};
 }
 void OnWakeUp(loramesher::power::PowerState previous_state) {
+  #ifdef LORAMESHER_USB_DETACH
+    if (usbDetached) {
+      Serial.begin(); // The host re-enumerates, and PlatformIO's monitor reconnects
+      usbDetached = false;
+    }
+  #endif
   #ifdef SYSTEM_POWER_DEBUG
     Serial.printf("LoraMesher wakeUp type %d\n", (int)previous_state);
   #endif
@@ -223,8 +284,8 @@ bool System_LoraMesher::initialize() {
                         LORA_CS,   // NSS pin
                         LORA_RST,  // Reset pin
                         LORA_IRQ,  // DIO0 pin
-                        LORA_IO1   // DIO1 pin
-                        //SCK,MISO,MOSI // Because I dont trust the convolutions in the hal layer of LoRaMesher that I think are going to get the wrong values.
+                        LORA_IO1,  // DIO1 pin
+                        SYSTEM_LORAMESHER_SCK_PIN, SYSTEM_LORAMESHER_MISO_PIN, SYSTEM_LORAMESHER_MOSI_PIN
     );
     loramesher::LoRaMeshProtocolConfig mesh_config;
     #ifdef LORA_DUTY_CYCLE
@@ -243,10 +304,13 @@ bool System_LoraMesher::initialize() {
               .withRadioConfig(radioConfig)
               .withPinConfig(pinConfig)
               .withLoRaMeshProtocol(mesh_config)  // Use LoRaMesh protocol
-              #ifdef SYSTEM_LORAMESHER_SLEEP
-                .withPrepareSleepCallback(OnSleep)
-                .withWakeUpCallback(OnWakeUp)
-              #endif
+              // Always registered. System_Power::externalSleepRequest() refuses outside Power_Lora's
+              // dormant period, and System_LoraMesher::okToSleep() on a gateway or a node still
+              // joining, so on any other node these just say no. Until 2026-12-13 they needed
+              // SYSTEM_LORAMESHER_SLEEP, which no platformio.ini had defined since October - so
+              // Power_Lora nodes went dormant but never light-slept the CPU.
+              .withPrepareSleepCallback(OnSleep)
+              .withWakeUpCallback(OnWakeUp)
               //.withAutoAddressFromHardware(true)  // Enable hardware-based addressing (default)
               .Build();
       //Set up data callback
@@ -329,8 +393,32 @@ void System_LoraMesher::PromoteToNetworkManager() {
     }
   //}
 }
+bool System_Uplink_LoRaMesher::connected() { return link->connected(); }
+// No gateway, no route. Otherwise each LoRa hop to the gateway, plus whatever the gateway said is behind it.
+uint8_t System_Uplink_LoRaMesher::cost() {
+  const unsigned int mesh = (unsigned int)SYSTEM_COST_LORAMESHER * link->gatewayMeshHops;
+  return link->connected() ? routeCost((mesh < SYSTEM_ROUTE_NONE) ? mesh : SYSTEM_ROUTE_NONE, link->gatewayCost) : SYSTEM_ROUTE_NONE;
+}
+uint8_t System_Uplink_LoRaMesher::hops() {
+  const unsigned int h = (unsigned int)link->gatewayHops + link->gatewayMeshHops;
+  return (h < 255) ? h : 255;
+}
+String System_Uplink_LoRaMesher::parent() {
+  std::lock_guard<std::mutex> guard(link->gatewayLock);
+  return link->gatewayNodeid;
+}
+bool System_Uplink_LoRaMesher::publish(const String& topicPath, const String& payload, const bool retain, const int qos) {
+  return link->publish(topicPath, payload, retain, qos);
+}
+// A subscription goes to the gateway as a "subscribe" control frame - see System_Router::subscribeFrom
+bool System_Uplink_LoRaMesher::subscribe(const String& topicPath) {
+  return link->publish("subscribe", topicPath, 0, 1);
+}
+
 System_LoraMesher::System_LoraMesher()
-: System_Base("loramesher", "LoraMesher")
+: System_Base("loramesher", "LoraMesher"),
+  router(new System_Router_LoRaMesher(this)),
+  uplink(new System_Uplink_LoRaMesher(this))
 {
   // TODO-189
     // Loramesher will initialize SPI on LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS (if config.spi is unset)
@@ -367,8 +455,14 @@ void System_LoraMesher::setup() {
 // Have to be a bit careful with this, MQTT goes on and off frequently, but router tables
 // are updated slowly (minute?) so do not want to flap them. Also sleep can switch WiFi off. 
 // Best strategy probably to turn on quickly, but be slow to turn off only if MQTT doesn't come back
+// "Slow" is now 3 s, not a minute. LoRa nodes take a gateway to be on MQTT, so while one keeps the role
+// without MQTT they send to it at a cost it no longer has (rule 30): a LoRa node going to a gateway that
+// had lost MQTT, which took that node as its ESP-NOW relay, made a loop until the role went. MQTT
+// glitches seen are about 1 s. The tables were
+// quicker than feared: nodes lost the gateway the second it dropped the role, and had it back 13 s
+// after it took it again; their messages wait in outgoing meanwhile.
 #ifndef SYSTEM_LORAMESHER_MQTTWAIT
-  #define SYSTEM_LORAMESHER_MQTTWAIT 60000 // Allow it to be down for up to a minute before dropping gateway
+  #define SYSTEM_LORAMESHER_MQTTWAIT 3000 // Ride out a glitch of MQTT, no more - see above
 #endif
 
 void System_LoraMesher::periodically() {
@@ -377,6 +471,12 @@ void System_LoraMesher::periodically() {
   // subscriptions - it is new, or back after going away, or until now we were the gateway ourselves
   // and our subscriptions went straight to MQTT. On first joining after boot this finds none yet
   // sent, as they are still queued, so it does nothing.
+  if (gatewayNodeAddress != lastGatewayNodeAddress) {
+    gatewayCost = SYSTEM_COST_MQTT; // Until the new gateway sends its "route" - see gatewayCost in loramesher.h
+    gatewayHops = 1;
+    std::lock_guard<std::mutex> guard(gatewayLock);
+    gatewayNodeid = String();
+  }
   if ((role == LORAMESHER_NODE)
       && ((lastRole != LORAMESHER_NODE) || (gatewayNodeAddress != lastGatewayNodeAddress))) {
     Serial.print(F("LoRaMesher resending subscriptions to gateway ")); Serial.println(gatewayNodeAddress, HEX);
@@ -389,8 +489,8 @@ void System_LoraMesher::periodically() {
   #endif
 }
 
-// The state names the OLED shows. NOT inside SYSTEM_LORAMESHER_DEBUG: control/oled_loramesher.cpp
-// uses this for ordinary display, guarded only by ACTUATOR_OLED_WANT && SYSTEM_LORAMESHER_WANT.
+// The state names the OLED shows. NOT inside SYSTEM_LORAMESHER_DEBUG: control/oled_network.cpp
+// uses this for ordinary display, guarded only by ACTUATOR_OLED_WANT and SYSTEM_LORAMESHER_WANT.
 // See .pio/libdeps/heltec_wifi_lora_32_V3/LoRaMesher/src/protocols/lora_mesh/interfaces/i_network_service.hpp
 const __FlashStringHelper* LMstatus[] = {
   F("Init"),
@@ -445,113 +545,16 @@ void System_LoraMesher::createReceiveMessages() {
 }
 
 
-/*
- * Whether this LoRa address is allowed to have this gateway publish that topic on its behalf.
- *
- * Two questions, both cheap, and neither of which the broker can ask:
- *
- * 1. Is the topic in THIS gateway's own organization and project? Without this, anything in radio
- *    range with the right sync word could have its topics republished anywhere the gateway's own
- *    broker account can reach - which is the whole organization.
- * 2. For a topic in a node's OWN subtree, does the node id match the address that first claimed it?
- *    Node ids come off the air and are self-asserted, so without a binding one transmitter can
- *    publish as another node - forging its readings, or overwriting its retained values.
- *
- * A "set/" topic is exempt from the second check, deliberately: one node commanding another is what
- * a control driving an actuator elsewhere needs, and it is what the broker allows over MQTT too
- * (publishClientSend <org>/+/+/set/#). So this closes forging another node's READINGS and leaves
- * commanding it alone - which is the same line the broker draws.
- *
- * Deliberately NOT checked: that the sender is a node we have heard of. A node's first packet is
- * how we learn it exists, and refusing unknown nodes would mean no node could ever join.
- */
-bool System_LoraMesher::relayPermitted(loramesher::AddressType source, const String& topicPath, const String& payload) { // Runs on App_LoRa_Recv
-  const String projectTopic = frugal_iot.org + "/" + frugal_iot.project;
-  const String prefix = projectTopic + "/";
-  String nodeid;
-  // The discovery announcement (System_Discovery) is the one topic that is not in a node's subtree:
-  // it is org/project itself, with the node id as the payload. It is the same claim as a topic in
-  // the subtree, so it goes through the same binding below - with the node id taken from the payload.
-  if (topicPath == projectTopic) {
-    nodeid = payload;
-  } else if (topicPath.startsWith(prefix)) {
-    // org/project/nodeid/... - the segment after the prefix
-    const String rest = topicPath.substring(prefix.length());
-    const int slash = rest.indexOf('/');
-    nodeid = (slash < 0) ? rest : rest.substring(0, slash);
-    // Commanding another node stays open, as it is over MQTT. Note it does not establish a binding
-    // either: a node whose first packet is a "set/" for somebody else must not thereby become them.
-    const String afterNode = (slash < 0) ? String() : rest.substring(slash + 1);
-    if (afterNode.startsWith("set/")) {
-      return true;
-    }
-  } else {
-    Serial.print(F("LoRaMesher refusing to relay outside ")); Serial.print(prefix);
-    Serial.print(F(" : ")); Serial.println(topicPath);
-    return false;
-  }
-  if (!nodeid.length()) {
-    Serial.print(F("LoRaMesher refusing a topic with no node in it: ")); Serial.println(topicPath);
-    return false;
-  }
-  for (auto &known : meshIdentities) {
-    if (known.address == source) {
-      if (known.nodeid == nodeid) return true;
-      Serial.print(F("LoRaMesher refusing: address ")); Serial.print(source, HEX);
-      Serial.print(F(" is ")); Serial.print(known.nodeid);
-      Serial.print(F(" but claimed ")); Serial.println(nodeid);
-      return false;
-    }
-    if (known.nodeid == nodeid) {
-      // Somebody else already speaks for this node
-      Serial.print(F("LoRaMesher refusing: ")); Serial.print(nodeid);
-      Serial.print(F(" already belongs to address ")); Serial.println(known.address, HEX);
-      return false;
-    }
-  }
-  meshIdentities.push_front({source, nodeid});   // first sight: this address is that node
-  Serial.print(F("LoRaMesher: address ")); Serial.print(source, HEX);
-  Serial.print(F(" is ")); Serial.println(nodeid);
-  return true;
-}
-
-// Note that received Packet could be Downstream (from MQTT broker via gateway) 
-// or Upstream (from another node)
+// Note that a received packet could be downstream (from the MQTT broker via our gateway) or upstream
+// (from a node for which we are the gateway). The upstream half is the router's business.
 void System_LoraMesher::processReceivedPacket(loramesher::AddressType source, const std::vector<uint8_t>& data) { // Runs on App_LoRa_Recv
   rcvdPacketCounter++;
-  // Three bytes is the shortest packet that can be read at all: qos, retain, and one byte of topic.
-  // The old test was (data.size() <= 0), which for an unsigned size only rejects an empty vector -
-  // a one-byte packet then read data[1], and a two-byte one took the address of data[2], both past
-  // the end. Nothing but the radio decides how long a packet is, so this has to be checked here.
-  if ((data.size() > SYSTEM_LORAMESHER_MAXLEGITPACKET) || (data.size() < 3)) {
-    Serial.printf("LoRaMesher Received bad packet length=%u\n", (unsigned)data.size());
-  } else {
-    // Serial.print(F("XXX payloadSize=")); Serial.println(appPacket->payloadSize);
-    const uint8_t qos = data[0] - '0';
-    const bool downstream = data[0] == ('0'+QOS_DOWNSTREAM);
-    const bool retain = data[1] - '0'; // will be 0 or 1
-    // buildAndSend writes "%c%c%s:%s" and includes the terminating NUL in what it sends, but these
-    // bytes arrived over the air, so nothing guarantees one is present. strchr() and String() both
-    // read until they find a NUL, so a packet without one would run off the end of the vector.
-    // Copying into a buffer that is terminated here means neither can. The buffer is sized from
-    // SYSTEM_LORAMESHER_MAXLEGITPACKET, which the test above has already enforced; it sits on the
-    // App_LoRa_Recv task's 4096-byte stack, so raising that setting a long way would need a bigger
-    // stack in createReceiveMessages() too.
-    char body[SYSTEM_LORAMESHER_MAXLEGITPACKET + 1];
-    const size_t bodyLen = data.size() - 2;
-    memcpy(body, &data[2], bodyLen);
-    body[bodyLen] = '\0';
-    String topicPath;
-    String payload;
-
-    const char* eq = strchr(body, ':');
-    if (eq) {
-        topicPath = String(body).substring(0, eq - body);
-        payload = eq+1;
-    } else { // Shouldnt have this case
-        topicPath = body;
-        payload = String();
-    }
+  String topicPath;
+  String payload;
+  bool retain;
+  int qos;
+  bool downstream;
+  if (frameDecode(data, SYSTEM_LORAMESHER_MAXLEGITPACKET, topicPath, payload, retain, qos, downstream)) { // Reports if not
     #ifdef SYSTEM_LORAMESHER_DEBUG
       lastTopicPath = topicPath;
       lastPayload = payload; 
@@ -559,96 +562,72 @@ void System_LoraMesher::processReceivedPacket(loramesher::AddressType source, co
     #endif
     Serial.print(F("LoRaMesher received ")); Serial.print(topicPath); Serial.print(F("=")); Serial.println(payload);
 
-    // How do we tell if this is an message heading upstream (from node to MQTT) or downstream (from MQTT on gateway node or other node via the router)
-    // Three cases
-    // a: message downstream from Broker: src=gateway dst=thisLeaf 
+    // How do we tell if this is a message heading upstream (from node to MQTT) or downstream (from MQTT
+    // on gateway node or other node via the router)? Three cases
+    // a: message downstream from Broker: src=gateway dst=thisLeaf
     // b: message reflected at gateway: src=gateway dst=thisLeaf
     // c: message outgoing to us as gateway: src=anotherLeaf dst=thisLeaf/gateway
     // Cant use src as there may be multiple gateways AND could be message reflected at gateway
-    // For now - may change this - use retain=12 (character is '<' on "a" and "b"
-    if (topicPath == "subscribe") { // Will always be UPSTREAM
-      // The same check as for a publish, on the topic being subscribed to. Without it an off-air
-      // "subscribe" makes the gateway read anything its own broker account can reach and relay it
-      // back over the radio - the read side of exactly the same hole.
-      if (!relayPermitted(source, payload)) {
-        return;   // reported by relayPermitted
-      }
-      Serial.print(F("LoRaMesher forwarding subscription to MQTT ")); Serial.println(payload);
-      // Need to remember the subscription before calling subscribe, because there may be retained data returned immediately
-      // Nodes resend subscriptions (see resubscribeRequested in loramesher.h), so a repeat is normal,
-      // and a second entry would relay every matching message to the node twice.
-      {
-        std::lock_guard<std::mutex> guard(meshLock); // Released before messages->subscribe, see meshLock
-        bool known = false;
-        for (auto &sub : meshSubscriptions) {
-          if ((sub.src == source) && (sub.topicPath == payload)) {
-            known = true;
+    // so the gateway marks downstream frames with QOS_DOWNSTREAM ('<' on "a" and "b")
+    if (topicPath == "subscribe") { // Always upstream
+      router->subscribeFrom(source, payload);
+    } else if (downstream) {
+      // Control frames only from our own gateway (MESSAGE_ROUTING.md rule 37): a "route" from any
+      // other node would change our cost, and so which uplink we use. Data from anyone - it only goes
+      // down, so cannot loop, and is no more than any node could send us anyway (until signing).
+      const bool control = (topicPath == "resubscribe") || (topicPath == "route");
+      if (control && (source != gatewayNodeAddress)) {
+        // Ignored
+        #ifdef SYSTEM_ROUTER_DEBUG
+          Serial.printf("LoRaMesher ignoring %s from %04X, not our gateway %04X\n",
+            topicPath.c_str(), source, gatewayNodeAddress);
+        #endif
+      } else if (topicPath == "resubscribe") {
+        resubscribeRequested = true; // Acted on in loop(), on the main task
+      } else if (topicPath == "route") {
+        // Our gateway's own cost to the broker, then its hops and nodeid - "<cost> <hops> <nodeid>",
+        // see System_Router::loop(). Older firmware sends only the cost.
+        const long c = payload.toInt();
+        const uint8_t cost = ((c >= 0) && (c < SYSTEM_ROUTE_NONE)) ? (uint8_t)c : SYSTEM_ROUTE_NONE;
+        if (cost != gatewayCost) {
+          Serial.print(F("LoRaMesher gateway cost ")); Serial.print(gatewayCost); Serial.print(F(" -> ")); Serial.println(cost);
+        }
+        gatewayCost = cost;
+        const int sp1 = payload.indexOf(' ');
+        if (sp1 > 0) {
+          const int sp2 = payload.indexOf(' ', sp1 + 1);
+          const long h = payload.substring(sp1 + 1, (sp2 > 0) ? sp2 : payload.length()).toInt();
+          gatewayHops = ((h >= 0) && (h < 255)) ? (uint8_t)h : 255;
+          if (sp2 > 0) {
+            std::lock_guard<std::mutex> guard(gatewayLock);
+            gatewayNodeid = payload.substring(sp2 + 1);
           }
         }
-        if (!known) {
-          meshSubscriptions.emplace_front(payload, source);
-        }
-      }
-      frugal_iot.messages->subscribe(payload);  // Should queue for MQTT since we are the gateway
-    } else if (downstream) {
-      Serial.printf("LoRaMesher downstream received: %s=%s\n", topicPath.c_str(), payload.c_str());
-      if (topicPath == "resubscribe") {
-        // Only from our own gateway: resending to a different one would not help the one asking
-        if (source == gatewayNodeAddress) {
-          resubscribeRequested = true; // Acted on in loop(), on the main task
-        }
       } else {
-        //Serial.print(F("XXX " __FILE__)); Serial.print(F("downstream ")); Serial.println(topicPath);
+        Serial.printf("LoRaMesher downstream received: %s=%s\n", topicPath.c_str(), payload.c_str());
         frugal_iot.messages->queueIncoming(topicPath, payload, MsgFromLoRaMesher);
       }
     } else { // upstream (not subscribe)
-      // This is the one that mattered: without it, anything in radio range could have any topic in
-      // the organization republished under the gateway's account - forged readings for any node,
-      // commands to any actuator, retained values overwritten.
-      if (!relayPermitted(source, topicPath, payload)) {
-        return;   // reported by relayPermitted
-      }
-      Serial.printf("LoRaMesher forwarding to MQTT: %s=%s\n",topicPath.c_str(), payload.c_str());
-      frugal_iot.messages->send(topicPath, payload, retain, qos); // Should queue for MQTT since we are the gateway
-      // A discovery packet from a node we hold no subscriptions for - so we have lost them, most
-      // likely by restarting too briefly for the node to notice. Ask it for them, from loop().
-      if (topicPath == frugal_iot.org + "/" + frugal_iot.project) {
-        std::lock_guard<std::mutex> guard(meshLock);
-        if (!hasMeshSubscription(source)) {
-          resubscribePending.push_front(source);
-        }
-      }
+      router->upstreamFrom(source, topicPath, payload, retain, qos);
     }
   }
   // Note packet is deleted by the callback that calls this
 }
 
-bool System_LoraMesher::hasMeshSubscription(const uint16_t src) { // Runs on App_LoRa_Recv, caller holds meshLock
-  bool found = false;
-  for (auto &sub : meshSubscriptions) {
-    if (sub.src == src) {
-      found = true;
-    }
-  }
-  return found;
-}
-
-// Act on what the receive task asked for - see resubscribeRequested in loramesher.h
+// Act on what the receive task asked for - see resubscribeRequested in loramesher.h - and let the
+// router do its own
 void System_LoraMesher::loop() {
   if (resubscribeRequested.exchange(false)) {
     Serial.println(F("LoRaMesher gateway asked for subscriptions, resending"));
     frugal_iot.messages->reQueueSubscriptions();
   }
-  std::forward_list<uint16_t> toAsk;
-  {
-    std::lock_guard<std::mutex> guard(meshLock);
-    toAsk.swap(resubscribePending);
+  // A gateway that has lost MQTT drops the role SYSTEM_LORAMESHER_MQTTWAIT later - checked here, not
+  // only in periodically(), as a cycle (10 s or more) is far longer than that
+  if (isGateway() && !frugal_iot.mqtt->connected()) {
+    checkRole();
   }
-  for (const uint16_t address : toAsk) {
-    Serial.print(F("LoRaMesher asking node for subscriptions ")); Serial.println(address, HEX);
-    queueDownstream(address, "resubscribe", String());
-  }
-  sendDownstreamQueued();
+  router->expireNodes(SYSTEM_LORAMESHER_NODE_TIMEOUT_MS);
+  router->loop();
 }
 
 // ========= OUTGOING - UP OR DOWNSTEAM =========
@@ -662,6 +641,8 @@ bool System_LoraMesher::findGatewayNode() {
   gateway = mesher->GetClosestGateway();
   if (gateway.has_value()) {
     auto newGatewayNodeAddress = gateway.value().destination;
+    const uint8_t meshHops = gateway.value().hop_count;
+    gatewayMeshHops = meshHops ? meshHops : 1;
 
       #ifdef SYSTEM_LORAMESHER_DEBUG
         if (gatewayNodeAddress != newGatewayNodeAddress) {
@@ -716,7 +697,7 @@ bool System_LoraMesher::connected() {
   #endif
 }
 
-// Common part to both relayDownstream and publish (which is upstream)
+// Common part to both the router's sendDown and publish (which is upstream)
 bool System_LoraMesher::buildAndSend(uint16_t destn, const String &topic, const String &payload, bool retain, int qos) {
   loramesher::Result ready = mesher->IsReadyToSend(destn);
   const bool queueFull = ready && (mesher->GetTxQueueSize() >= SYSTEM_LORAMESHER_TXQUEUE_MAX); // See SYSTEM_LORAMESHER_TXQUEUE_MAX
@@ -744,24 +725,8 @@ bool System_LoraMesher::buildAndSend(uint16_t destn, const String &topic, const 
     lastQueueFull = false;
   #endif
   // TODO it would be nice to use a structure, but LoraMesher doesnt support a structure with two unknown string lengths
-  char qos_char = '0' + qos; // 0 1 2 as for MQTT incoming=12
-  char retain_char = '0' + retain;
-  const uint8_t* stringymessage = lprintf(SYSTEM_LORAMESHER_MAXMESSAGESIZE, "%c%c%s:%s", // Creates new buffer, exolicitly deleted below
-    qos_char, retain_char,
-    topic.c_str(), payload.c_str());
-  size_t msglen = strlen(reinterpret_cast<const char*>(stringymessage))+1; // +1 to include terminating \0
-  // Allocate enough memory for the struct + message
-  //uint8_t* msg = (uint8_t*) malloc(msglen); // explicitly free-d below
-  //DataPacket* dPacket = (DataPacket*) malloc(sizeof(DataPacket) + msglen); // sendPacket wants uint8_t*
-  // Copy the string into the message array
-  //memcpy(msg, stringymessage, msglen);
-  //delete(stringymessage);
-  // TODO-189 look at other example for how to send a packet
-  // Convert const uint8_t* to std::vector<uint8_t> for mesher->Send()
-  // TODO-189 Suggest Jamie overloads Send to take a char* + size as the old one did
-  std::vector<uint8_t> messageVector(stringymessage, stringymessage + msglen);
-  loramesher::Result send_result = mesher->Send(destn, messageVector); // Will be broadcast if no node
-  delete(stringymessage); // msg is copied in createPacketAndSend
+  const std::vector<uint8_t> frame = frameEncode(topic, payload, retain, qos, SYSTEM_LORAMESHER_MAXMESSAGESIZE);
+  loramesher::Result send_result = mesher->Send(destn, frame); // Will be broadcast if no node
   if (!send_result) {
     Serial.print("LoRaMesher Failed to send:"); Serial.println(send_result.GetErrorMessage().c_str());
     return false; 
@@ -808,12 +773,14 @@ bool System_LoraMesher::isGateway() {
 // TODO-23 MQTT yet, but also unclear if want a gateway role retained during sleep
 LoraMesherMode System_LoraMesher::checkRole() {
   if (mesher) {
-    if (frugal_iot.mqtt->connected() && !in_network()) {
-      Serial.println("XXX Gateway but not in network");
-    }
+    #ifdef SYSTEM_LORAMESHER_DEBUG
+      if (frugal_iot.mqtt->connected() && !in_network()) {
+        Serial.println(F("LoRaMesher: MQTT connected but not yet in a LoRa network - taking gateway role anyway"));
+      }
+    #endif
     if (frugal_iot.mqtt->connected() /* && in_network()*/) { // Only marks gateway if both connected and Lora Network running
+      lostMQTTat = 0; // Also after a glitch shorter than SYSTEM_LORAMESHER_MQTTWAIT, or the next one would drop the role at once
       if (!isGateway()) {
-        lostMQTTat = 0;
         #ifdef SYSTEM_LORAMESHER_DEBUG
           Serial.println(F("Adding gateway role"));
         #endif
@@ -847,53 +814,26 @@ const __FlashStringHelper* System_LoraMesher::checkRoleString() {
 
 // ========= DOWNSTREAM =================
 
-// TODO dispatch (Downstream) currently handles return of false badly (and is only thing that calls this) 
-bool System_LoraMesher::relayDownstream(uint16_t destn, const String &topic, const String &payload) {
-  return buildAndSend(destn, topic, payload, false, QOS_DOWNSTREAM); // retain=12 gives a ascii character "<"
+// The nodes below, when this is a gateway with any; with full, the gateway this node goes up through
+void System_LoraMesher::statusLines(Print* out, const bool full) {
+  System_Base::statusLines(out, full);
+  if (full) {
+    String gw = String(gatewayNodeAddress, HEX);
+    {
+      std::lock_guard<std::mutex> guard(gatewayLock);
+      if (gatewayNodeid.length()) {
+        gw = gatewayNodeid + " " + gw;
+      }
+    }
+    statusLine(out, "gateway", gw + " cost " + String(gatewayCost) + " hops " + String(gatewayHops) + " lora hops " + String(gatewayMeshHops));
+  }
+  router->statusLines(out, id);
 }
 
-// Catch downstream messages received over WiFi by MQTT and then matching a subscription we know
-// Note - this (I think) will catch outgoing messages that also match a subscription. 
+// Messages matching a subscription a node below holds go down to it - see System_Router::dispatch
 void System_LoraMesher::dispatch(System_Message &msg) {
   System_Base::dispatch(msg);
-  std::lock_guard<std::mutex> guard(meshLock); // Inside messages' lock - see meshLock for the order
-  for (auto &sub : meshSubscriptions) {
-    // Find matching subscriptions
-    if (match_topic(msg.topicPath, sub.topicPath)) { // Allows for + and # wildcards
-      queueDownstream(sub.src, msg.topicPath, msg.payload); // Sent from loop()
-    }
-  }
-}
-
-// Downstream: module => queued. A newer value for a topic still waiting replaces it, as
-// System_Messages::sendRemote does upstream, so a slow node gets the latest rather than a backlog.
-void System_LoraMesher::queueDownstream(const uint16_t destn, const String &topicPath, const String &payload) {
-  bool updated = false;
-  for (auto &m : downstream) {
-    if ((m.destn == destn) && (m.topicPath == topicPath)) {
-      m.payload = payload;
-      updated = true;
-    }
-  }
-  if (!updated) {
-    if (downstream.size() >= SYSTEM_LORAMESHER_DOWNSTREAM_MAX) {
-      Serial.print(F("LoRaMesher downstream queue full, dropping ")); Serial.print(downstream.front().destn, HEX);
-      Serial.print(F(" ")); Serial.println(downstream.front().topicPath);
-      downstream.pop_front();
-    }
-    downstream.push_back({destn, topicPath, payload});
-  }
-}
-
-// Downstream: queued => LoRaMesher. Each gets a turn, so one unreachable node does not hold up the rest.
-void System_LoraMesher::sendDownstreamQueued() {
-  for (auto it = downstream.begin(); it != downstream.end(); ) {
-    if (relayDownstream(it->destn, it->topicPath, it->payload)) {
-      it = downstream.erase(it);
-    } else {
-      ++it;
-    }
-  }
+  router->dispatch(msg);
 }
 
 #endif // ESP32

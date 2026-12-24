@@ -51,6 +51,10 @@
 #include "sensor/a01nyub.h"
 #include "sensor/sds011.h" // ESP32 only - compiles to nothing elsewhere
 #include "sensor/hm3301.h"
+#include "sensor/rain.h"
+#include "sensor/pulse.h" // Base class for the two below
+#include "sensor/raintipping.h"
+#include "sensor/anemometer.h"
 
 //TO-ADD-CONTROL
 #include "control/control.h"
@@ -63,6 +67,8 @@
 #include "control/hysteresis.h"
 #include "control/logger_fs.h"
 #include "control/oled_single.h" // Compiles to nothing unless ACTUATOR_OLED_WANT
+#include "control/oled_network.h" // Compiles to nothing unless ACTUATOR_OLED_WANT
+#include "control/oled_ht.h" // Compiles to nothing unless ACTUATOR_OLED_WANT
 
 //TO-ADD-SYSTEM - note dont need to add here if adding in system_frugal.h
 #include "system/modbus.h" // Compiles to nothing unless SYSTEM_MODBUS_WANT

@@ -66,6 +66,16 @@ System_Base* System_Group::add(System_Base* fb) {
 }
 
 
+#ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+  unsigned long System_Group::slowestMs = 0;
+  const char* System_Group::slowestFn = nullptr;
+  const char* System_Group::slowestGroup = nullptr;
+  const char* System_Group::slowestMember = nullptr;
+  // Set by a forEach() as it finishes, so its caller knows that member was a group: a group's time
+  // includes its slowest member's, so only the innermost - a module, not a group - is recorded
+  static bool wasGroup = false;
+#endif
+
 // Loops over the members of the group calling fn on each, printing fnName + the group's and
 // member's id when SYSTEM_GROUP_DEBUG is defined.
 void System_Group::forEach(const char* fnName, void (System_Base::*fn)()) {
@@ -73,11 +83,27 @@ void System_Group::forEach(const char* fnName, void (System_Base::*fn)()) {
     #ifdef SYSTEM_GROUP_DEBUG
       Serial.printf("%s: %s/%s\n", fnName, id, fb->id);
     #endif
+    #ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+      wasGroup = false;
+      const unsigned long start = millis();
+    #endif
     (fb->*fn)();
+    #ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+      const unsigned long took = millis() - start;
+      if (!wasGroup && (took > slowestMs)) {
+        slowestMs = took;
+        slowestFn = fnName;
+        slowestGroup = id;
+        slowestMember = fb->id;
+      }
+    #endif
     #ifdef SYSTEM_GROUP_HEAP_DEBUG
       heapReport(fnName, id, fb->id);
     #endif
   }
+  #ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+    wasGroup = true;
+  #endif
 }
 
 void System_Group::setup()        { forEach("setup", &System_Base::setup); }

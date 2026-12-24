@@ -6,10 +6,6 @@
 #include "system/base.h"
 #include "system/io.h"
 
-#if defined(SYSTEM_SD_DEBUG) || defined(SYSTEM_LITTLEFS_DEBUG)
-  #define SYSTEM_FS_DEBUG
-#endif
-
 #include <FS.h>    // ~/Documents/Arduino/hardware/esp8266com/esp8266/cores/esp8266/FS.h
 #ifdef SYSTEM_SD_WANT
   #include <SPI.h>  // SD shield for D1 mini uses SPI. https://www.arduino.cc/en/Reference/SD
@@ -72,7 +68,7 @@ class System_FS : public System_Base {
 
     // Once you have a file you should be able to append(String&) and close(); independent of whether its LittleFS LittleFS or SD
 
-    #ifdef SYSTEM_FS_DEBUG
+    #ifdef SYSTEM_FS_DEBUG_DIR
       String formatBytes(size_t bytes);
       void printDirectory(const char* path, int numTabs=0);
       void printDirectory(File dir, int numTabs=0);

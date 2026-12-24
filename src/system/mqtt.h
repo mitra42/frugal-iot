@@ -13,6 +13,32 @@
   #define SYSTEM_MQTT_MS (10) // Every 10 ms
 #endif
 
+/* On ESP32 the client lives in a FreeRTOS task of its own, so a QoS 1 publish (~500 ms waiting for
+ * the broker) or a connect does not hold loop() up (docs/MESSAGE_ROUTING.md). The main task
+ * hands it messages through a queue and the task confirms each with System_Messages::confirmed().
+ * SYSTEM_MQTT_SYNCHRONOUS keeps the old way, in loop(), as ESP8266 always does. */
+#if defined(ESP32) && !defined(SYSTEM_MQTT_SYNCHRONOUS)
+  #define SYSTEM_MQTT_TASK
+#endif
+#ifndef SYSTEM_MQTT_INFLIGHT
+  #define SYSTEM_MQTT_INFLIGHT 2 // One being sent, one waiting, so the task does not wait for loop()
+#endif
+#if defined(SYSTEM_MQTT_TASK) && !defined(SYSTEM_MQTT_TIMEOUT_MS)
+  /* How long the client waits for an ack (PUBACK, SUBACK, CONNACK). arduino-mqtt's 1000 is less than
+   * twice the ~500 ms round trip to the broker, and a slow ack fails the publish with lwmqtt's -9 and
+   * drops the connection - every few minutes, on a gateway. In the task a long wait
+   * holds nothing up. Left at 1000 when synchronous, where every ms of it is loop() stalled. */
+  #define SYSTEM_MQTT_TIMEOUT_MS 5000
+#endif
+#ifndef SYSTEM_MQTT_TASK_STACK
+  #define SYSTEM_MQTT_TASK_STACK 8192 // As Arduino's loop task: enrolment's HTTPS handshake runs here
+#endif
+// A build that can relay for other nodes enrols with "lora":true, which lets it publish anywhere in
+// its organization - see "Enrolment for relays" in docs/MESSAGE_ROUTING.md
+#if defined(SYSTEM_LORAMESHER_WANT) || defined(SYSTEM_ESPNOW_WANT) || defined(SYSTEM_MDNS_WANT)
+  #define SYSTEM_MQTT_CAN_RELAY
+#endif
+
 #if ESP8266 // Note ESP8266 and ESP32 are defined for respective chips - unclear if anything like that for other Arduinos
   #include <ESP8266WiFi.h>  // for WiFiClient
 #else
@@ -28,10 +54,56 @@
 #include <forward_list>
 #include "system/base.h"
 #include "system/io.h"
+#include "system/uplink.h"
+#ifdef SYSTEM_MQTT_TASK
+  #include <atomic>
+  #include <mutex>
+  #include "freertos/FreeRTOS.h"
+  #include "freertos/queue.h"
+  #include "freertos/task.h"
+#endif
+
+class System_MQTT;
+
+#ifdef SYSTEM_MQTT_TASK
+// A message or subscription handed to the MQTT task: a copy, as the queued one is the main task's
+struct System_MQTT_Job {
+  uint32_t id;
+  bool subscription;
+  String topicPath;
+  String payload;
+  bool retain;
+  int qos;
+};
+#endif
+
+// The broker connection, as System_Messages sees it - see system/uplink.h
+class System_Uplink_MQTT : public System_Uplink {
+  public:
+    System_Uplink_MQTT(System_MQTT* mqtt) : mqtt(mqtt) { }
+    bool connected() override;
+    // Synchronous - on ESP32 only reached with SYSTEM_MQTT_SYNCHRONOUS, as send() below is the way in
+    bool publish(const String& topicPath, const String& payload, bool retain, int qos) override;
+    bool subscribe(const String& topicPath) override;
+    #ifdef SYSTEM_MQTT_TASK
+      System_Send send(System_Message& m, uint32_t& id) override; // To the task: SEND_IN_FLIGHT
+      uint8_t room() override;
+    #endif
+    uint8_t cost() override { return SYSTEM_COST_MQTT; } // GSM, later, will be another MQTT uplink with its own cost
+    const char* uplinkName() override { return "MQTT"; }
+    bool overWiFi() override { return true; }
+    String parent() override; // The broker's host name
+  protected:
+    System_MQTT* mqtt;
+    #ifdef SYSTEM_MQTT_TASK
+      uint32_t lastId = 0; // Main task only
+    #endif
+};
 
 class System_MQTT : public System_Base {
   public:
     System_MQTT(const char* hostname, const char* username, const char* password);
+    System_Uplink_MQTT* uplink; // Registered with System_Messages by System_Frugal::configure_mqtt
     void configure_enrolment(const char* secret) { enrolmentSecret = secret; }
     void setup_after_wifi();
     bool connected(); // Check if connected, dont change status
@@ -47,6 +119,13 @@ class System_MQTT : public System_Base {
     void forgetCredential();         // the next connect falls back to the compiled-in pair, and enrols
     void captiveStatus(Print* out);  // one line for the portal: connected, or why not
     bool enrolled() { return storedUsername.length() && storedPassword.length(); }
+    String hostname; // Public for System_Uplink_MQTT::parent(). The main task's - the MQTT task has connectHost
+    #ifdef SYSTEM_MQTT_TASK
+      // Main task: hand a message to the MQTT task, false if its queue is full
+      bool queueJob(uint32_t id, System_Message& m);
+      std::atomic<uint8_t> outstanding{0}; // Handed to the task and not yet confirmed - room() is from this
+      void taskLoop(); // The task's body, run for ever - public for the task function
+    #endif
 
   protected:
     /* Outcome of the last enrolment and connection attempts, so captiveStatus() can say why there
@@ -61,13 +140,22 @@ class System_MQTT : public System_Base {
     int connectReturnCode = 0;    // and the broker's CONNACK return code // TODO - some of the other methods should probably be protected
     MQTTClient client; //was using (512,128) as discover message was bouncing back, but no longer subscribing to "device" topic.
     WiFiClient net;
-    String hostname; 
     // The credential this node was issued by the server, read from LittleFS at setup and written
     // there by enrol(). Empty until it has enrolled, in which case the compiled-in username and
     // password below are used instead - which is how a sketch using the older
     // configure_mqtt(host, user, password) form keeps working.
     String storedUsername;
     String storedPassword;
+    // Whether the stored credential was issued to a build that can relay ("relay" in LittleFS). A
+    // node enrolled by a build that could not, then given one that can by OTA, enrols again: until
+    // it does, the broker silently drops what it relays. False for a credential stored before this
+    // was recorded, so such a node enrols again once.
+    bool enrolledRelay = false;
+    #ifdef SYSTEM_MQTT_CAN_RELAY
+      bool reenrolForRelay() { return enrolled() && !enrolledRelay; }
+    #else
+      bool reenrolForRelay() { return false; }
+    #endif
     // Set by configure_enrolment(). Grants exactly one thing: "create a node in this organization".
     // No read, no write, no broker access. See SECURITY-REVIEW.md section 6.
     // Set by configure_enrolment(). May be the empty string: that still means "this node enrols",
@@ -109,6 +197,22 @@ class System_MQTT : public System_Base {
     bool clientBegun = false; // client.begin() has run, so it holds its own copy of hostname - see dispatch()
     unsigned long ms;
     unsigned long nextLoopTime; // Not sleepSafeSecs as frequent.
+    void service(); // Enrol, connect and client.loop() when due - from loop(), or the MQTT task on ESP32
+    #ifdef SYSTEM_MQTT_TASK
+      /* Everything that touches the client is in the task, as MQTTClient is not thread-safe. What the
+       * main task wants done to it is a request, applied by the task in applyRequests(). */
+      TaskHandle_t task = nullptr;
+      QueueHandle_t jobs = nullptr;          // System_MQTT_Job*, SYSTEM_MQTT_INFLIGHT long
+      std::atomic<bool> isConnected{false};  // The client's state, as the task last saw it - connected()
+      std::atomic<bool> freshConnection{false}; // Set by the task, cleared by loop(), which calls setup_after_mqtt()
+      std::mutex requestLock;                // Guards the requests below
+      String requestedHost;
+      bool hostRequested = false;
+      bool disconnectRequested = false;
+      String connectHost;                    // The task's copy of hostname, for its messages
+      void applyRequests();
+      void runJob(System_MQTT_Job* job);
+    #endif
     bool subscriptionsDone = false; // True when server has reported a session - so dont need to subscribe OR have resubscribed. Also true at start before did subscriptions.
     const char* password;
     const char* username;

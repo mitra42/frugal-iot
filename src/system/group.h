@@ -30,6 +30,13 @@ class System_Group : public System_Base {
       // id of the innermost module that refused, or nullptr - System_Power clears it, asks, reports
       static const char* refusedBy;
     #endif
+    #ifdef SYSTEM_FRUGAL_LOOP_DEBUG
+      // The slowest single module call since System_Frugal::loop() last reported - see loopReport()
+      static unsigned long slowestMs;
+      static const char* slowestFn;
+      static const char* slowestGroup;
+      static const char* slowestMember;
+    #endif
     void loop() override;
     void periodically() override;
     void infrequently() override;
