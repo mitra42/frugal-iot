@@ -92,23 +92,10 @@ void otaErrorCB(int errorCode) {
 }
 
 void System_OTA::checkForUpdate() {
-  #ifdef ESP32
-    WiFiClientSecure client;
-  #elif defined(ESP8266)
-    WiFiClientSecure client; // Assumes system_wifi has already connected to access point - note this will not run if WiFi fails to connect and goes to portal mode
-  #endif
-    //TODO On ESP8266 If we set the certificate then it throws an exception ... dont really need it. 
-  #ifdef SYSTEM_OTA_USECERT
-    #ifdef ESP32
-      client.setCACert(_caCert);
-    #elif defined(ESP8266)
-      // TODO This crashed when tested but might actually be OK 
-      client.setTrustAnchors(new X509List(_caCert));
-    #endif
-  #else
-    client.setInsecure(); // Alternative
-  #endif
-  client.setTimeout(20000);
+  if (_otaServerAddress.length() == 0 || ! strchr(_otaServerAddress.c_str(), ':')) {
+    Serial.println(F("OTA ServerUrl not set"));
+    return;
+  }
   // Set this if you want your OTA server to be able to return a redirect to force devices to collect the firmware from e.g. githubraw
   HTTPUPDATE.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); 
 
@@ -124,12 +111,38 @@ void System_OTA::checkForUpdate() {
   // but that doesn't seem to have any advantages over just using the MD5 that is sent anyway.
   // As it's there I might as well send the user-friendly sw version string such as 1.0.1
   // but the true key to the software is the MD5 hash, which is always sent
-  
-  if (_otaServerAddress.length() == 0 || ! strchr(_otaServerAddress.c_str(), ':')) {
-    Serial.println(F("OTA ServerUrl not set"));
-    return;
+
+  // The URL's scheme chooses the client: production is https, a local box serving its own copy is
+  // plain http (LOCAL_OTA_PLAN.md O-1 in frugal-iot-server). Each in its own scope, so the TLS
+  // client is never built for an http fetch.
+  t_httpUpdate_return ret;
+  String tlsError;
+  if (_otaServerAddress.startsWith("https:")) {
+    WiFiClientSecure client; // Assumes system_wifi has already connected to access point - note this will not run if WiFi fails to connect and goes to portal mode
+    #ifdef SYSTEM_OTA_USECERT
+      #ifdef ESP32
+        client.setCACert(_caCert);
+      #elif defined(ESP8266)
+        // TODO This crashed when tested but might actually be OK 
+        client.setTrustAnchors(new X509List(_caCert));
+      #endif
+    #else
+      client.setInsecure(); // ESP8266: certificate checking did not work there, and this was the accepted fix
+    #endif
+    client.setTimeout(20000);
+    ret = HTTPUPDATE.update(client, _otaServerAddress, _softwareVersion);
+    #ifdef ESP32
+      if (ret == HTTP_UPDATE_FAILED) {
+        char tls[128] = "";
+        int tlsErr = client.lastError(tls, sizeof(tls));
+        if (tlsErr) { tlsError = String(tlsErr) + ' ' + tls; }
+      }
+    #endif
+  } else {
+    WiFiClient client;
+    client.setTimeout(20000);
+    ret = HTTPUPDATE.update(client, _otaServerAddress, _softwareVersion);
   }
-  t_httpUpdate_return ret = HTTPUPDATE.update(client, _otaServerAddress, _softwareVersion);
 
   switch (ret){
     case HTTP_UPDATE_FAILED: {
@@ -150,9 +163,7 @@ void System_OTA::checkForUpdate() {
         #ifdef ESP32
           Serial.print(F(", largest block: ")); Serial.print(ESP.getMaxAllocHeap());
           Serial.print(F(", psram: ")); Serial.print(ESP.getPsramSize());
-          char tls[128] = "";
-          int tlsErr = client.lastError(tls, sizeof(tls));
-          if (tlsErr) { Serial.print(F(", TLS ")); Serial.print(tlsErr); Serial.print(' '); Serial.print(tls); }
+          if (tlsError.length()) { Serial.print(F(", TLS ")); Serial.print(tlsError); }
         #else
           Serial.print(F(", largest block: ")); Serial.print(ESP.getMaxFreeBlockSize());
         #endif
