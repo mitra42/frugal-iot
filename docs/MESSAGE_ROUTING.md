@@ -366,6 +366,13 @@ Each with its reason. Options that were considered and rejected are not kept her
 The dashboard draws the network as a tree from each node's `frugal_iot/uplink` (`<link> <parent>`,
 `MQTT <broker>` or `none`), in `frugal-iot-client` (`network.js`).
 
+On MQTT the parent is the broker's host name, unless the broker says otherwise: a Pi bridging to
+production publishes, retained, `<org>/<project>/route` = `<cost> <hops> <name>` (as a `route`
+frame), e.g. `0 1 bridge-lotusgl`, and a node connected to it reports `MQTT bridge-lotusgl` with
+its hops plus 1. Three levels, so no bridge pattern carries it up. The node subscribes on every
+connection, directly on the client so it never goes up another uplink. See
+`frugal-iot-server/docs/BRIDGE_NETWORK_PLAN.md`.
+
 ## Packet formats
 
 What goes over each link. `system/frame.h`, `system/advert.h` and `system/mdns.cpp` are the code.

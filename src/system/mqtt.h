@@ -92,7 +92,8 @@ class System_Uplink_MQTT : public System_Uplink {
     uint8_t cost() override { return SYSTEM_COST_MQTT; } // GSM, later, will be another MQTT uplink with its own cost
     const char* uplinkName() override { return "MQTT"; }
     bool overWiFi() override { return true; }
-    String parent() override; // The broker's host name
+    uint8_t hops() override;  // 1, plus the broker's own hops if it sent a route
+    String parent() override; // The name in the broker's route if it sent one (a bridge), else its host name
   protected:
     System_MQTT* mqtt;
     #ifdef SYSTEM_MQTT_TASK
@@ -120,6 +121,11 @@ class System_MQTT : public System_Base {
     void captiveStatus(Print* out);  // one line for the portal: connected, or why not
     bool enrolled() { return storedUsername.length() && storedPassword.length(); }
     String hostname; // Public for System_Uplink_MQTT::parent(). The main task's - the MQTT task has connectHost
+    /* What this broker says of itself on <org>/<project>/route, "<cost> <hops> <name>" as in a "route"
+     * frame - published by a Pi bridging to production, and on no other broker, as the topic does not
+     * cross a bridge. Empty name and 0 hops until one comes, or after a new session. */
+    String routeName();
+    uint8_t routeHops();
     #ifdef SYSTEM_MQTT_TASK
       // Main task: hand a message to the MQTT task, false if its queue is full
       bool queueJob(uint32_t id, System_Message& m);
@@ -213,6 +219,13 @@ class System_MQTT : public System_Base {
       void applyRequests();
       void runJob(System_MQTT_Job* job);
     #endif
+    String brokerRouteName;   // Written on the MQTT task, read on the main - under routeLock
+    uint8_t brokerRouteHops = 0;
+    #ifdef SYSTEM_MQTT_TASK
+      std::mutex routeLock;
+    #endif
+    String routeTopicPath();
+    void setRoute(const String& payload); // MQTT task
     bool subscriptionsDone = false; // True when server has reported a session - so dont need to subscribe OR have resubscribed. Also true at start before did subscriptions.
     const char* password;
     const char* username;

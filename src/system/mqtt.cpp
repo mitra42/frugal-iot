@@ -116,7 +116,33 @@ bool System_Uplink_MQTT::publish(const String& topicPath, const String& payload,
   return mqtt->send(topicPath, payload, retain, qos);
 }
 bool System_Uplink_MQTT::subscribe(const String& topicPath) { return mqtt->subscribe(topicPath); }
-String System_Uplink_MQTT::parent() { return mqtt->hostname; }
+uint8_t System_Uplink_MQTT::hops() {
+  const unsigned int h = 1 + (unsigned int)mqtt->routeHops();
+  return (h < 255) ? h : 255;
+}
+String System_Uplink_MQTT::parent() {
+  const String name = mqtt->routeName();
+  return name.length() ? name : mqtt->hostname;
+}
+
+#ifdef SYSTEM_MQTT_TASK
+  #define LOCK_ROUTE std::lock_guard<std::mutex> routeGuard(routeLock)
+#else
+  #define LOCK_ROUTE
+#endif
+String System_MQTT::routeTopicPath() { return frugal_iot.org + "/" + frugal_iot.project + "/route"; }
+String System_MQTT::routeName() { LOCK_ROUTE; return brokerRouteName; }
+uint8_t System_MQTT::routeHops() { LOCK_ROUTE; return brokerRouteName.length() ? brokerRouteHops : 0; }
+// MQTT TASK. Cost is not used: a bridge's state does not move nodes off the Pi (BRIDGE_NETWORK_PLAN.md B-8)
+void System_MQTT::setRoute(const String& payload) {
+  const int sp1 = payload.indexOf(' ');
+  const int sp2 = (sp1 > 0) ? payload.indexOf(' ', sp1 + 1) : -1;
+  const long h = (sp2 > 0) ? payload.substring(sp1 + 1, sp2).toInt() : 0;
+  LOCK_ROUTE;
+  brokerRouteName = (sp2 > 0) ? payload.substring(sp2 + 1) : String(); // An empty payload clears it
+  brokerRouteName.trim();
+  brokerRouteHops = ((h >= 0) && (h < 255)) ? (uint8_t)h : 255;
+}
 
 #ifdef SYSTEM_MQTT_TASK
 // The way System_Messages sends up on ESP32: a copy to the MQTT task, confirmed when the broker has it
@@ -421,6 +447,7 @@ void System_MQTT::statusLines(Print* out, bool full) {
   statusLine(out, "hostname", hostname);
   if (full) {
     statusLine(out, "connected", String(connected() ? 1 : 0));
+    statusLine(out, "route", routeName().length() ? (routeName() + " hops " + String(routeHops())) : String(F("none")));
     #ifdef SYSTEM_MQTT_TASK
       statusLine(out, "inflight", String((int)outstanding)); // Handed to the MQTT task, not yet confirmed
     #endif
@@ -604,9 +631,14 @@ bool System_MQTT::connect() {
       lastInboundMs = millis(); // and the broker a chance to send what it holds for us
       if (!client.sessionPresent()) {
         subscriptionsDone = false; // No session so will need to redo subscriptions 
+        setRoute(String());        // Perhaps a different broker - its route, if any, comes with the subscription
       } else {
         Serial.println(F("MQTT: Session present "));
       }
+      // Straight to the client, not through System_Messages, so it never goes up another uplink to
+      // someone else's broker. Every connection, as a retained value comes only with a subscribe and
+      // a deep-sleep wake has kept the session but lost what it was told.
+      subscribe(routeTopicPath());
       #ifdef SYSTEM_MQTT_TASK
         freshConnection = true; // loop() calls setup_after_mqtt() on the main task
       #else
@@ -850,6 +882,11 @@ void System_MQTT::messageReceived(const String &topicPath, const String &payload
   #endif
   inReceived = true;
   lastInboundMs = millis();
+  if (topicPath == routeTopicPath()) { // For the uplink, not the modules - see routeName()
+    setRoute(payload);
+    inReceived = false;
+    return;
+  }
   // Note: Do not use the client in the callback to publish, subscribe or
   // unsubscribe as it may cause deadlocks when other things arrive while
   // sending and receiving acknowledgments. Instead, change a global variable,
