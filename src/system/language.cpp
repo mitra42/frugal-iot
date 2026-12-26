@@ -41,7 +41,8 @@ void System_Captive::setupLanguages() {
     F("not selected"),
     F("Back"),
     F("Uplink"),
-    F("Scale")
+    F("Scale"),
+    F("Server")
   };
 
   T = TT[Language_EN];
@@ -80,7 +81,8 @@ void System_Captive::setupLanguages() {
       F("non selectionnee"),
       F("Retour"),
       F("Liaison montante"),
-      F("Échelle")
+      F("Échelle"),
+      F("Serveur")
       };
   #endif //LANGUAGE_FR
 
@@ -118,7 +120,8 @@ void System_Captive::setupLanguages() {
       F("sin seleccionar"),
       F("Volver"),
       F("Enlace ascendente"),
-      F("Escala")
+      F("Escala"),
+      F("Servidor")
  };
   #endif //LANGUAGE_SP
 
@@ -156,7 +159,8 @@ void System_Captive::setupLanguages() {
       F("nicht gewaehlt"),
       F("Zurueck"),
       F("Uplink"),
-      F("Skalierung")
+      F("Skalierung"),
+      F("Server")
       };
   #endif //LANGUAGE_DE
 
@@ -194,7 +198,8 @@ void System_Captive::setupLanguages() {
       F("niet gekozen"),
       F("Terug"),
       F("Uplink"),
-      F("Schaal")
+      F("Schaal"),
+      F("Server")
       };
   #endif //LANGUAGE_NL
 
@@ -232,7 +237,8 @@ void System_Captive::setupLanguages() {
       F("belum dipilih"),
       F("Kembali"),
       F("Jalur naik"),
-      F("Skala")
+      F("Skala"),
+      F("Server")
       };
   #endif //LANGUAGE_ID
 
@@ -270,7 +276,8 @@ void System_Captive::setupLanguages() {
       F("चयनित नहीं"),
       F("वापस"),
       F("अपलिंक"),
-      F("स्केल")
+      F("स्केल"),
+      F("सर्वर")
       };
   #endif //LANGUAGE_HI
 }

@@ -58,6 +58,13 @@ class System_Frugal : public System_Group {
     String project;
     String description;
     String location; // "lat,lon" set from the UI, never parsed here - empty means not set
+    /* The web server this node enrols with and fetches OTA from, e.g. http://frugaliot.local:8080 -
+     * empty means the compiled SYSTEM_MQTT_ENROL_URL and SYSTEM_OTA_SERVERPORTPATH, so one image
+     * serves production, a bridge or an offline box. Separate from the broker: they differ in scheme
+     * and port. Only from the cable, the portal or disk - whoever sets it chooses who may reflash this
+     * node (LOCAL_OTA_PLAN.md O-4 in frugal-iot-server). */
+    String server;
+    String serverUrl(const char* path, const char* fallback) { return server.length() ? server + path : String(fallback); }
     const String nodeid; // Unique id - starts esp32- or esp8266-
     // Pointers to other Frugal_Base objects or groups of objects
     System_Group* actuators;

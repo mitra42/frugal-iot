@@ -53,8 +53,8 @@ static String jsonField(const String& json, const char* field) {
 }
 
 /*
- * Where to enrol. A whole URL, not a path, and set at compile time the way
- * SYSTEM_OTA_SERVERPORTPATH is - for the same reason.
+ * Where to enrol, when the node's frugal_iot/server setting is empty: a whole URL, not a path, set at
+ * compile time as SYSTEM_OTA_SERVERPORTPATH is. Otherwise "<server>/enrol" - see frugal.h.
  *
  * It cannot be derived from the MQTT hostname, which is what the first version of this did. On
  * production the broker and the server happen to share a name and the server is HTTPS on 443, so
@@ -275,7 +275,7 @@ void System_MQTT::enrolIfNeeded() {
   if (nextEnrolTime && !millisReached(nextEnrolTime)) return;
   nextEnrolTime = millis() + SYSTEM_MQTT_ENROL_RETRY_MS;
 
-  const String url = String(SYSTEM_MQTT_ENROL_URL);
+  const String url = frugal_iot.serverUrl("/enrol", SYSTEM_MQTT_ENROL_URL);
   const bool plainHttp = url.startsWith("http://");
 
   // One client or the other, chosen by the URL. Declared together rather than in branches because
@@ -505,7 +505,8 @@ void System_MQTT::captiveStatus(Print* out) {
     if (enrolCode == 0) {
       out->print(F("enrolling&hellip;"));
     } else if (enrolCode < 0) {
-      out->print(F("could not reach " SYSTEM_MQTT_ENROL_URL));
+      out->print(F("could not reach "));
+      out->print(html_entities(frugal_iot.serverUrl("/enrol", SYSTEM_MQTT_ENROL_URL)));
       if (enrolTlsErr) {
         out->print(F(" (TLS error ")); out->print(enrolTlsErr); out->print(F(")"));
       } else {

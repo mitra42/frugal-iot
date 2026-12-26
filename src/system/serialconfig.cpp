@@ -72,6 +72,7 @@ void System_SerialConfig::status() {
   Serial.print(F("~status\t{\"org\":")); json(Serial, frugal_iot.org);
   Serial.print(F(",\"project\":")); json(Serial, frugal_iot.project);
   Serial.print(F(",\"name\":")); json(Serial, frugal_iot.name);
+  Serial.print(F(",\"server\":")); json(Serial, frugal_iot.server);
   Serial.print(F(",\"wifi\":")); json(Serial, WiFi.SSID());
   Serial.print(F(",\"connected\":")); Serial.print(frugal_iot.wifi->connected() ? F("true") : F("false"));
   Serial.print(F(",\"mqtt\":")); Serial.print((frugal_iot.mqtt && frugal_iot.mqtt->connected()) ? F("true") : F("false"));

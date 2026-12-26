@@ -190,7 +190,7 @@ void System_OTA::checkForUpdate() {
 
 const String System_OTA::getOTApath() {
     // Note there is no correlation between the path here, and where its stored on the server which also pays attention to dev/project/node
-    return String(SYSTEM_OTA_SERVERPORTPATH + frugal_iot.messages->topicPrefix + SYSTEM_OTA_PREFIX "_" SYSTEM_OTA_SUFFIX);
+    return frugal_iot.serverUrl("/ota_update/", SYSTEM_OTA_SERVERPORTPATH) + frugal_iot.messages->topicPrefix + SYSTEM_OTA_PREFIX "_" SYSTEM_OTA_SUFFIX;
 }
 
 void System_OTA::setup_after_mqtt_setup() {
@@ -213,7 +213,8 @@ void System_OTA::maybe_ota() {
     return;
   #endif
   if (frugal_iot.canOTA() && frugal_iot.powercontroller->timer_expired(timer_index)) {
-    Serial.println(F("Check for OTA"));
+    _otaServerAddress = getOTApath(); // frugal_iot/server may have changed since setup
+    Serial.print(F("Check for OTA at ")); Serial.println(_otaServerAddress);
     checkForUpdate();
     frugal_iot.powercontroller->timer_set(timer_index, SYSTEM_OTA_S);
   }

@@ -107,6 +107,22 @@ void System_Frugal::dispatch(System_Message &msg) {
         changed = true;
       }
       dispatched = true;
+    } else if (msg.leaf() == "server") {
+      // Not over MQTT or a mesh: see server in frugal.h. Blank clears it, back to the compiled URLs.
+      if (msg.isFromFS() || msg.isFromSerial() || msg.isFromCaptive()) {
+        String s = msg.payload;
+        s.trim();
+        while (s.endsWith("/")) { s.remove(s.length() - 1); }
+        if (!s.length() || s.startsWith("http://") || s.startsWith("https://")) {
+          if (s != server) {
+            server = s;
+            if (!msg.isFromFS()) { writeConfigToFS(msg.leaf(), s); } // Not echoed: a set/ from the broker would be refused anyway
+          }
+        } else {
+          Serial.print(F("server must start http:// or https:// - ignored: ")); Serial.println(s);
+        }
+      }
+      dispatched = true;
     } else if (msg.leaf() == "location") {
       // Unlike org and project, blank is accepted: it is how a location is cleared
       if ((msg.payload) != location) {
@@ -173,6 +189,7 @@ void System_Frugal::statusLines(Print* out, bool full) {
     out->print(F(" hops ")); out->print(messages->ownHops());
   }
   out->println();
+  if (server.length()) { out->print(F("server ")); out->println(server); }
   out->println();
   System_Group::statusLines(out, full);
 }
@@ -181,6 +198,7 @@ void System_Frugal::captiveLines(AsyncResponseStream* response) {
   captive->addString(response, id, "project", project, T->Project, 2, 15);
   captive->addString(response, id, "name", name, T->DeviceName, 3, 15);
   captive->addString(response, id, "description", description, T->Description, 3, 40);
+  captive->addString(response, id, "server", server, T->Server, 0, 100);
   System_Group::captiveLines(response);
 }
 
