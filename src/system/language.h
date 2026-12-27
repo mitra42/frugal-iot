@@ -43,7 +43,8 @@ struct Texts {
         *Back, // Control_Menu's implicit last row when nothing is wired to its back input
         *Uplink, // Captive portal: the way this node reaches the broker - MQTT, ESP-NOW, LoRaMesher
         *Scale, // Sensor_Pulse: units per pulse, e.g. mm of rain per tip
-        *Server // Captive portal: where this node enrols and fetches OTA - frugal_iot/server
+        *Server, // Captive portal: where this node enrols and fetches OTA - frugal_iot/server
+        *Auto, *Production, *Other // The Server choices
         ;
 };
 

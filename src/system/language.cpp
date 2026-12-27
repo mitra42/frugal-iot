@@ -42,7 +42,10 @@ void System_Captive::setupLanguages() {
     F("Back"),
     F("Uplink"),
     F("Scale"),
-    F("Server")
+    F("Server"),
+    F("Auto"),
+    F("Production"),
+    F("Other")
   };
 
   T = TT[Language_EN];
@@ -82,7 +85,10 @@ void System_Captive::setupLanguages() {
       F("Retour"),
       F("Liaison montante"),
       F("Échelle"),
-      F("Serveur")
+      F("Serveur"),
+      F("Auto"),
+      F("Production"),
+      F("Autre")
       };
   #endif //LANGUAGE_FR
 
@@ -121,7 +127,10 @@ void System_Captive::setupLanguages() {
       F("Volver"),
       F("Enlace ascendente"),
       F("Escala"),
-      F("Servidor")
+      F("Servidor"),
+      F("Auto"),
+      F("Producción"),
+      F("Otro")
  };
   #endif //LANGUAGE_SP
 
@@ -160,7 +169,10 @@ void System_Captive::setupLanguages() {
       F("Zurueck"),
       F("Uplink"),
       F("Skalierung"),
-      F("Server")
+      F("Server"),
+      F("Auto"),
+      F("Produktion"),
+      F("Andere")
       };
   #endif //LANGUAGE_DE
 
@@ -199,7 +211,10 @@ void System_Captive::setupLanguages() {
       F("Terug"),
       F("Uplink"),
       F("Schaal"),
-      F("Server")
+      F("Server"),
+      F("Auto"),
+      F("Productie"),
+      F("Anders")
       };
   #endif //LANGUAGE_NL
 
@@ -238,7 +253,10 @@ void System_Captive::setupLanguages() {
       F("Kembali"),
       F("Jalur naik"),
       F("Skala"),
-      F("Server")
+      F("Server"),
+      F("Otomatis"),
+      F("Produksi"),
+      F("Lainnya")
       };
   #endif //LANGUAGE_ID
 
@@ -277,7 +295,10 @@ void System_Captive::setupLanguages() {
       F("वापस"),
       F("अपलिंक"),
       F("स्केल"),
-      F("सर्वर")
+      F("सर्वर"),
+      F("स्वचालित"),
+      F("प्रोडक्शन"),
+      F("अन्य")
       };
   #endif //LANGUAGE_HI
 }

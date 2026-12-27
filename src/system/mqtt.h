@@ -121,6 +121,8 @@ class System_MQTT : public System_Base {
     void captiveStatus(Print* out);  // one line for the portal: connected, or why not
     bool enrolled() { return storedUsername.length() && storedPassword.length(); }
     String hostname; // Public for System_Uplink_MQTT::parent(). The main task's - the MQTT task has connectHost
+    const char* const defaultHostname; // The sketch's, which Auto (frugal_iot/server blank) goes back to
+    void setHostname(const String& h); // Main task. Normally from frugal_iot/server - see System_Frugal::setServer
     /* What this broker says of itself on <org>/<project>/route, "<cost> <hops> <name>" as in a "route"
      * frame - published by a Pi bridging to production, and on no other broker, as the topic does not
      * cross a bridge. Empty name and 0 hops until one comes, or after a new session. */
@@ -230,7 +232,6 @@ class System_MQTT : public System_Base {
     const char* password;
     const char* username;
     void setup() override;
-    void captiveLines(AsyncResponseStream* response) override;
     void loop() override;
     bool connect(); // Connect to MQTT broker and - if necessary - resubscribe to all topics
     // Fetch this node's own broker credential from the server, over HTTPS, if it has none yet.

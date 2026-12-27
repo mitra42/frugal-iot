@@ -62,6 +62,15 @@ static void frugal_mbedtls_free(void* p) { heap_caps_free(p); }
 // The check that an ESP8266 Arduino IDE build has its <sketch>.ino.globals.h is in Frugal-IoT.h
 #include "system/frugal.h"
 #include "misc.h"
+#ifdef ESP32
+  #include <ESPmDNS.h>
+#endif
+#ifndef SYSTEM_SERVER_PRODUCTION
+  #define SYSTEM_SERVER_PRODUCTION "https://frugaliot.naturalinnovation.org"
+#endif
+#ifndef SYSTEM_SERVER_LOCAL
+  #define SYSTEM_SERVER_LOCAL "http://frugaliot.local:8080"
+#endif
 #include "system/group.h"
 #include "system/interface.h"
 
@@ -108,16 +117,13 @@ void System_Frugal::dispatch(System_Message &msg) {
       }
       dispatched = true;
     } else if (msg.leaf() == "server") {
-      // Not over MQTT or a mesh: see server in frugal.h. Blank clears it, back to the compiled URLs.
-      if (msg.isFromFS() || msg.isFromSerial() || msg.isFromCaptive()) {
-        String s = msg.payload;
-        s.trim();
-        while (s.endsWith("/")) { s.remove(s.length() - 1); }
+      // Not over MQTT or a mesh: see server in frugal.h. Not echoed, as a set/ back would be refused.
+      if (msg.isFromFS()) {
+        server = normalizeServer(msg.payload); // mqtt/hostname was saved with it
+      } else if (msg.isFromSerial() || msg.isFromCaptive()) {
+        const String s = normalizeServer(msg.payload);
         if (!s.length() || s.startsWith("http://") || s.startsWith("https://")) {
-          if (s != server) {
-            server = s;
-            if (!msg.isFromFS()) { writeConfigToFS(msg.leaf(), s); } // Not echoed: a set/ from the broker would be refused anyway
-          }
+          if (s != server) { setServer(s); }
         } else {
           Serial.print(F("server must start http:// or https:// - ignored: ")); Serial.println(s);
         }
@@ -148,6 +154,59 @@ void System_Frugal::dispatch(System_Message &msg) {
   // Loop over all other actuators, sensors, controls etc -
   // need to do even if dispatched because some modules might have a wired path to this.
   System_Group::dispatch(msg);
+}
+
+// No port means the box's own server for http, and a proxy in front for https - LOCAL_OTA_PLAN.md O-3
+String System_Frugal::normalizeServer(String s) {
+  s.trim();
+  while (s.endsWith("/")) { s.remove(s.length() - 1); }
+  if (s.startsWith("http://")) {
+    int end = s.indexOf('/', 7);
+    if (end < 0) { end = s.length(); }
+    if (s.substring(7, end).indexOf(':') < 0) { s = s.substring(0, end) + ":8080" + s.substring(end); }
+  }
+  return s;
+}
+static String serverHost(const String& s) {
+  const int start = s.indexOf("://") + 3;
+  int end = start;
+  while (end < (int)s.length() && s[end] != ':' && s[end] != '/') { end++; }
+  return s.substring(start, end);
+}
+// The broker follows: the server's host, or the compiled one again for Auto
+void System_Frugal::setServer(const String& s) {
+  server = s;
+  writeConfigToFS("server", s);
+  if (mqtt) { mqtt->setHostname(s.length() ? serverHost(s) : String(mqtt->defaultHostname)); }
+}
+void System_Frugal::autoServer() {
+  #ifdef ESP32 // ESP8266 builds have no mDNS, so Auto there is always the compiled URLs
+    #ifndef SYSTEM_MDNS_WANT
+      MDNS.begin(nodeid.c_str()); // Resolving a .local name needs the responder; System_MDNS starts it otherwise
+    #endif
+    IPAddress ip;
+    if (WiFi.hostByName("frugaliot.local", ip) && ip != IPAddress((uint32_t)0)) {
+      Serial.print(F("Server: frugaliot.local is ")); Serial.println(ip);
+      setServer(SYSTEM_SERVER_LOCAL);
+    } else {
+      Serial.println(F("Server: no frugaliot.local, using the compiled URLs"));
+    }
+  #endif
+}
+// A choice rather than a URL to type, as nearly every node is production or a box on its own LAN
+void System_Frugal::serverChoice(AsyncResponseStream* response) {
+  const bool prod = (server == SYSTEM_SERVER_PRODUCTION);
+  const bool local = (server == SYSTEM_SERVER_LOCAL);
+  const bool other = server.length() && !prod && !local;
+  response->print(String(F("<p><label>")) + T->Server + F(":<br><select onchange=\"var i=this.nextElementSibling;"
+    "if(this.value=='o'){i.style.display='';i.focus()}else{i.style.display='none';i.value=this.value;s(i.name,this.value)}\">"));
+  response->print(String(F("<option value=''")) + (server.length() ? "" : " selected") + ">" + T->Auto + F("</option>"));
+  response->print(String(F("<option value='" SYSTEM_SERVER_PRODUCTION "'")) + (prod ? " selected" : "") + ">" + T->Production + F("</option>"));
+  response->print(String(F("<option value='" SYSTEM_SERVER_LOCAL "'")) + (local ? " selected" : "") + F(">frugaliot.local</option>"));
+  response->print(String(F("<option value='o'")) + (other ? " selected" : "") + ">" + T->Other + F("</option></select>"));
+  response->print(String(F("<input name='")) + id + F("/server' value='") + server + F("' maxlength=100")
+    + (other ? "" : " style='display:none'")
+    + F(" placeholder='http://192.168.8.1' autocapitalize=none autocorrect=off spellcheck=false onchange=\"s(this.name,this.value)\"></label></p>"));
 }
 
 void System_Frugal::discover() {
@@ -198,7 +257,7 @@ void System_Frugal::captiveLines(AsyncResponseStream* response) {
   captive->addString(response, id, "project", project, T->Project, 2, 15);
   captive->addString(response, id, "name", name, T->DeviceName, 3, 15);
   captive->addString(response, id, "description", description, T->Description, 3, 40);
-  captive->addString(response, id, "server", server, T->Server, 0, 100);
+  serverChoice(response);
   System_Group::captiveLines(response);
 }
 

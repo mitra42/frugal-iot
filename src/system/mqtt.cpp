@@ -101,6 +101,7 @@ void MqttMessageReceived(String &topicPath, String &payload) { // cant be consta
 System_MQTT::System_MQTT(const char* hostname, const char* username, const char* password) 
 : System_Base("mqtt", "MQTT"), 
   hostname(hostname), // Declared first now it is public - see mqtt.h
+  defaultHostname(hostname),
   client(1024,128),
   ms(10),
   nextLoopTime(0), 
@@ -455,6 +456,8 @@ void System_MQTT::statusLines(Print* out, bool full) {
 }
 
 void System_MQTT::setup_after_wifi() {
+  // Before client.begin() takes the broker, which Auto may change. Only before a first enrolment - LOCAL_OTA_PLAN.md O-3
+  if (canEnrol() && !enrolled() && !frugal_iot.server.length()) { frugal_iot.autoServer(); }
   #ifndef SYSTEM_MQTT_TASK // On ESP32 the task enrols, from service(), before its first connect
     // Before the first connection: without a credential there is nothing to connect with.
     enrolIfNeeded();
@@ -484,9 +487,6 @@ void System_MQTT::setup_after_wifi() {
   #else
     connect(); // Note if WiFi is connected, this will block till MQTT times out
   #endif
-}
-void System_MQTT::captiveLines(AsyncResponseStream* response) {
-  frugal_iot.captive->addString(response, id, "hostname", hostname, T->MQTThostname, 5, 60);
 }
 /* The portal's line under the WiFi one, shown only while WiFi is up - without it there is nothing to
  * say. Mostly for the failure that is otherwise invisible without a serial cable: enrolment being
@@ -705,29 +705,32 @@ void System_MQTT::forgetCredential() {
   frugal_iot.fs_LittleFS->spurt(frugal_iot.fs_LittleFS->configPath(id, "password"), String());
 }
 
+void System_MQTT::setHostname(const String& h) {
+  /* The client keeps its own copy, taken by client.begin(), so changing ours alone did nothing
+   * until a reboot - while the "connecting to" message already showed the new name. Hand it over
+   * and drop the connection, so the next connect() goes to the new broker; that is a new session
+   * there, so connect() resubscribes. Before begin() - reading it from LittleFS at startup -
+   * begin() picks it up itself.
+   */
+  if (clientBegun && !(h == hostname)) {
+    #ifdef SYSTEM_MQTT_TASK
+      std::lock_guard<std::mutex> guard(requestLock); // The task applies it - applyRequests()
+      requestedHost = h;
+      hostRequested = true;
+    #else
+      client.setHost(h.c_str());
+      client.disconnect();
+    #endif
+  }
+  hostname = h;
+  writeConfigToFS("hostname", h);
+}
 // This is for MQTT messages addressed at the mqtt module e.g. dev/org/node/set/mqtt/hostname
 void System_MQTT::dispatch(System_Message &msg) {
   // TODO-206 no need to resend, but *do* need to test changing via SPIFFS
   if (msg.isSet() && (msg.module() == id)) {
     if (msg.leaf() == "hostname") {
-      /* The client keeps its own copy, taken by client.begin(), so changing ours alone did nothing
-       * until a reboot - while the "connecting to" message already showed the new name. Hand it over
-       * and drop the connection, so the next connect() goes to the new broker; that is a new session
-       * there, so connect() resubscribes. Before begin() - reading it from LittleFS at startup -
-       * begin() picks it up itself.
-       */
-      if (clientBegun && !(msg.payload == hostname)) {
-        #ifdef SYSTEM_MQTT_TASK
-          std::lock_guard<std::mutex> guard(requestLock); // The task applies it - applyRequests()
-          requestedHost = msg.payload;
-          hostRequested = true;
-        #else
-          client.setHost(msg.payload.c_str());
-          client.disconnect();
-        #endif
-      }
-      hostname = msg.payload;
-      writeConfigToFS(msg.leaf(), msg.payload);
+      setHostname(msg.payload);
       // Could echo here but dont need to
     } else if (msg.leaf() == "enrol_secret") {
       // Never echoed, like the credential below: a retained echo would publish it to the broker.

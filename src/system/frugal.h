@@ -58,13 +58,14 @@ class System_Frugal : public System_Group {
     String project;
     String description;
     String location; // "lat,lon" set from the UI, never parsed here - empty means not set
-    /* The web server this node enrols with and fetches OTA from, e.g. http://frugaliot.local:8080 -
-     * empty means the compiled SYSTEM_MQTT_ENROL_URL and SYSTEM_OTA_SERVERPORTPATH, so one image
-     * serves production, a bridge or an offline box. Separate from the broker: they differ in scheme
-     * and port. Only from the cable, the portal or disk - whoever sets it chooses who may reflash this
-     * node (LOCAL_OTA_PLAN.md O-4 in frugal-iot-server). */
+    /* The web server this node enrols with and fetches OTA from, e.g. http://frugaliot.local:8080; its
+     * host is the broker too. Empty is Auto: the compiled SYSTEM_MQTT_ENROL_URL, SYSTEM_OTA_SERVERPORTPATH
+     * and broker, unless autoServer() finds a box first. So one image serves production, a bridge or an
+     * offline box. Only from the cable, the portal, disk or autoServer() - whoever sets it chooses who
+     * may reflash this node. See LOCAL_OTA_PLAN.md O-3, O-4 in frugal-iot-server. */
     String server;
     String serverUrl(const char* path, const char* fallback) { return server.length() ? server + path : String(fallback); }
+    void autoServer(); // Before a first enrolment: frugaliot.local if it answers
     const String nodeid; // Unique id - starts esp32- or esp8266-
     // Pointers to other Frugal_Base objects or groups of objects
     System_Group* actuators;
@@ -126,6 +127,11 @@ class System_Frugal : public System_Group {
     void dispatch(System_Message &msg);
     // ---
     void pre_setup(); // Setup done before Messages tries to access "project"
+  protected:
+    static String normalizeServer(String s);
+    void setServer(const String& s);
+    void serverChoice(AsyncResponseStream* response);
+  public:
     void setup() override;
     void setup_after_wifi();
     void setup_after_mqtt();
