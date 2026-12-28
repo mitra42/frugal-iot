@@ -21,7 +21,7 @@
 #define SYSTEM_MDNS_WANT // talk directly to other nodes on the same WiFi. ESP32 only
 // #define SYSTEM_MDNS_DEBUG
 #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
-// #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
+// #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe) or 922.0F (SE Asia), legally limited to about 1% of airtime (Japan stricter). Default 5% - see loramesher.cpp
 // #define SYSTEM_TIME_ZONE "AEST-10AEDT,M10.1.0,M4.1.0/3" // For the display's clock; or use the portal's "Set time from browser"
 // #define CONTROL_OLED_NETWORK_DOWN_MS 45000 // How long a link hears nothing before it shows DOWN
 // #define CONTROL_OLED_NETWORK_LOG_MS 10000 // How often the "net" line goes to Serial

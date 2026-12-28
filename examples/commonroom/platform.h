@@ -44,7 +44,7 @@
 #if (defined(ARDUINO_NodeMCU_32S) && !defined(NODEMCU_LAUT)) || defined(NODEMCU_TAMBAK)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
-  // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
+  // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe) or 922.0F (SE Asia), legally limited to about 1% of airtime (Japan stricter). Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
   // #define RADIOLIB_DEBUG_BASIC // Debugging from RadioLib
@@ -97,7 +97,7 @@
 #if defined(NODEMCU_LAUT)
   #define FRUGAL_IOT_BOARD_CONFIGURED
   #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
-  // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
+  // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe) or 922.0F (SE Asia), legally limited to about 1% of airtime (Japan stricter). Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
   // #define RADIOLIB_DEBUG_BASIC // Debugging from RadioLib
@@ -137,7 +137,7 @@
   #define ARDUINO_heltec_wifi_lora_32_V32 // If using 3.2 board uncomment this
   #define SYSTEM_OTA_SUFFIX "heltec_wifi_lora_32_v32"
   #define SYSTEM_LORAMESHER_FREQUENCY 915.0F // 868.0F Europe, 915.0F US/Canada/Australia, 866.0F India, 922.0F most of SE Asia and Japan; 433.0F only with a 433 MHz radio. Check local law
-  // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe), legally limited to 1% of airtime. Default 5% - see loramesher.cpp
+  // #define LORA_DUTY_CYCLE 0.01f // Uncomment for 868.0F (Europe) or 922.0F (SE Asia), legally limited to about 1% of airtime (Japan stricter). Default 5% - see loramesher.cpp
   // #define SYSTEM_LORAMESHER_DEBUG // to get debugging at the app (not LoRaMesher or Radio) layers
   // #define CORE_DEBUG_LEVEL 5 // To get lots of debugging out of LoraMesher
   // #define RADIOLIB_DEBUG_BASIC // Debugging from RadioLib

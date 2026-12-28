@@ -283,9 +283,12 @@ Or from a terminal: `pio run -e c3_pico -t upload -t monitor`
 | NodeMCU-32S | `nodemcu-32s` |  |
 | Nologo ESP32C3 Super Mini | `supermini` |  |
 | LOLIN C3 Mini | `c3_oled_72x40` |  |
+| ESP32C3 Dev Module | `fiot02` |  |
 | LOLIN(WEMOS) D1 mini Pro | `d1_mini_pro` |  |
 | LOLIN(WEMOS) D1 R2 & mini | `d1_mini` |  |
 | TTGO LoRa32-OLED, with Board Revision = TTGO LoRa32 V2.1 (1.6.1) | `ttgo-lora32-v21` |  |
+
+For `fiot02`, also set **Tools > USB CDC On Boot > Enabled**, or the Serial Monitor stays empty.
 
 ## Next steps
 

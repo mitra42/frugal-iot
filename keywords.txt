@@ -178,6 +178,7 @@ applyRequests	KEYWORD2
 armWakePins	KEYWORD2
 attach	KEYWORD2
 attemptMdns	KEYWORD2
+autoServer	KEYWORD2
 awaitConversion	KEYWORD2
 bars	KEYWORD2
 beginOutput	KEYWORD2
@@ -222,7 +223,6 @@ configPath	KEYWORD2
 configure	KEYWORD2
 configureMeasurement	KEYWORD2
 configureOutput	KEYWORD2
-configure_battery	KEYWORD2
 configure_enrolment	KEYWORD2
 configure_mqtt	KEYWORD2
 configure_mqtt_enrolled	KEYWORD2
@@ -452,13 +452,15 @@ rescan	KEYWORD2
 rescanIfEmpty	KEYWORD2
 resolveUnbound	KEYWORD2
 responseBuffer	KEYWORD2
-restartWindow	KEYWORD2
 restoreBaud	KEYWORD2
 resyncLevel	KEYWORD2
 retryUnsent	KEYWORD2
 rmdir	KEYWORD2
 room	KEYWORD2
 routeAdvert	KEYWORD2
+routeHops	KEYWORD2
+routeName	KEYWORD2
+routeTopicPath	KEYWORD2
 rowText	KEYWORD2
 rows	KEYWORD2
 rssi_to_bars	KEYWORD2
@@ -487,12 +489,15 @@ sendRemote	KEYWORD2
 sendTo	KEYWORD2
 sendWired	KEYWORD2
 sent	KEYWORD2
+serverChoice	KEYWORD2
+serverUrl	KEYWORD2
 service	KEYWORD2
 set	KEYWORD2
 setAddress	KEYWORD2
 setBaud	KEYWORD2
 setDefaultColor	KEYWORD2
 setEnvData	KEYWORD2
+setHostname	KEYWORD2
 setInvalid	KEYWORD2
 setLanguage	KEYWORD2
 setMode	KEYWORD2
@@ -500,6 +505,8 @@ setOutputsInvalid	KEYWORD2
 setPath	KEYWORD2
 setPeerRate	KEYWORD2
 setResolution	KEYWORD2
+setRoute	KEYWORD2
+setServer	KEYWORD2
 setStationProtocol	KEYWORD2
 setStatus	KEYWORD2
 setTimezoneOffset	KEYWORD2
@@ -524,6 +531,7 @@ start	KEYWORD2
 startEdit	KEYWORD2
 startRefresh	KEYWORD2
 startSerial	KEYWORD2
+startWindow	KEYWORD2
 stateMachine	KEYWORD2
 status	KEYWORD2
 statusLine	KEYWORD2
@@ -539,7 +547,6 @@ subscribeToPeers	KEYWORD2
 subscribeViaMdns	KEYWORD2
 switchSSID	KEYWORD2
 sync	KEYWORD2
-takeMedian	KEYWORD2
 tare	KEYWORD2
 taskLoop	KEYWORD2
 tempC	KEYWORD2
