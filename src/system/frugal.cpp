@@ -180,18 +180,17 @@ void System_Frugal::setServer(const String& s) {
   if (mqtt) { mqtt->setHostname(s.length() ? serverHost(s) : String(mqtt->defaultHostname)); }
 }
 void System_Frugal::autoServer() {
-  #ifdef ESP32 // ESP8266 builds have no mDNS, so Auto there is always the compiled URLs
-    #ifndef SYSTEM_MDNS_WANT
-      MDNS.begin(nodeid.c_str()); // Resolving a .local name needs the responder; System_MDNS starts it otherwise
-    #endif
-    IPAddress ip;
-    if (WiFi.hostByName("frugaliot.local", ip) && ip != IPAddress((uint32_t)0)) {
-      Serial.print(F("Server: frugaliot.local is ")); Serial.println(ip);
-      setServer(SYSTEM_SERVER_LOCAL);
-    } else {
-      Serial.println(F("Server: no frugaliot.local, using the compiled URLs"));
-    }
+  #if defined(ESP32) && !defined(SYSTEM_MDNS_WANT)
+    MDNS.begin(nodeid.c_str()); // Resolving a .local name needs the responder; System_MDNS starts it otherwise
   #endif
+  // ESP8266 needs no responder: its lwIP is built with LWIP_DNS_SUPPORT_MDNS_QUERIES, so .local goes out as mDNS
+  IPAddress ip;
+  if (WiFi.hostByName("frugaliot.local", ip) && ip != IPAddress((uint32_t)0)) {
+    Serial.print(F("Server: frugaliot.local is ")); Serial.println(ip);
+    setServer(SYSTEM_SERVER_LOCAL);
+  } else {
+    Serial.println(F("Server: no frugaliot.local, using the compiled URLs"));
+  }
 }
 // A choice rather than a URL to type, as nearly every node is production or a box on its own LAN
 void System_Frugal::serverChoice(AsyncResponseStream* response) {
